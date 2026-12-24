@@ -13,7 +13,7 @@ Read the reference for the work at hand before you start it:
 
 - [references/cloud-builds.md](references/cloud-builds.md): Lairport Cloud, desktop installers and signing, profiles, automations, agent runs, and sending builds to Google Play.
 - [references/paid-plugins.md](references/paid-plugins.md): secure storage, biometric login, SQLite, offline requests, the privacy screen, and OAuth.
-- [references/device-apis.md](references/device-apis.md): every call on `native`, with its plugin, installed apps, header buttons, failed requests, translations, native screens, photos, barcodes, push notifications, audio, and files.
+- [references/device-apis.md](references/device-apis.md): every call on `native`, with its plugin, installed apps, header buttons, failed requests, translations, native screens, page security, photos, barcodes, push notifications, audio, and files.
 - [references/mobile-review.md](references/mobile-review.md): reviewing an app for mobile, and the format of `mobile-suggestions.json` and `mobile-applied.json`.
 - [references/verify.md](references/verify.md): what `lairport verify` checks, and its options.
 
@@ -101,10 +101,11 @@ Start with `configuration` for every `lairport.toml` key, `cli-reference` for co
 ### Pages and the server
 
 - Keep one Inertia frontend. Call device APIs through `@lairport/core`, as [device APIs](references/device-apis.md) shows. In a browser they use the matching web API or do nothing, so the same page works everywhere. Branch only when the experience must differ.
-- `native.invoke` calls your own commands in `apps/native/src/lib.rs`. `sync` allows every one you register with `tauri::generate_handler!` for your server's pages, and Tauri refuses the rest.
+- `native.invoke` calls your own commands in `apps/native/src/lib.rs`. `sync` lets your server's pages call every one you register with `tauri::generate_handler!`, except those in `server.blocked_commands`. Check their arguments as you check a request's.
+- Every page on `server.url`, and any script on it, can use every enabled plugin and command. A path is not a boundary, so serve user content from another host. Read [page security](references/device-apis.md#page-security) before you add a command, show user content, or store a token.
 - On the server, `lairport::Native::from(request)` is the `native` prop that `init` shares from `HandleInertiaRequests`. `use lairport::NativeRequest as _;` adds `request.is_native_app()`, `is_phone_app()`, `native_platform()`, `native_app_version()`, and `native_app_at_least("1.4.0")`. Add `.middleware(lairport::phone)` to a route only phones should reach, such as a camera page; a browser and the desktop app get a 404. `lairport::native` lets the desktop app in too. Neither is authorization.
-- The app's user agent ends with a marker: `Lairport/<app.version> (ios; header; tabs; actions; lairport/<version>)`, or `android`. `header`, `tabs`, and `actions` (header buttons) are there when the app draws them, or else `none`, and `lairport/<version>` is the Lairport version that built the app. Read it through the `native` prop (`is_app`, `platform`, `chrome`), never by parsing the user agent yourself.
-- The desktop app runs the same pages in a resizable window and sends `Lairport/<app.version> (macos; none; lairport/<version>)`, or `windows` or `linux`. So `is_native_app()` is true there, and `chrome.header` and `chrome.tabs` are false. Choose the layout by `chrome`, which keeps the sidebar, and phone-only pages by `is_phone_app()`. In a page, use `native.isDesktop()`. Phone-only features, such as `native.haptics` and `native.scanner`, do nothing there. Links to other hosts open in the browser, and `deep_links.schemes` open the app.
+- The app's user agent ends with a [marker](references/device-apis.md#the-user-agent). Read it through the `native` prop (`is_app`, `platform`, `chrome`), never by parsing the user agent yourself.
+- The desktop app runs the same pages in a resizable window. `is_native_app()` is true there, and `chrome.header` and `chrome.tabs` are false. Choose the layout by `chrome`, which keeps the sidebar, and phone-only pages by `is_phone_app()`. In a page, use `native.isDesktop()`. Phone-only features, such as `native.haptics` and `native.scanner`, do nothing there. Links to other hosts open in the browser, and `deep_links.schemes` open the app.
 
 ### Installed apps
 
@@ -121,7 +122,8 @@ Read [paid plugins](references/paid-plugins.md) before you add or change one.
 - `secure-storage`, `biometric-login`, `sqlite`, `offline`, `privacy-screen`, and `oauth` need `lairport login` with a Starter or Pro plan. Run `lairport auth status --json` first: `paid_plugins` says whether this machine can download them. Tell the user before you enable one.
 - `sync` then gives `apps/native` its own Cargo workspace and `Cargo.lock`, so the server builds without the registry. Commit both. When `sync` warns that it stays in the server's workspace, tell the user before a deploy: the reference has the two variables the server needs.
 - Every `native.offline` caller handles `status: 'queued'` by telling the user, never silently. Never reload or visit a page after a `queued` result: the offline page would replace it.
-- Send an OAuth `idToken` to your server to log the user in. Never trust it in the page.
+- `native.offline` needs a web page that is already open, and a request belongs to the user who made it.
+- Your server must verify an OAuth `idToken` before it logs anyone in. Never trust one that is only decoded, or the page.
 
 ### Trying a change on a phone
 

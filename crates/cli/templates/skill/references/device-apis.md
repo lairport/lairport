@@ -4,13 +4,13 @@ Every API is on `native` from `@lairport/core`. In React or Vue, `useNative()` r
 
 | API | What it does | Plugin |
 | --- | --- | --- |
-| `native.isNative()`, `platform()`, `isDesktop()` | Where the page runs: `'ios'`, `'android'`, `'macos'`, `'windows'`, `'linux'`, or `'web'` | none |
+| `native.isNative()`, `platform()`, `isMobile()`, `isDesktop()` | Where the page runs: `'ios'`, `'android'`, `'macos'`, `'windows'`, `'linux'`, or `'web'` | none |
 | `native.supports(feature)` | Whether the installed app has a plugin (`'camera'`), a method (`'gallery.save'`), or one of your own commands. `false` in a browser and in apps built before Lairport 0.14 | none |
 | `native.app.atLeast(version)` | Whether the installed app is your `app.version` or newer, such as `'1.4.0'`. `false` in a browser | none |
-| `native.share({ title, text, url })` | The system share sheet; `false` when there is none | none |
+| `native.share({ title, text, url, files })` | The system share sheet; `false` when there is none or the user cancels. A refusal throws `ShareError`. See [Sharing](#sharing) | none; `share` for files (Alpha) |
 | `native.invoke(command, args)` | Your own commands in `apps/native/src/lib.rs` | none |
 | `native.haptics.impact(style)`, `success()`, `warning()`, `error()`, `selection()`, `vibrate(ms)` | Haptic feedback | `haptics` |
-| `native.biometrics.available()`, `method()`, `authenticate(reason)` | Face ID, Touch ID, or a fingerprint | `biometric` |
+| `native.biometrics.available()`, `method()`, `authenticate(reason)`, `verify(reason)` | Face ID, Touch ID, or a fingerprint. `verify` resolves `{ verified, reason }`, with the reason `cancelled`, `lockout`, `unavailable`, or `failed`. The answer guards the screen: your server can't check it, so it is not access control | `biometric` |
 | `native.storage.get(key)`, `put()`, `has()`, `forget()` | A key-value store on the device | `store` |
 | `native.clipboard.copy(text)`, `read()` | The clipboard | `clipboard-manager` |
 | `native.location.current()`, `watch(callback)` | Where the device is, now or each time it moves | `geolocation` |
@@ -26,24 +26,24 @@ Every API is on `native` from `@lairport/core`. In React or Vue, `useNative()` r
 | `native.opener.open(url)` | Opens a web page, `mailto:`, or `tel:` link outside the app | none |
 | `native.os.version()`, `arch()`, `locale()` | The operating system's version, processor, and language | `os` |
 | `native.deepLink.onOpen(callback)` | Each link that opens the app, before the app opens its page | `[deep_links]` (Alpha) |
-| `native.camera.takePhoto()`, `recordVideo()`, `native.gallery.pickOne()`, `pick()` | A `File` from the camera or photo library, to upload with an Inertia form | `camera` (Alpha) |
-| `native.gallery.save(file)` | Saves a photo or video (`File`, `Blob`, or a downloaded `path`) to the phone's photo library; `null` when refused, a download in a browser | `camera` (Alpha) and `[permissions] save_photos` |
-| `native.browser.open(url)` | A web page over the app, in a Custom Tab or Safari view | `browser` (Alpha) |
+| `native.camera.takePhoto()`, `recordVideo()`, `restored()`, `native.gallery.pickOne()`, `pick()` | A `File` from the camera or photo library, to upload with an Inertia form, or its path with `as: 'path'`. `null` means the user cancelled, and `pick()` then gives `[]`. See [Photos and videos](#photos-and-videos) | `camera` (Alpha) |
+| `native.gallery.save(file)` | Saves a photo or video (`File`, `Blob`, a `MediaFile` whole, or a downloaded `path`) to the phone's photo library; a download in a browser. A refusal throws `CameraError` | `camera` (Alpha) and `[permissions] save_photos` |
+| `native.browser.open(url, { toolbarColor, colorScheme })`, `close()` | A web page over the app, in a Custom Tab or Safari view. `close()` closes it on iOS, such as after a payment, and is always `false` on Android, where only the user can. A refusal throws `BrowserError` | `browser` (Alpha) |
 | `native.keyboard.onChange(callback)`, `hide()`, `accessoryBar(visible)` | The on-screen keyboard | `keyboard` (Alpha) |
 | `native.device.installId()`, `model()`, `battery()`, `flashlight(on)`, `openSettings()` | An ID for this install, the model, the battery, the flashlight, and the app's page in Settings | `device` (Alpha) |
-| `native.microphone.start()`, `pause()`, `resume()`, `stop()`, `onLevel(callback)`, `onInterrupt(callback)` | Microphone recording as `.m4a`, with a level meter; a phone call pauses it. `stop()` resolves `{ path, name, type, duration, size, file() }`. Refusals throw `MicrophoneError` with a `code` such as `permissionDenied` | `microphone` (Alpha) |
-| `native.media.play({ url, title, artist?, album?, artwork? })`, `pause()`, `resume()`, `stop()`, `seek(seconds)`, `state()`, `onChange(callback)` | Audio that keeps playing in the background, with lock-screen and notification controls. `state()` resolves `{ playing, position, duration, url }`; `onChange` hears `playing`, `paused`, `ended`, `position` about once a second, `interrupted`, `stopped`, and `error`. Plays https://, and files the app saved. Refusals throw `MediaError` with a `code` such as `notAllowed`. In a browser, an `<audio>` element with the Media Session API | `media` (Alpha) |
+| `native.microphone.start()`, `pause()`, `resume()`, `stop()`, `recordings()`, `delete(path)`, `onLevel(callback)`, `onInterrupt(callback)` | Microphone recording as `.m4a`, with a level meter; a phone call pauses it. `stop()` resolves `{ path, name, type, duration, size, file() }`. Refusals throw `MicrophoneError` with a `code` such as `permissionDenied`. See [Microphone](#microphone-alpha) | `microphone` (Alpha) |
+| `native.media.play({ url, title, artist?, album?, artwork? })`, `pause()`, `resume()`, `stop()`, `seek(seconds)`, `state()`, `onChange(callback)` | Audio that keeps playing in the background, with lock-screen and notification controls. `state()` resolves `{ playing, position, duration, url }`; `onChange` hears `playing`, `paused`, `ended`, `position` about once a second, `interrupted`, `stopped`, and `error`. Plays https:// addresses, paths on your server, and files the app saved, all without the session cookie. Refusals throw `MediaError` with a `code` such as `notAllowed`. In a browser, an `<audio>` element with the Media Session API | `media` (Alpha) |
 | `native.review.request()` | The store's review prompt, Google Play's or StoreKit's. Resolves once asked; the stores limit how often it shows and never say whether it did | `review` (Alpha) |
-| `native.files.download(url, { name, onProgress })`, `upload(url, file, { field, data, method, onProgress })` | Downloads into the app's folder and uploads with progress. A `File` posts as a form with the session; a downloaded `path` is sent as the body, for `storage::temporary_upload_url`. Errors throw `TransferError` with `status` and `body` | `transfer` (Alpha) |
-| `native.files.move(from, to, { overwrite })`, `copy(from, to, { overwrite })`, `list(folder?)` | Moves, copies, and lists the app's own files: documents (where `download` saves), data, cache, and Downloads on the desktop. A bare name is in documents; other paths are refused. Refuses to replace a file unless `overwrite` | none (Alpha) |
+| `native.files.download(url, { name, onProgress, signal, overwrite, resume })`, `upload(url, file, { field, data, method, onProgress, signal })` | Downloads into the app's folder and uploads, with progress. A refusal by the server throws `TransferError` with `status` and `body`. See [Files](#files-alpha) | `transfer` (Alpha) |
+| `native.files.move(from, to, { overwrite })`, `copy(from, to, { overwrite })`, `list(folder?)`, `delete(path)` | Moves, copies, lists, and deletes [the app's own files](#files-alpha). Every other path is refused, and so is replacing a file without `overwrite` | none (Alpha) |
 | `native.notifications.granted()`, `requestPermission()`, `send(title, options)` | Local notifications | `notification` |
 | `native.push.register()`, `unregister()`, `onTap(callback)`, `onReceive(callback)` | Push notifications | `push-notifications` |
 | `native.secureStorage.get()`, `put()`, `has()`, `forget()` | The Keychain and Android Keystore | `secure-storage` (paid) |
-| `native.biometricLogin.available()`, `enabled()`, `enable(reason)`, `login(reason)`, `disable()` | Sign back in with Face ID or a fingerprint | `biometric-login` (paid) |
+| `native.biometricLogin.available()`, `enabled()`, `account()`, `enable(reason, { account })`, `enableResult()`, `login(reason, { verify })`, `loginResult()`, `disable()` | Sign back in with Face ID or a fingerprint. The `Result` methods resolve `{ ok, reason, message }` | `biometric-login` (paid) |
 | `native.privacyScreen.enable()`, `disable()`, `lockAfter(seconds)`, `lockAfterIdle(seconds)`, `status()`, `unlock()`, `onLock()`, `onUnlock()` | Hide the app in the switcher, and lock it after time away or idle | `privacy-screen` (paid, Alpha) |
-| `native.oauth.signIn(provider)`, `refresh()`, `redirectUri()` | OAuth sign-in in the system's sheet | `oauth` (paid, Alpha) |
-| `native.db.select()`, `selectOne()`, `insert()`, `update()`, `delete()`, `statement()`, `transaction()`, `migrate()` | A SQLite database on the phone | `sqlite` (paid) |
-| `native.offline.post()`, `put()`, `patch()`, `delete()`, `queued()`, `sync()`, `onSync()`, `forget()` | Requests that wait for a connection | `offline` (paid) |
+| `native.oauth.signIn(provider)`, `pendingResult()`, `refresh()`, `signOut()`, `redirectUri()` | OAuth sign-in in the system's sheet | `oauth` (paid, Alpha) |
+| `native.db.select()`, `selectOne()`, `insert()`, `update()`, `delete()`, `statement()`, `transaction()`, `migrate(migrations, { newer })`, `use(name)`, `wipe()` | A SQLite database on the phone | `sqlite` (paid) |
+| `native.offline.post()`, `put()`, `patch()`, `delete()`, `as(user)`, `queued()`, `retry(id)`, `forget(id)`, `clear()`, `sync()`, `onSync()` | Requests from an open page that wait for a connection | `offline` (paid) |
 
 Every `on...` function, and `location.watch`, returns a function that stops listening. `lairport docs js-adapter` has every option and return value.
 
@@ -74,7 +74,24 @@ if (!tokens) {
 }
 ```
 
-`native.db` is the one exception: it throws in a browser, so call it only when `native.isNative()` is `true`.
+`native.db` is the one exception: it throws in a browser and in the desktop app, so call it only when `native.isMobile()` is `true`.
+
+## Page security
+
+A script on your page can do what the page can, in the app too.
+
+- Every page on `server.url` can use every plugin you enable and every command you register, and so can a script someone injects. A path is not a boundary, so no rule or route limits native access to some pages.
+- Serve what users upload, their HTML, and embeds from another host. Keep admin and marketing pages on a host of their own when the app holds secrets.
+- Add `lairport::content_security_policy` to the `web` middleware, so a page refuses scripts without the request's nonce. Escape user content all the same.
+- Check a command's arguments as you check a request's. List the commands that pages may not call in `lairport.toml`:
+
+  ```toml
+  [server]
+  url = "https://acme.com"
+  blocked_commands = ["reset_cache"]
+  ```
+
+- Every script can read `native.storage`, `native.secureStorage`, `native.db`, and the app's own files. Keep long-lived tokens on your server.
 
 ## Installed apps
 
@@ -102,6 +119,10 @@ if (native.supports('camera')) {
 - To suggest an update without turning anyone away, link to `/.well-known/lairport/update` with a plain `<a>`. The page links to Google Play, and to the App Store once `[ios] app_store_id` is set.
 - To move a tab from `/receipts` to `/expenses`, change `[[tabs]]`, and keep a `/receipts` route that renders the page, with a handler of its own. A redirect isn't enough: an older app hides its tab bar on `/expenses`. Drop the route once `minimum_version` has retired those apps. `lairport diff` warns when such a path is gone.
 - The app keeps the `crates/shared` it was built with, so the server must still check what an older copy accepted.
+
+## The user agent
+
+The phone app adds `Lairport/<app.version> (ios; header; tabs; actions; lairport/<version>)` to the user agent, or `android`. `header`, `tabs`, and `actions` (header buttons) are there when the app draws them, or else `none`, and `lairport/<version>` is the Lairport version that built the app. The desktop app sends `Lairport/<app.version> (macos; none; lairport/<version>)`, or `windows` or `linux`.
 
 ## Header buttons
 
@@ -217,13 +238,24 @@ Native screens are Alpha. `lairport install native-screens` adds the files. Then
 
 What a plugin of your own needs from the native projects, such as a receiver or service with its own `<meta-data>`, belongs in the plugin: its Android library's `AndroidManifest.xml`, which Gradle merges into the app, and its `build.rs`, which can call `tauri_plugin::mobile::update_android_manifest`, `update_info_plist`, and `update_entitlements`. `sync` keeps what those write.
 
-## Photos
+## Photos and videos
 
 To take a photo, a plain file input opens the camera on both phones. It needs no plugin, only `[permissions] camera`. Submit it with an ordinary Inertia form:
 
 ```html
 <input type="file" accept="image/*" capture="environment">
 ```
+
+With the `camera` plugin (Alpha):
+
+- `null` means the user cancelled. A camera or photo library they don't allow throws a `CameraError` with the code `permissionDenied`: offer `native.device.openSettings()`, which needs the `device` plugin. Apps built before 0.14 give `null` for both.
+- A `File` holds the whole photo or video in memory. Pass `as: 'path'` for a video or a full-size photo, which resolves a `MediaFile`, `{ path, name, type, size }`. Upload its `path` with `native.files.upload`, or pass it whole to `native.share` or `native.gallery.save`. It lasts until the app next starts.
+- `as: 'path'` throws an `UnsupportedError` in a browser, in the desktop app, and in apps built before 0.14, so keep the `File` version for those.
+- Android can close the app while the camera is open. Call `native.camera.restored()` when the page loads to get that photo or video.
+
+## Sharing
+
+`native.share({ files })` takes a `File`, a `MediaFile`, or a file on the phone by its path or bare name, such as `report.pdf` after a download. The page never reads a file on the phone, so its size doesn't matter; the `File`s of one call may hold 100 MB together. The `code` of a `ShareError` is `busy`, `closed`, `nothingToShare`, `notAllowed`, or `unavailable`.
 
 ## Barcodes
 
@@ -244,19 +276,36 @@ Scan barcodes with `native.scanner.scan()`. It resolves `null` when the user can
 - Add a `#[listener]` for `lairport::push::DeviceGone` that deletes the device.
 - On logout, call `native.push.unregister()` and delete the phone's device.
 
-## Downloads and uploads (Alpha)
+## Files (Alpha)
 
-Downloads carry no session cookie, so the page downloads its own routes through a `url::temporary_signed_route` URL behind `ValidateSignature`. Show an `onProgress` bar for `native.files.download()` and `upload()`.
+A page reaches only the app's own files:
+
+| Where | Folders |
+| --- | --- |
+| Phones | The app's documents folder, where downloads go, and the microphone's recordings |
+| Desktop | The files this app saved in the user's Downloads, and no others there |
+| Both | A `lairport-files` folder in the app's data, and one in its cache. The rest of the data and cache is out of reach |
+
+- A bare name, such as `report.pdf`, is in the documents folder on a phone and in `lairport-files` on the desktop. `native.files.write` and `writeText`, which need the `fs` plugin, put a bare name in `lairport-files` everywhere, so pass the path they resolve to `upload`, `move`, `copy`, and `delete`.
+- Store the `name` of a downloaded file, not its `path`: iOS can move the app's folder in an update. On the desktop a taken name becomes `report (1).pdf`, so use the `name` that `download` resolves.
+- `download` replaces a file of the same name on a phone, and not on the desktop. Pass `overwrite` to choose. On the desktop it never replaces a file in Downloads that this app didn't save.
+- Downloads carry no session cookie, so the page downloads its own routes through a `url::temporary_signed_route` URL behind `ValidateSignature`.
+- `upload` posts a `File` as a form with the session. It sends a file on the phone as the request's body, without the session, for `storage::temporary_upload_url`.
+- Show an `onProgress` bar, and a Cancel button with `signal`, which rejects with an `AbortError`. `resume: true` keeps what arrived when the connection is lost; the server must send an `ETag` and accept `Range` requests.
 
 ## Microphone (Alpha)
 
 - Use `onLevel(callback)` for a meter, and `onInterrupt(callback)` to offer resuming after a phone call.
 - Post `await recording.file()` with Inertia, or send `path` with `native.files.upload`.
+- A recording stays on the phone until the app deletes it. Call `native.microphone.delete(recording.path)` once it is uploaded.
+- A recording survives the app closing. Call `native.microphone.recordings()` when the app starts, and offer what it lists, newest first. Don't store a `path` between launches.
 - Pages that record with `getUserMedia` themselves still work in release builds, but not during `lairport dev` on an iPhone.
 
 ## Background audio (Alpha)
 
 `native.media.play()` keeps playing with the screen off and pauses for phone calls. Use `onChange(callback)` for a progress bar. Video needs no plugin: a `<video>` element plays full screen.
+
+The phone's player sends no session cookie, so play private audio through a `url::temporary_signed_route` URL behind `ValidateSignature`, or `storage::temporary_url`. Make the URL last longer than the audio and its pauses, because the player asks for more parts as it plays.
 
 ## Store reviews (Alpha)
 
