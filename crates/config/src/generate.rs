@@ -881,6 +881,9 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     private var webPage: String?
     // The ID of the user the saved page on screen was for, who owns a form sent from it.
     private var savedUser: Any?
+    // Why a visit failed while the page object before it was still on its way to the screen, such as
+    // for an expired form, whose new props come first. That page would empty `navigator.failure`.
+    private var lateFailure: String?
     // Who the page on screen named with `native.offline.as()`, as `LairportPageArgs` gives it.
     private var namedOwner: Any?
     // The key of a saved page that keeps `namedOwner`.
@@ -1965,6 +1968,7 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
         if !screenShown && url != awaited { awaitScreen(webview) }
         awaited = url
         let forgotten = timesForgotten
+        lateFailure = nil
         webview.evaluateJavaScript(
             "JSON.stringify({ at: location.href, loaded: document.readyState === 'complete', inertia: !!document.querySelector('[data-page]'), hooks: !!window.__lairportPost, page: JSON.stringify(window.__lairportPage ?? null) })"
         ) { [weak self] result, _ in
@@ -1994,6 +1998,7 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
             }
             guard self.decoded(pageURL) == self.decoded(url) else { return }
             if screens.show(over: webview, page: data, saved: false, refreshable: rule.pullToRefresh ?? true, actions: self.screenActions) {
+                if let message = self.lateFailure { screens.fail(message) }
                 self.coverPage(webview, pageURL: address)
                 if rule.saveOffline ?? false, forgotten == self.timesForgotten { self.keepPage(url, data) }
             } else {
@@ -2081,6 +2086,7 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     private func showFailure(_ status: Int) {
         endVisit()
         let message = failure(status)
+        lateFailure = message
         screens?.fail(message)
         showBanner(message, for: 3.5)
     }
@@ -3190,6 +3196,9 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
     private var webPage: String? = null
     // The ID of the user the saved page on screen was for, who owns a form sent from it.
     private var savedUser: Any? = null
+    // Why a visit failed while the page object before it was still on its way to the screen, such as
+    // for an expired form, whose new props come first. That page would empty `navigator.failure`.
+    private var lateFailure: String? = null
     // Who the page on screen named with `native.offline.as()`: an ID, JSON's null for nobody, or null
     // when it named no one.
     private var namedOwner: Any? = null
@@ -4237,6 +4246,7 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
         }
         awaited = url
         val timesForgotten = timesForgotten
+        lateFailure = null
         webView.evaluateJavascript(
             "JSON.stringify({ at: location.href, loaded: document.readyState === 'complete', inertia: !!document.querySelector('[data-page]'), hooks: !!window.__lairportPost, page: JSON.stringify(window.__lairportPage ?? null) })",
         ) { result ->
@@ -4259,6 +4269,7 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
             val address = resolve(url, pageUrl) ?: return@evaluateJavascript hideScreen()
             if (decoded(address) != decoded(url)) return@evaluateJavascript
             if (screens.show(frame, json, false, rule.pullToRefresh, night(activity.resources.configuration), screenActions)) {
+                lateFailure?.let { screens.fail(it) }
                 coverPage(webView, pageUrl)
                 if (rule.saveOffline && timesForgotten == this.timesForgotten) keepPage(url, json)
             } else {
@@ -4326,6 +4337,7 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
     private fun showFailure(status: Int) {
         endVisit()
         val message = failure(status)
+        lateFailure = message
         screens?.fail(message)
         webView?.let { showSnackbar(it, message, Snackbar.LENGTH_LONG) }
     }
@@ -5610,11 +5622,6 @@ impl Config {
                 })
             })
             .collect()
-    }
-
-    /// The first of [`Self::capabilities`] for the phones.
-    pub fn capability(&self, identifier: &str, urls: &[String]) -> Value {
-        self.capabilities(identifier, urls, PHONES).swap_remove(0)
     }
 
     /// What the app adds to its user agent on `platform`, such as

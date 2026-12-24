@@ -657,12 +657,13 @@ final class NativeNavigator: ObservableObject {
             NSLog("%@", "The form for \(url) has more than 10 MB of files. Send larger ones with the `transfer` plugin.")
             return actions.fail(413)
         }
-        let uploads = files.map { field, file in
+        // A dictionary has no order of its own. The same form must read the same each time: the page
+        // compares it with the last one, and gives one sent again the same `Idempotency-Key`.
+        let uploads = files.sorted { $0.key < $1.key }.map { field, file in
             ["field": field, "name": file.name, "type": file.type, "data": file.data.base64EncodedString()]
         }
-        // A dictionary has no order of its own, and the page compares the form with the last one.
         guard let form = try? JSONSerialization.data(withJSONObject: data, options: .sortedKeys),
-            let sent = try? JSONSerialization.data(withJSONObject: uploads) else { return }
+            let sent = try? JSONSerialization.data(withJSONObject: uploads, options: .sortedKeys) else { return }
         // At once, because a second tap can come before the page answers.
         processing = true
         failure = nil

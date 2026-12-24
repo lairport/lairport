@@ -6620,6 +6620,49 @@ fn a_native_screen_can_say_why_its_form_failed() {
     }
 }
 
+/// An expired form reloads the page's props and then fails. The screen drew those props after the
+/// message had come, which emptied it, so a dialog said nothing.
+#[test]
+fn a_page_that_was_on_its_way_keeps_the_message_of_a_later_failure() {
+    let config = with_screens("com.acme.app");
+    let (android, ios) = (config.android_plugin(), config.ios_plugin());
+    for (shell, show, asks, empty, again, cover) in [
+        (
+            &android,
+            "    private fun showScreen(",
+            "webView.evaluateJavascript(",
+            "lateFailure = null",
+            "lateFailure?.let { screens.fail(it) }",
+            "coverPage(webView, pageUrl)",
+        ),
+        (
+            &ios,
+            "    private func showScreen(",
+            "webview.evaluateJavaScript(",
+            "lateFailure = nil",
+            "if let message = self.lateFailure { screens.fail(message) }",
+            "self.coverPage(webview, pageURL: address)",
+        ),
+    ] {
+        let show = between(shell, show, "\n    }\n");
+        let at = |text: &str| show.find(text).unwrap_or_else(|| panic!("{text} is not in {show}"));
+        assert!(at(empty) < at(asks) && at(asks) < at(again) && at(again) < at(cover), "{show}");
+        assert!(shell.contains("lateFailure = message\n        screens?.fail(message)"), "{shell}");
+    }
+}
+
+/// A form with files that was sent again after a lost connection got a new `Idempotency-Key`, because
+/// a Swift dictionary gives its entries in another order each time.
+#[test]
+fn an_ios_form_reads_the_same_each_time_it_is_sent() {
+    let swift = with_screens("com.acme.app").ios_screens();
+    let post = between(&swift, "    func post(", "\n    }\n");
+    assert!(post.contains("files.sorted { $0.key < $1.key }.map { field, file in"), "{post}");
+    for json in ["data", "uploads"] {
+        assert!(post.contains(&format!("data(withJSONObject: {json}, options: .sortedKeys)")), "{post}");
+    }
+}
+
 /// A search that waits for the user to stop typing canceled the page of a tab tapped meanwhile.
 #[test]
 fn a_native_screen_knows_that_another_page_is_on_its_way() {

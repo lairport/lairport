@@ -2200,7 +2200,7 @@ mod tests {
             plugins
                 .contains("    #[cfg(desktop)]\n    let builder = builder.plugin(tauri_plugin_notification::init());")
         );
-        let phones = config.capability("mobile", &[]).to_string();
+        let phones = config.capabilities("mobile", &[], lairport_config::PHONES)[0].to_string();
         assert!(!phones.contains("\"notification:default\""), "{phones}");
         assert!(phones.contains("\"notifications:default\""), "{phones}");
     }
