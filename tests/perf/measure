@@ -1,0 +1,247 @@
+#!/usr/bin/env node
+// Measures how fast an app starts, how much memory it takes and how big it is, and exits 1 when a
+// figure is over its limit in budgets.json. A limit of `null` only reports. In GitHub Actions the
+// figures also go to the job's summary.
+//
+//   tests/perf/measure android app.aab --app com.acme.app
+//   tests/perf/measure ios Acme.app --app com.acme.app --only launch
+//   tests/perf/measure desktop Acme.app
+//
+// Android, on the emulator or phone that `adb` finds:
+// - launch: the median of five cold starts, from the tap to the first frame, in ms.
+// - memory: the PSS of the app's own processes 10 seconds after its page loads. Android runs the
+//   page itself in a process of the WebView's, which this leaves out.
+// - size: what Google Play sends to a device with this one's ABI, or an APK's own size. An .aab needs
+//   bundletool, on the PATH or as the .jar that BUNDLETOOL names.
+//
+// iOS, on a booted simulator:
+// - launch: the median of five cold starts, from the launch to the first request for a page. This
+//   script is the server then, so build the app with server.url http://127.0.0.1:8000, or pass
+//   --port. A release build refuses that address, so measure a debug one.
+// - size: the .app. Measure a release build.
+//
+// Desktop: size only.
+//
+// The limits are for CI. A real phone is slower or faster than CI's emulator, so its launch and
+// memory are only reported. Set a new launch or memory limit from a green CI run plus 20 percent,
+// and a size limit from the current size plus 10 percent.
+import { execFile, spawnSync } from 'node:child_process';
+import { appendFileSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import http from 'node:http';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { parseArgs, promisify } from 'node:util';
+import { androidDriver } from '../visual/native-driver.mjs';
+
+const FIGURES = { android: ['launch', 'memory', 'size'], ios: ['launch', 'size'], desktop: ['size'] };
+const UNITS = { launch: 'ms', memory: 'MB', size: 'MB' };
+const STARTS = 5;
+const USAGE = 'Usage: tests/perf/measure <android|ios|desktop> <bundle> --app <id> [--only launch,memory,size] [--json <file>] [--budgets <file>] [--port <port>] [--simulator <udid>]';
+
+const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+const megabytes = (bytes) => Math.round(bytes / 100_000) / 10;
+const median = (values) => values.toSorted((a, b) => a - b)[values.length >> 1];
+const wrong = (message) => {
+    console.error(`${message} ${USAGE}`);
+    process.exit(2);
+};
+
+function run(program, ...list) {
+    const { status, stdout, stderr, error } = spawnSync(program, list, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+    if (error?.code === 'ENOENT') throw new Error(`${program} is not on your PATH. Install it, then run this again.`);
+    if (status !== 0) throw new Error(`\`${program} ${list.join(' ')}\` failed: ${(stderr || stdout || String(error)).trim()}`);
+    return stdout;
+}
+
+function bytesIn(path) {
+    const entry = lstatSync(path);
+    return entry.isDirectory() ? readdirSync(path).reduce((sum, name) => sum + bytesIn(join(path, name)), 0) : entry.size;
+}
+
+const adb = (...list) => run('adb', ...list);
+const bundletool = (...list) => (process.env.BUNDLETOOL ? run('java', '-jar', process.env.BUNDLETOOL, ...list) : run('bundletool', ...list));
+
+async function measureAndroid({ bundle, app, only }) {
+    const figures = {};
+    const work = mkdtempSync(join(tmpdir(), 'measure-'));
+    try {
+        const apks = join(work, 'app.apks');
+        const store = bundle.endsWith('.aab');
+        // The APKs that Google Play would make, signed with this machine's debug key.
+        if (store) bundletool('build-apks', `--bundle=${bundle}`, `--output=${apks}`);
+        if (only.includes('size')) {
+            if (store) {
+                const abi = adb('shell', 'getprop', 'ro.product.cpu.abi').trim();
+                const sizes = bundletool('get-size', 'total', `--apks=${apks}`, '--dimensions=ABI');
+                const row = sizes.split('\n').map((line) => line.trim().split(',')).find(([name]) => name === abi);
+                if (!row) throw new Error(`${bundle} has no code for this device, which is ${abi}. Build it with \`--target\` for that ABI.`);
+                figures.size = megabytes(Number(row.at(-1)));
+            } else {
+                figures.size = megabytes(bytesIn(bundle));
+            }
+        }
+        if (only.includes('launch') || only.includes('memory')) {
+            if (store) bundletool('install-apks', `--apks=${apks}`);
+            else adb('install', '-r', bundle);
+            Object.assign(figures, await startAndroid(app, only));
+        }
+    } finally {
+        rmSync(work, { recursive: true, force: true });
+    }
+    return figures;
+}
+
+async function startAndroid(app, only) {
+    const figures = {};
+    const activity = adb('shell', 'cmd', 'package', 'resolve-activity', '--brief', '-a', 'android.intent.action.MAIN', '-c', 'android.intent.category.LAUNCHER', app)
+        .trim().split('\n').at(-1).trim();
+    if (!activity.startsWith(`${app}/`)) throw new Error(`${app} is not on the device. Pass the app ID of the bundle as --app.`);
+    const times = [];
+    for (let start = 0; start < (only.includes('launch') ? STARTS : 1); start++) {
+        adb('shell', 'am', 'force-stop', app);
+        await sleep(2000);
+        const answer = adb('shell', 'am', 'start', '-W', '-n', activity);
+        const time = /^TotalTime: (\d+)/m.exec(answer)?.[1];
+        // Without the state, a start that only brought the app back would count as a fast one.
+        if (!time || !/^LaunchState: COLD/m.test(answer)) throw new Error(`Android did not start ${app} cold: ${answer.trim()}`);
+        times.push(Number(time));
+    }
+    if (only.includes('launch')) figures.launch = median(times);
+    if (only.includes('memory')) {
+        await androidPage(app);
+        await sleep(10_000);
+        const memory = adb('shell', 'dumpsys', 'meminfo', app);
+        const processes = [...memory.matchAll(/TOTAL PSS:\s+(\d+)/g)];
+        if (!processes.length) throw new Error(`Android gave no memory figure for ${app}: ${memory.trim().slice(0, 300)}`);
+        figures.memory = megabytes(processes.reduce((sum, [, kilobytes]) => sum + Number(kilobytes) * 1024, 0));
+    }
+    return figures;
+}
+
+// Waits until the WebView shows a page of the server's. The offline page has a button with the ID
+// `retry`, and would measure less than the app.
+async function androidPage(app) {
+    const { nodes } = androidDriver({ adb: (...list) => ({ stdout: adb(...list) }), sleep });
+    let offline = false;
+    for (let tries = 0; tries < 60; tries++) {
+        const page = ((await nodes(1)) ?? []).filter((node) => node.web);
+        offline = page.some((node) => node.id === 'retry');
+        if (!offline && page.some((node) => node.text || node.description)) return;
+        await sleep(2000);
+    }
+    throw new Error(`${app} ${offline ? 'stayed on its offline page' : 'never showed a page'}. Check that the device reaches the app's server.url.`);
+}
+
+async function measureIos({ bundle, app, only, port, simulator }) {
+    const figures = {};
+    if (only.includes('size')) figures.size = megabytes(bytesIn(bundle));
+    if (!only.includes('launch')) return figures;
+
+    const simctl = (...list) => run('xcrun', 'simctl', ...list);
+    let asked = () => {};
+    const server = http.createServer((request, response) => {
+        // Only a page, not the app's own request for the server's navigation rules.
+        if (request.headers.accept?.includes('text/html')) asked(performance.now());
+        response.writeHead(200, { 'content-type': 'text/html' }).end('<!doctype html><title>Measure</title><p>Measuring.</p>');
+    });
+    await new Promise((done, failed) => {
+        server.once('error', (error) => failed(new Error(`This script can't answer on port ${port}: ${error.message}. Stop the server that uses it.`)));
+        server.listen(port, '127.0.0.1', done);
+    });
+    try {
+        simctl('install', simulator, bundle);
+        const times = [];
+        for (let start = 0; start < STARTS; start++) {
+            // It fails when the app isn't running.
+            spawnSync('xcrun', ['simctl', 'terminate', simulator, app]);
+            await sleep(2000);
+            const page = new Promise((done) => (asked = done));
+            const began = performance.now();
+            // Not `simctl()`, which would keep the server from answering until it returns.
+            await promisify(execFile)('xcrun', ['simctl', 'launch', simulator, app]);
+            const at = await Promise.race([page, sleep(60_000)]);
+            if (!at) throw new Error(`${app} never asked http://127.0.0.1:${port} for a page. Build it with that server.url, or pass its --port.`);
+            times.push(Math.round(at - began));
+        }
+        figures.launch = median(times);
+        spawnSync('xcrun', ['simctl', 'terminate', simulator, app]);
+    } finally {
+        server.close();
+        server.closeAllConnections();
+    }
+    return figures;
+}
+
+let args, positionals;
+try {
+    ({ values: args, positionals } = parseArgs({
+        allowPositionals: true,
+        options: {
+            app: { type: 'string' },
+            only: { type: 'string' },
+            json: { type: 'string' },
+            budgets: { type: 'string', default: join(import.meta.dirname, 'budgets.json') },
+            port: { type: 'string', default: '8000' },
+            simulator: { type: 'string', default: 'booted' },
+        },
+    }));
+} catch (error) {
+    wrong(error.message);
+}
+const [platform, bundle] = positionals;
+if (!FIGURES[platform] || !bundle) wrong('Name a platform and the app to measure.');
+const only = args.only?.split(',') ?? FIGURES[platform];
+const unknown = only.find((name) => !FIGURES[platform].includes(name));
+if (unknown !== undefined) wrong(`There is no figure "${unknown}" for ${platform}.`);
+if (!args.app && only.some((name) => name !== 'size')) wrong('Name the app ID with --app.');
+
+let figures;
+let phone = false;
+try {
+    if (platform === 'android') {
+        figures = await measureAndroid({ bundle, app: args.app, only });
+        // Newer emulators set only the second one.
+        phone = !['ro.kernel.qemu', 'ro.boot.qemu'].some((name) => adb('shell', 'getprop', name).trim() === '1');
+    } else if (platform === 'ios') {
+        figures = await measureIos({ bundle, app: args.app, only, port: Number(args.port), simulator: args.simulator });
+    } else {
+        figures = { size: megabytes(bytesIn(bundle)) };
+    }
+} catch (error) {
+    console.error(error.message);
+    process.exit(1);
+}
+
+const key = (name) => `${name}_${UNITS[name].toLowerCase()}`;
+const budgets = JSON.parse(readFileSync(args.budgets, 'utf8'))[platform];
+const rows = only.map((name) => {
+    const limit = budgets[key(name)];
+    const applies = limit !== null && !(phone && name !== 'size');
+    return {
+        name,
+        figure: `${figures[name]} ${UNITS[name]}`,
+        limit: limit === null ? 'none yet' : `${limit} ${UNITS[name]}${applies ? '' : ', for CI only'}`,
+        over: applies && figures[name] > limit,
+    };
+});
+for (const { name, figure, limit, over } of rows) console.log(`${name}: ${figure} (limit: ${limit})${over ? ', over the limit' : ''}`);
+if (args.json) {
+    mkdirSync(dirname(args.json), { recursive: true });
+    writeFileSync(args.json, `${JSON.stringify(Object.fromEntries(only.map((name) => [key(name), figures[name]])), null, 4)}\n`);
+}
+if (process.env.GITHUB_STEP_SUMMARY) {
+    appendFileSync(process.env.GITHUB_STEP_SUMMARY, [
+        `### ${{ android: 'Android', ios: 'iOS', desktop: 'Desktop' }[platform]} performance`,
+        '',
+        '| Figure | Measured | Limit | |',
+        '| --- | --- | --- | --- |',
+        ...rows.map(({ name, figure, limit, over }) => `| ${name} | ${figure} | ${limit} | ${over ? 'over the limit' : ''} |`),
+        '',
+        '',
+    ].join('\n'));
+}
+const over = rows.filter((row) => row.over);
+for (const { name, figure, limit } of over) {
+    console.error(`The ${name} of the ${platform} app is ${figure}, over its limit of ${limit}. Find what added to it, or raise ${key(name)} in tests/perf/budgets.json and say why in the commit.`);
+}
+process.exit(over.length ? 1 : 0);

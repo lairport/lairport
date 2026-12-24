@@ -291,6 +291,14 @@ jobs:
         if: matrix.platform == 'desktop-linux'
         run: xvfb-run -a -s "-screen 0 1600x1000x24" dbus-run-session -- node tests/visual/run.mjs --platform desktop-linux --kit ${{ matrix.kit }} --app "$APP" --bundle "$BUNDLE" --out "$OUT"
 
+      # tests/perf/measure answers the app itself, so this takes the debug build: a release one refuses
+      # a server on this machine.
+      - name: Measure the launch on iOS
+        if: "!cancelled() && matrix.platform == 'ios' && matrix.kit == 'hybrid' && env.SIMULATOR != ''"
+        run: |
+          id="$(sed -n 's/^id = "\(.*\)"/\1/p' "$APP/lairport.toml" | head -1)"
+          tests/perf/measure ios "$BUNDLE" --app "$id" --only launch --simulator "$SIMULATOR" --json "$OUT/launch.json"
+
       # The store builds: a release build can fail where a debug one passes, so build each the way
       # a store upload would, with a production server.url, and check what goes to the store. They
       # run even when a screen differs.
@@ -309,6 +317,11 @@ jobs:
           [[ -n "$icon" ]] || { echo "No 1024 px App Store icon was generated." >&2; exit 1; }
           sips -g hasAlpha "$icon" | grep -q 'hasAlpha: no' || { echo "The App Store icon $icon has an alpha channel." >&2; exit 1; }
           echo "The release build works, and its App Store icon has no alpha channel."
+          echo "RELEASE_BUNDLE=$PWD/$bundle" >> "$GITHUB_ENV"
+
+      - name: Measure the size of the iOS release
+        if: "!cancelled() && matrix.platform == 'ios' && matrix.kit == 'hybrid' && env.RELEASE_BUNDLE != ''"
+        run: tests/perf/measure ios "$RELEASE_BUNDLE" --only size --json "$OUT/size.json"
 
       # The binary that goes to iPhones, which the simulator can't run. Signing needs an Apple team.
       - name: Release build for iPhone, unsigned
@@ -332,9 +345,11 @@ jobs:
         env:
           # A Java properties file and Gradle must keep #, quotes, $, and spaces as they are.
           KEY_PASSWORD: 'p#ss "word" $HOME end'
+          # The hybrid kit's release is measured below, with a page of its own from the deployed copy.
+          RELEASE_URL: ${{ matrix.kit == 'hybrid' && 'https://lairport-hybrid-demo-production-lz21kf.laravel.cloud' || 'https://example.com' }}
         run: |
           export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
-          perl -pi -e 's|^url = "http://127\.0\.0\.1:8000"|url = "https://example.com"|' lairport.toml
+          perl -pi -e 's|^url = "http://127\.0\.0\.1:8000"|url = "$ENV{RELEASE_URL}"|' lairport.toml
           id="$(sed -n 's/^id = "\(.*\)"/\1/p' lairport.toml | head -1)"
           mkdir -p "$HOME/.lairport/keystores"
           keystore="$HOME/.lairport/keystores/$id.jks"
@@ -347,6 +362,26 @@ jobs:
           jarsigner -verify "$aab" | grep -q 'jar verified' || { echo "$aab isn't signed with the upload key." >&2; exit 1; }
           "$GITHUB_WORKSPACE/tests/starter-kits/check-bundle" . "$aab"
           echo "The release bundle is signed, with the special-character password intact."
+          { echo "RELEASE_BUNDLE=$PWD/$aab"; echo "APP_ID=$id"; } >> "$GITHUB_ENV"
+
+      - name: Install bundletool
+        if: "!cancelled() && matrix.platform == 'android' && matrix.kit == 'hybrid' && env.RELEASE_BUNDLE != ''"
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/bundletool.jar" https://github.com/google/bundletool/releases/download/1.18.3/bundletool-all-1.18.3.jar
+          echo "a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29  $RUNNER_TEMP/bundletool.jar" | sha256sum -c
+          echo "BUNDLETOOL=$RUNNER_TEMP/bundletool.jar" >> "$GITHUB_ENV"
+
+      - name: Measure the Android release
+        if: "!cancelled() && matrix.platform == 'android' && matrix.kit == 'hybrid' && env.BUNDLETOOL != ''"
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          profile: pixel_7
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: tests/perf/measure android "$RELEASE_BUNDLE" --app "$APP_ID" --json "$OUT/performance.json"
 
       - uses: actions/upload-artifact@v7
         if: always()

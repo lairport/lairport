@@ -1,0 +1,5 @@
+{
+    "android": { "launch_ms": null, "memory_mb": null, "size_mb": 5.5 },
+    "ios": { "launch_ms": null, "size_mb": null },
+    "desktop": { "size_mb": null }
+}
