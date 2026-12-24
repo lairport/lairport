@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
 # Unpacks an app made by ./make-app and packed by ./pack-app, pointed at this checkout's lairport
-# crate, and installs its JavaScript packages.
+# crate, and installs its JavaScript packages. `--no-install` leaves them out, for an app that only
+# Cargo checks.
 #
 #   tests/starter-kits/unpack-app hybrid-app.tar.gz /tmp/hybrid-app
 set -euo pipefail
 
-archive="${1:?usage: unpack-app <archive> <dir>}"
-dir="${2:?usage: unpack-app <archive> <dir>}"
+usage='usage: unpack-app <archive> <dir> [--no-install]'
+archive="${1:?$usage}"
+dir="${2:?$usage}"
+[[ $# -lt 3 || "$3" == --no-install ]] || { echo "$usage" >&2; exit 1; }
 repo="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
 if [[ "${OS:-}" == "Windows_NT" ]]; then
     # Git Bash's tar can't read `D:\...` paths; Cargo reads forward slashes on Windows too.
@@ -18,5 +21,5 @@ mkdir -p "$dir"
 tar -xzf "$archive" -C "$dir"
 cd "$dir"
 REPO="$repo" perl -pi -e 's/\@\@REPO\@\@/$ENV{REPO}/g' Cargo.toml
-npm ci --silent
+[[ $# -ge 3 ]] || npm ci --silent
 echo "Unpacked the app into $dir."

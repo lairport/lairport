@@ -151,11 +151,7 @@ jobs:
 
       - name: Make room for the emulator, and enable KVM
         if: matrix.platform == 'android'
-        run: |
-          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/.ghcup "$AGENT_TOOLSDIRECTORY/CodeQL"
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
+        run: tests/starter-kits/prepare-emulator
 
       - name: Install Linux desktop prerequisites
         if: matrix.platform == 'desktop-linux'
@@ -163,19 +159,9 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -y -q libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev xvfb xdotool imagemagick dbus-x11
 
-      # AXe taps the system's "Open in" alert that a deep link from outside the app shows.
-      # AXe is pinned: 2.3.0 refuses to tap the "Open in" alert, so the deep link checks failed on iOS
-      # while 2.2.0 passed them. Move the version by hand, once a run passes.
       - name: Install XcodeGen and AXe
         if: startsWith(matrix.platform, 'ios')
-        run: |
-          curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
-          echo "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c
-          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$HOME"
-          echo "$HOME/xcodegen/bin" >> "$GITHUB_PATH"
-          mkdir -p "$HOME/axe"
-          curl -fsSL https://github.com/cameroncooke/AXe/releases/download/v2.2.0/AXe-macOS-v2.2.0-universal.tar.gz | tar -xz -C "$HOME/axe"
-          echo "$HOME/axe" >> "$GITHUB_PATH"
+        run: tests/starter-kits/install-ios-tools
 
       - run: tests/starter-kits/start-postgres
       - run: cargo build -p lairport
@@ -402,11 +388,7 @@ jobs:
           key: android-cloud
 
       - name: Make room for the emulator, and enable KVM
-        run: |
-          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/.ghcup "$AGENT_TOOLSDIRECTORY/CodeQL"
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
+        run: tests/starter-kits/prepare-emulator
 
       - run: tests/starter-kits/start-postgres
       - run: cargo build -p lairport
