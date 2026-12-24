@@ -12,13 +12,13 @@ h1 { font-size: 20px; }
 </style>
 </head>
 <body>
-<h1>Dialog, opener, os, location and links</h1>
+<h1>@lairport/core</h1>
 <p id="step">Starting...</p>
 <ol id="results"></ol>
 <script type="module">
 // Runs each step in order. The device script waits for each `step` line in the server's log,
-// then presses the dialog button the step expects, or backs out of the browser.
-import { native } from './core.js';
+// then presses the button the step expects, opens the keyboard, or backs out of the browser.
+import { connectRouter, headerButtons, native, UnsupportedError } from './core.js';
 
 const list = document.getElementById('results');
 
@@ -61,6 +61,146 @@ await step('confirm with labels', async () => {
 await step('os', async () => {
     const [version, arch, locale] = [native.os.version(), native.os.arch(), await native.os.locale()];
     return [Boolean(version && arch && locale), `version=${version} arch=${arch} locale=${locale}`];
+});
+
+await step('app info', async () => {
+    const { platform, version, lairport, plugins } = native.app.info();
+    const named = ['dialog', 'fs', 'transfer', 'keyboard'].every((plugin) => plugins?.includes(plugin));
+    return [platform === 'android' && version === '1.0.0' && Boolean(lairport) && named, `${version} by ${lairport} with ${plugins}`];
+});
+
+await step('supports', async () => {
+    const [dialog, camera] = [native.supports('dialog'), native.supports('camera')];
+    return [dialog && !camera, `dialog=${dialog} camera=${camera}`];
+});
+
+// make-app leaves the app at version 1.0.0.
+await step('at least', async () => {
+    const [same, newer] = [native.app.atLeast('1.0.0'), native.app.atLeast('1.0.1')];
+    return [same && !newer, `1.0.0=${same} 1.0.1=${newer}`];
+});
+
+/** What `call` rejects with, or `null` when it resolves. */
+const refusal = (call) => call.then(() => null, (error) => error);
+
+await step('camera without the plugin', async () => {
+    const error = await refusal(native.camera.takePhoto());
+    return [error instanceof UnsupportedError && error.feature === 'camera', String(error)];
+});
+
+await step('haptics without the plugin', async () => {
+    await native.haptics.success();
+    return [true, 'nothing happened'];
+});
+
+// Pages may listen to events, as deepLink.onOpen does below, but not send them.
+await step('emit is refused', async () => {
+    const error = await refusal(native.invoke('plugin:event|emit', { event: 'corecheck', payload: null }));
+    return [error instanceof UnsupportedError, String(error)];
+});
+
+// The script installs a new app, so this is the first file it writes.
+await step('files', async () => {
+    const path = await native.files.write('check.txt', new TextEncoder().encode('Lunch, 12 €'));
+    const [written, text] = [await native.files.exists('check.txt'), await native.files.readText('check.txt')];
+    await native.files.delete(path);
+    const left = await native.files.exists('check.txt');
+    return [written && text === 'Lunch, 12 €' && !left, `written=${written} text=${text} left=${left}`];
+});
+
+await step('download', async () => {
+    const { path, name, size } = await native.files.download(`${location.origin}/report.txt`);
+    const text = await native.files.readText(path);
+    return [name === 'report.txt' && size === text.length && text === 'Receipts for December\n', `${name}, ${size} bytes`];
+});
+
+const pause = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
+
+// In an app without the command, core shows a <dialog> in the page instead.
+await step('action sheet', async () => {
+    const choice = native.dialog.actionSheet({ title: 'Receipt 42', actions: ['Share', { label: 'Delete', destructive: true }] });
+    await pause(500);
+    const inPage = document.querySelector('dialog') !== null;
+    return [(await choice) === 'Delete' && !inPage, `${await choice}${inPage ? ', in the page' : ''}`];
+});
+
+// Stays on the step while the toast shows, for the screenshot.
+await step('toast', async () => {
+    await native.toast('Your receipt is saved.', { duration: 'long' });
+    const inPage = document.querySelector('[data-lairport-toast]') !== null;
+    await pause(3000);
+    return [!inPage, inPage ? 'in the page' : 'native'];
+});
+
+/** The next keyboard change to `open`. */
+const keyboardTurns = (open) => new Promise((resolve) => {
+    const stop = native.keyboard.onChange((keyboard) => {
+        if (keyboard.open === open) {
+            stop();
+            resolve();
+        }
+    });
+});
+
+// The script taps the field once. The keyboard plugin tells of each change once, so the same change
+// twice is a second listener. Tauri warns of an event for a listener that the page took away but the
+// app still has.
+await step('listeners', async () => {
+    const field = document.createElement('input');
+    field.value = 'Tap here';
+    document.getElementById('step').after(field);
+    const { warn } = console;
+    let orphans = 0;
+    console.warn = (...args) => {
+        if (String(args[0]).includes("Couldn't find callback id")) orphans++;
+        warn(...args);
+    };
+
+    const heard = [];
+    const listen = () => native.keyboard.onChange((keyboard) => heard.push(JSON.stringify(keyboard)));
+    for (let added = 0; added < 20; added++) {
+        listen()();
+        // Lets the app add this one and take it away before the next.
+        await pause(50);
+    }
+    const stop = listen();
+    await keyboardTurns(true);
+    await pause(1000);
+    const opened = heard.length;
+    const twice = heard.some((change, index) => change === heard[index - 1]);
+
+    stop();
+    const closed = keyboardTurns(false);
+    await native.keyboard.hide();
+    await closed;
+    await pause(500);
+    const after = heard.length - opened;
+    field.remove();
+    console.warn = warn;
+
+    return [opened > 0 && !twice && after === 0 && orphans === 0, `heard=${opened} twice=${twice} after=${after} orphans=${orphans}`];
+});
+
+// The script reads the window's flag while each alert is open.
+await step('keep awake', async () => {
+    await native.screen.keepAwake();
+    await native.dialog.alert('The screen stays on.');
+    return [true, 'closed'];
+});
+
+await step('allow sleep', async () => {
+    await native.screen.allowSleep();
+    await native.dialog.alert('The screen may sleep.');
+    return [true, 'closed'];
+});
+
+// <NativeHeader> without React or Vue. The page has no Inertia, so its router only loads pages.
+await step('header button', async () => {
+    connectRouter({ on() {}, reload() {}, visit: (url) => location.assign(url) });
+    const buttons = headerButtons();
+    await new Promise((onClick) => buttons.show({ actions: [{ label: 'Save receipt', icon: 'check', onClick }] }));
+    buttons.remove();
+    return [true, 'tapped'];
 });
 
 // Resolves once the browser starts; the script checks the server saw the page, then backs out.

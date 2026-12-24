@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Makes a test app with the dialog, os and geolocation plugins and the corecheck:// link scheme in
-# <dir>, for the check page of @lairport/core's native.dialog, native.opener, native.os,
-# native.location.watch and native.deepLink.onOpen, loaded from http://127.0.0.1:8000 (serve it with
-# server.py; on a phone, `adb reverse tcp:8000 tcp:8000`).
+# Makes a test app in <dir> for the check page of @lairport/core. It has a native header, the
+# corecheck:// link scheme, and the dialog, os, geolocation, fs, transfer and keyboard plugins, the
+# last two from this repository. It has no camera and no haptics, because the page checks what a
+# missing plugin does. The app loads the page from http://127.0.0.1:8000 (serve it with server.py;
+# on a phone, `adb reverse tcp:8000 tcp:8000`).
 #
 #   packages/mobile/tests/device/make-app /tmp/core-app
 #   cd /tmp/core-app && lairport build android --debug --apk
@@ -26,7 +27,7 @@ edition = "2024"
 name = "app"
 
 [dependencies]
-laravel-rust = "0.2"
+laravel-rust = "0.5"
 TOML
 touch src/lib.rs
 echo '{ "scripts": { "dev:server": "python3 server.py" } }' > package.json
@@ -43,9 +44,11 @@ for (const deps of [app.dependencies, app.devDependencies]) {
 fs.writeFileSync("package.json", JSON.stringify(app, null, 2) + "\n");
 '
 npm install --no-audit --no-fund --loglevel=error
-perl -pi -e 's/^\[plugins\]$/[plugins]\ndialog = true\nos = true\ngeolocation = true/' lairport.toml
+perl -ni -e 'print unless /^haptics = /; print "dialog = true\nos = true\ngeolocation = true\nfs = true\ntransfer = true\nkeyboard = true\n" if /^\[plugins\]$/' lairport.toml
 grep -q '^geolocation = true' lairport.toml
 cat >> lairport.toml <<'TOML'
+
+[header]
 
 [permissions]
 location = "Checks native.location.watch."
@@ -54,6 +57,7 @@ location = "Checks native.location.watch."
 schemes = ["corecheck"]
 TOML
 "$lairport" sync
+"$repo/plugins/tests/use-plugins" "$PWD" transfer keyboard
 
 # The page imports the JS package as it is in this repository. A fresh checkout has no
 # node_modules there yet, so install them first.

@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
-# Runs @lairport/core's check page for native.dialog, native.opener and native.os on a running
-# Android emulator or phone: presses OK on an alert, Cancel on a confirm, and Delete on one with
-# custom labels, checks the reported OS version against the device's, and backs out of the
-# browser native.opener opens. Then grants the location for native.location.watch, and sends the
-# app a corecheck:// link, which native.deepLink.onOpen hears before the app opens its page.
-# Takes a screenshot of each dialog into out/, and exits non-zero unless every check passes.
+# Runs @lairport/core's check page on a running Android emulator or phone, in a new install of the
+# app. The page checks by itself what the app says of its version and plugins, the calls it must
+# refuse, and its files. This script presses OK on an alert, Cancel on a confirm, and Delete on one
+# with custom labels and on an action sheet, opens the keyboard for the listeners, reads whether the
+# app keeps the screen on, and taps the page's button in the header. It checks the reported OS
+# version against the device's, and backs out of the browser native.opener opens. Then it sends the
+# app a corecheck:// link, which native.deepLink.onOpen hears before the app opens its page. It
+# grants the location for native.location.watch first. Takes a screenshot of each dialog into out/,
+# and exits non-zero unless every check passes.
 #
 #   packages/mobile/tests/device/check-android out/core.apk
 set -euo pipefail
@@ -15,11 +18,14 @@ out="$here/out"
 log="$out/server.log"
 app=app.lairport.corecheck
 mkdir -p "$out"
+: > "$log"
 
 demo() { adb shell am broadcast -a com.android.systemui.demo -e command "$@" > /dev/null; }
-# Leaves the phone as it was found: its real clock back, the port forward removed, and the server stopped.
+show_ime="$(adb shell settings get secure show_ime_with_hard_keyboard | tr -d '\r')"
+# Leaves the phone as it was found: its real clock and keyboard setting back, the port forward removed, and the server stopped.
 finish() {
     demo exit || true
+    [[ "$show_ime" == 1 ]] || adb shell settings put secure show_ime_with_hard_keyboard "${show_ime/null/0}" || true
     adb shell settings put global sysui_demo_allowed 0 || true
     adb logcat -d > "$out/logcat.txt" 2>/dev/null || true
     adb reverse --remove tcp:8000 2>/dev/null || true
@@ -28,13 +34,17 @@ finish() {
 trap finish EXIT
 adb logcat -c || true
 
+# Emulators have a hardware keyboard, which keeps the on-screen one closed unless told otherwise.
+adb shell settings put secure show_ime_with_hard_keyboard 1
+
 # Demo mode, as tests/visual/run.mjs sets it, so screenshots keep the same status bar.
 adb shell settings put global sysui_demo_allowed 1
 demo enter
 demo clock -e hhmm 0941
 demo notifications -e visible false
 
-python3 -u "$here/server.py" > "$log" 2>&1 &
+# Both the server and this script add lines to the log.
+python3 -u "$here/server.py" >> "$log" 2>&1 &
 server=$!
 # The app loads the page once, so wait until the server answers. Some machines take seconds to
 # start it, while Python looks up their own host name.
@@ -43,7 +53,9 @@ for _ in $(seq 1 100); do
     sleep 0.2
 done
 adb reverse tcp:8000 tcp:8000
-adb install -r "$apk" > /dev/null
+# A new install, so the app has none of the files and folders of an earlier run.
+adb uninstall "$app" > /dev/null 2>&1 || true
+adb install "$apk" > /dev/null
 # The page's location watch asks nothing once the app may read the location. An emulator needs a
 # position too; a phone uses its own.
 adb shell pm grant "$app" android.permission.ACCESS_FINE_LOCATION
@@ -71,8 +83,18 @@ logged() {
     grep -qE "^(PASS|FAIL) $1( |\$)" "$log"
 }
 
+# Reads the window manager to its end: adb fails when its reader stops early, and pipefail passes
+# that on.
 in_app() {
-    adb shell dumpsys window | grep -m1 mCurrentFocus | grep -q "$app/"
+    adb shell dumpsys window | awk -v app="$app/" '/mCurrentFocus/ && !seen++ { ours = index($0, app) } END { exit !ours }'
+}
+
+# Whether one of the app's windows keeps the screen on.
+keeps_screen_on() {
+    adb shell dumpsys window windows | awk -v app="$app/" '
+        /^ *Window #/ { ours = index($0, app) }
+        ours && /KEEP_SCREEN_ON/ { found = 1 }
+        END { exit !found }'
 }
 
 # Taps the first view whose text or description matches $1, ignoring case. Returns non-zero when
@@ -96,10 +118,7 @@ for node in re.findall(r"<node [^>]*>", sys.stdin.read()):
 # and taps the button until the page reports the step's result.
 dialog() {
     wait_for_step "$1"
-    for _ in $(seq 1 20); do
-        showing "$3" && break
-        sleep 1
-    done
+    wait_to_show "$3"
     screenshot "$2"
     for _ in $(seq 1 30); do
         logged "$1" && return 0
@@ -121,9 +140,53 @@ sys.exit(0 if any(pattern.search(field) for field in fields) else 1)
 ' "$1"
 }
 
+# Waits for a view matching $1, for up to 20 tries. The step then fails by itself without it.
+wait_to_show() {
+    for _ in $(seq 1 20); do
+        showing "$1" && return 0
+        sleep 1
+    done
+    return 0
+}
+
+# Logs $1 as passed when the command after it succeeds, and as failed when it doesn't.
+check() {
+    local name="$1" verdict=FAIL
+    shift
+    "$@" && verdict=PASS
+    echo "$verdict $name" >> "$log"
+}
+
+lets_screen_sleep() { ! keeps_screen_on; }
+
 dialog 'alert' alert '^ok$'
 dialog 'confirm, then cancel' confirm '^cancel$'
 dialog 'confirm with labels' confirm-labels '^delete$'
+dialog 'action sheet' action-sheet '^delete$'
+
+wait_for_step 'toast'
+sleep 1
+screenshot toast
+
+# One tap: the page closes the keyboard itself, and a second tap would open it again.
+wait_for_step 'listeners'
+wait_to_show '^tap here$'
+tap '^tap here$' || echo 'The field of the listeners step is not on the screen.'
+for _ in $(seq 1 30); do
+    logged 'listeners' && break
+    sleep 1
+done
+
+wait_for_step 'keep awake'
+wait_to_show '^ok$'
+check 'window keeps the screen on' keeps_screen_on
+dialog 'keep awake' keep-awake '^ok$'
+wait_for_step 'allow sleep'
+wait_to_show '^ok$'
+check 'window lets the screen sleep' lets_screen_sleep
+dialog 'allow sleep' allow-sleep '^ok$'
+
+dialog 'header button' header '^save receipt$'
 
 # The OS version the page reported, against the device's own. The page has three parts, such as
 # 14.0.0, where the device may have one, such as 14, so trailing .0 parts are dropped from both.
@@ -177,7 +240,11 @@ sleep 1
 screenshot done
 cat "$log"
 # The linked page ends the run even if onOpen never heard the link, so each step must have passed.
-for passed in 'watch location' 'deep link corecheck://linked/page?from=adb' 'link opens its page' 'done 0 failed'; do
+for passed in 'runs in the app' 'alert' 'confirm, then cancel' 'confirm with labels' 'os' \
+    'app info' 'supports' 'at least' 'camera without the plugin' 'haptics without the plugin' 'emit is refused' \
+    'files' 'download' 'action sheet' 'toast' 'listeners' 'keep awake' 'window keeps the screen on' \
+    'allow sleep' 'window lets the screen sleep' 'header button' 'open a link' 'watch location' \
+    'deep link corecheck://linked/page?from=adb' 'link opens its page' 'done 0 failed'; do
     grep -qF "PASS $passed" "$log" || { echo "Missing: PASS $passed"; exit 1; }
 done
 ! grep -q '^FAIL' "$log"

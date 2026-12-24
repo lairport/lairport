@@ -1,5 +1,5 @@
-"""Serves the @lairport/core check page, the article native.opener opens and the page a corecheck://
-link opens, and prints each result.
+"""Serves the @lairport/core check page, the article native.opener opens, the file native.files.download
+saves and the page a corecheck:// link opens, and prints each result.
 
     python3 server.py [port]
 """
@@ -12,6 +12,8 @@ HERE = Path(__file__).parent
 ARTICLE = b"""<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Acme terms</title><body style="font: 18px system-ui; padding: 16px">
 <h1>Acme terms of service</h1><p>Opened in the in-app browser.</p></body>"""
+
+REPORT = b"Receipts for December\n"
 
 
 class Handler(http.server.SimpleHTTPRequestHandler):
@@ -32,6 +34,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             Handler.visits += 1
             print("VISIT", Handler.visits, flush=True)
             return self.reply(200, ARTICLE, "text/html")
+        if url.path == "/report.txt":
+            return self.reply(200, REPORT, "text/plain")
         if url.path.startswith("/linked/"):
             return self.reply(200, (HERE / "page" / "linked.html").read_bytes(), "text/html")
         if url.path == "/visits":
