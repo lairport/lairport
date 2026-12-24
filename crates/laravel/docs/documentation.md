@@ -42,6 +42,7 @@ These guides match the version of `lairport` this application depends on.
 - [Licensing](licensing.md): Which license covers each part of Lairport, what you may do with its source code, and how Lairport relates to Laravel.
 - [Crash Reporting](crash-reporting.md): See the errors in your pages, your server, and the native app, with Sentry, Google Play Console, and Xcode, each with the platform and app version it happened on.
 - [Desktop Apps](desktop-apps.md): Run your app in a window on macOS, Windows, or Linux, and package it as a desktop installer with the lairport CLI.
+- [Desktop Plugins](desktop-plugins.md): Open your desktop app at login, hear shortcuts, run programs, and install updates from your Inertia pages, with nine of Tauri's desktop plugins.
 - [Laravel Server Integration](laravel-server.md): Use the lairport crate in your Laravel Rust server to register the mobile commands, serve the app's files, tell the app from a browser, and run retried requests once.
 - [Working in One Repository](one-repository.md): How one Laravel Rust repository serves the web, iOS, Android, and desktop, which files a team touches to add Lairport, and when to share a file or split it.
 - [Quick Start](quick-start.md): Install the lairport CLI and open your Laravel Rust app as an installed Android app, from a QR code on your phone.

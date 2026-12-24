@@ -319,7 +319,7 @@ An app that you built without the `updater` plugin can't update itself, so its u
 
 ## What the Desktop App Can Use
 
-The desktop app runs the plugins that work on a computer, such as the clipboard, dialog, deep link, notification, opener, OS, store, and transfer plugins. The phone-only plugins, such as haptics, the barcode scanner, and geolocation, act on the desktop as they do in a browser. The paid plugins are phone-only too.
+The desktop app runs the plugins that work on a computer, such as the clipboard, dialog, deep link, notification, opener, OS, store, and transfer plugins. [Desktop Plugins](/desktop-plugins/) covers the ones that only a desktop app has. The phone-only plugins, such as haptics, the barcode scanner, and geolocation, act on the desktop as they do in a browser. The paid plugins are phone-only too.
 
 Check `native.isDesktop()` before you call a phone-only feature, or read `native.platform()` to tell `'macos'`, `'windows'`, and `'linux'` apart.
 

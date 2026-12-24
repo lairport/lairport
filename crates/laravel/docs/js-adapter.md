@@ -334,7 +334,7 @@ In the desktop app, the phone-only features act as they do in a browser. Haptics
 
 ### Desktop APIs
 
-These methods work only in the [desktop app](/desktop-apps/). On a phone and in a browser, each one throws an `UnsupportedError`, so check for its plugin first, as in `native.supports('autostart')`. They are all in alpha.
+These methods work only in the [desktop app](/desktop-apps/). On a phone and in a browser, each one throws an `UnsupportedError`, so check for its plugin first, as in `native.supports('autostart')`. They are all in alpha. The [Desktop Plugins](/desktop-plugins/) guide has an example of each.
 
 | Call | In the desktop app | Needs |
 | --- | --- | --- |
