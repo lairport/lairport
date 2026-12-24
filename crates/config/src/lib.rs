@@ -52,6 +52,7 @@ pub use json_schema::json_schema;
 pub use navigation::PageChrome;
 pub use plugins::{
     ALWAYS_ON, ALWAYS_ON_DESKTOP, DESKTOPS, EVERYWHERE, Maintainer, Os, PHONES, PLUGINS, Plugin, Scope, Stage,
+    plugins_reference,
 };
 pub use properties::parse_properties;
 pub use schema::*;

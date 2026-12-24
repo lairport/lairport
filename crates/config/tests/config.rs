@@ -1,7 +1,8 @@
 use indoc::indoc;
 use lairport_config::{
     ALWAYS_ON_DESKTOP, AndroidOverlay, AndroidTarget, Category, Config, ConfigError, DESKTOPS, EVERYWHERE, Issue,
-    Maintainer, Os, PHONES, PLUGINS, PlayTrack, Presentation, ShellArg, TabIcon, app_id_problem, unclosed_block,
+    Maintainer, Os, PHONES, PLUGINS, PlayTrack, Presentation, ShellArg, TabIcon, app_id_problem, plugins_reference,
+    unclosed_block,
 };
 use serde_json::json;
 
@@ -2929,19 +2930,19 @@ fn prerelease_and_community_plugins_are_pinned() {
 fn every_free_plugin_pin_matches_its_crate() {
     // The published crate comes without the plugins.
     let Ok(folders) = std::fs::read_dir("../../plugins") else { return };
-    let mut crates: Vec<(String, String)> = folders
+    let mut crates: Vec<(String, String, String)> = folders
         .filter_map(|folder| std::fs::read_to_string(folder.unwrap().path().join("Cargo.toml")).ok())
         .map(|manifest| manifest.parse::<toml::Table>().unwrap())
         .filter_map(|manifest| {
             let package = manifest.get("package")?;
             let text = |key: &str| package[key].as_str().unwrap().to_owned();
-            Some((text("name"), format!("={}", text("version"))))
+            Some((text("name"), format!("={}", text("version")), text("license")))
         })
         .collect();
-    let mut pins: Vec<(String, String)> = PLUGINS
+    let mut pins: Vec<(String, String, String)> = PLUGINS
         .iter()
         .filter(|plugin| plugin.maintainer == Maintainer::Lairport && plugin.registry.is_none())
-        .map(|plugin| (plugin.crate_name.to_owned(), plugin.version.to_owned()))
+        .map(|plugin| (plugin.crate_name.to_owned(), plugin.version.to_owned(), plugin.license.to_owned()))
         .collect();
     crates.sort();
     pins.sort();
@@ -2959,6 +2960,7 @@ fn every_paid_plugin_matches_its_crate() {
         let manifest = std::fs::read_to_string(format!("../../premium/{}/Cargo.toml", plugin.key)).unwrap();
         let package = &manifest.parse::<toml::Table>().unwrap()["package"];
         assert_eq!(package["name"].as_str(), Some(plugin.crate_name));
+        assert_eq!((package["license"].as_str(), plugin.license), (Some("UNLICENSED"), "Proprietary"));
         assert!(package["version"].as_str().unwrap().starts_with(&format!("{}.", plugin.version)), "{}", plugin.key);
         let name = package["links"].as_str().unwrap().trim_start_matches("tauri-plugin-");
         assert_eq!(plugin.permissions, [format!("{name}:default")]);
@@ -3006,6 +3008,53 @@ fn only_the_tauri_teams_plugins_count_as_theirs_and_have_a_tested_floor() {
     );
     for plugin in PLUGINS.iter().filter(|plugin| plugin.maintainer == Maintainer::Lairport) {
         assert!(plugin.crate_name.starts_with("lairport-"), "{}", plugin.crate_name);
+    }
+}
+
+#[test]
+fn the_plugin_reference_lists_every_key() {
+    let page = plugins_reference();
+    assert!(page.lines().next().unwrap().starts_with("<!-- Generated from "), "{page}");
+    let rows: Vec<Vec<&str>> = page
+        .lines()
+        .filter_map(|line| line.strip_prefix("| `")?.strip_suffix(" |"))
+        .map(|row| row.split(" | ").collect())
+        .collect();
+
+    let schema = lairport_config::json_schema();
+    let mut keys: Vec<&str> =
+        schema["$defs"]["Plugins"]["properties"].as_object().unwrap().keys().map(String::as_str).collect();
+    // It holds tables, and is no plugin.
+    keys.retain(|key| *key != "custom");
+    let mut listed: Vec<&str> = rows.iter().map(|row| row[0].trim_end_matches('`')).collect();
+    keys.sort();
+    listed.sort();
+    assert_eq!(listed, keys);
+
+    for row in &rows {
+        let [key, provides, maintainer, stage, ..] = row[..] else { panic!("{row:?}") };
+        assert_eq!(row.len(), 6, "{row:?}");
+        assert!(provides.ends_with('.'), "{key} has no description");
+        assert!(!provides.contains("Alpha"), "{key} names its stage twice");
+        assert!(maintainer == "Tauri" || !row.concat().to_lowercase().contains("official"), "{row:?}");
+        assert!(["Stable", "Beta", "Alpha"].contains(&stage), "{row:?}");
+    }
+    let row = |key: &str| rows.iter().find(|row| row[0] == format!("{key}`")).unwrap()[2..].join(" | ");
+    assert_eq!(row("biometric"), "Tauri | Stable | MIT OR Apache-2.0 | iOS, Android, macOS");
+    assert_eq!(row("push-notifications"), "Choochmeque (community) | Alpha | MIT | iOS, Android");
+    assert_eq!(row("sqlite"), "Lairport | Beta | Proprietary | iOS, Android");
+    assert_eq!(row("transfer"), "Tauri and Lairport | Alpha | MIT OR Apache-2.0 | iOS, Android, macOS, Windows, Linux");
+
+    // One row stands for every crate of a key, so they have to agree.
+    for crates in PLUGINS.chunk_by(|one, next| one.key == next.key) {
+        for plugin in crates {
+            assert_eq!(
+                (plugin.stage, plugin.license, plugin.platforms),
+                (crates[0].stage, crates[0].license, crates[0].platforms),
+                "{}",
+                plugin.crate_name
+            );
+        }
     }
 }
 

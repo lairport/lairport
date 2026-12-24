@@ -1,7 +1,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::{Config, CustomPlugin, Plugins};
+use crate::{Config, CustomPlugin, Plugins, json_schema};
 
 /// A system the app runs on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
@@ -23,6 +23,17 @@ impl Os {
             Os::Macos => "macos",
             Os::Windows => "windows",
             Os::Linux => "linux",
+        }
+    }
+
+    /// The system's name as its maker writes it, for the docs.
+    fn title(self) -> &'static str {
+        match self {
+            Os::Ios => "iOS",
+            Os::Android => "Android",
+            Os::Macos => "macOS",
+            Os::Windows => "Windows",
+            Os::Linux => "Linux",
         }
     }
 
@@ -70,6 +81,17 @@ pub enum Maintainer {
     Lairport,
     /// Someone else, by their name on GitHub.
     Community(&'static str),
+}
+
+impl Maintainer {
+    /// The maintainer as the docs name them.
+    fn title(self) -> String {
+        match self {
+            Maintainer::Tauri => "Tauri".into(),
+            Maintainer::Lairport => "Lairport".into(),
+            Maintainer::Community(name) => format!("{name} (community)"),
+        }
+    }
 }
 
 /// How far to rely on a plugin.
@@ -121,6 +143,8 @@ pub struct Plugin {
     pub maintainer: Maintainer,
     /// How far to rely on the plugin, on the least proven of its `platforms`.
     pub stage: Stage,
+    /// The crate's license, as an SPDX expression, or `Proprietary` for a paid plugin.
+    pub license: &'static str,
     /// The Cargo registry the crate comes from, which the app's `.cargo/config.toml` defines.
     /// `None` is crates.io. Paid plugins come from the `lairport` registry.
     pub registry: Option<&'static str>,
@@ -185,6 +209,7 @@ const fn plugin(
         desktop: has_desktop(platforms),
         maintainer: Maintainer::Tauri,
         stage: Stage::Stable,
+        license: "MIT OR Apache-2.0",
         registry: None,
         backup_excludes: &[],
         ios_backup_excludes: &[],
@@ -239,6 +264,7 @@ const fn paid(
     Plugin {
         maintainer: Maintainer::Lairport,
         stage: Stage::Alpha,
+        license: "Proprietary",
         registry: Some(PAID_REGISTRY),
         backup_excludes,
         ..plugin(key, crate_name, "0.2", init, permissions, "@lairport/core", PHONES)
@@ -480,6 +506,7 @@ pub const PLUGINS: &[Plugin] = &[
         requires: Some("notifications"),
         maintainer: Maintainer::Community("Choochmeque"),
         stage: Stage::Alpha,
+        license: "MIT",
         features: &["push-notifications"],
         ..plugin(
             "push-notifications",
@@ -819,6 +846,40 @@ impl Config {
             _ => false,
         }
     }
+}
+
+/// The plugin reference in `docs/reference/plugins.md`: a Markdown table with a row for each key of
+/// `[plugins]`, from [`PLUGINS`] and the descriptions in the JSON Schema.
+pub fn plugins_reference() -> String {
+    let schema = json_schema();
+    let descriptions = &schema["$defs"]["Plugins"]["properties"];
+    let mut page = String::from(
+        "<!-- Generated from the plugin registry in crates/config/src/plugins.rs. Do not edit. -->\n\n\
+         # Plugins\n\n\
+         Set a plugin's key to `true` under `[plugins]` in `lairport.toml` to add it to your app.\n\n\
+         | Key | Provides | Maintained by | Stage | License | Platforms |\n\
+         | --- | --- | --- | --- | --- | --- |\n",
+    );
+    // `transfer` has two crates, and one row.
+    for crates in PLUGINS.chunk_by(|one, next| one.key == next.key) {
+        let plugin = &crates[0];
+        let description = descriptions[plugin.key]["description"].as_str().unwrap_or_default();
+        let description = description.split_whitespace().collect::<Vec<_>>().join(" ");
+        // The stage has its own column.
+        let provides = description.trim_end_matches(" Alpha.");
+        let maintainers: Vec<String> = crates.iter().map(|plugin| plugin.maintainer.title()).collect();
+        let platforms: Vec<&str> =
+            EVERYWHERE.iter().filter(|os| plugin.platforms.contains(os)).map(|os| os.title()).collect();
+        page.push_str(&format!(
+            "| `{}` | {provides} | {} | {:?} | {} | {} |\n",
+            plugin.key,
+            maintainers.join(" and "),
+            plugin.stage,
+            plugin.license,
+            platforms.join(", "),
+        ));
+    }
+    page
 }
 
 impl CustomPlugin {
