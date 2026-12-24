@@ -169,7 +169,7 @@ tap_steady() {
 
 # The window in front, such as the check app, the camera app or the photo picker.
 focus() {
-    adb shell dumpsys window | awk '/mCurrentFocus/ && !seen++'
+    adb shell dumpsys window displays | awk '/mCurrentFocus/ && !seen++'
 }
 
 in_app() {
