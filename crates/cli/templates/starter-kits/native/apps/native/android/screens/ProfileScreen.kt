@@ -79,6 +79,8 @@ private fun DeleteAccountDialog(navigator: NativeNavigator, onDismiss: () -> Uni
     fun send() {
         if (password.isEmpty()) return
         sent = true
+        // Without this, a form that gets no answer would show the error of the one before it.
+        navigator.clearErrors()
         navigator.post("/settings/profile", mapOf("_method" to "delete", "password" to password))
     }
 

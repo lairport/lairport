@@ -101,6 +101,8 @@ private struct DeleteAccountSheet: View {
     private func send() {
         guard !password.isEmpty else { return }
         sent = true
+        // Without this, a form that gets no answer would show the error of the one before it.
+        navigator.clearErrors()
         navigator.post("/settings/profile", ["_method": "delete", "password": password])
     }
 }
