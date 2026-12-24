@@ -249,6 +249,41 @@ The buttons need `[header]` in `lairport.toml`, and `lairport-laravel` 0.14 or l
 
 The native header and menu are Stable on Android and Beta on iOS. Your server needs `lairport` 0.2.1 or newer to read `[header]` and `[[menu]]`.
 
+## Following Your App's Dark Mode
+
+The header, tab bar, and status bar follow the phone's light or dark setting. If your app has a setting of its own, pass the user's choice to `native.setTheme`, so the native parts match your pages:
+
+```ts title="resources/js/theme.ts"
+import { native } from '@lairport/core';
+
+type Theme = 'light' | 'dark' | 'system';
+
+const phone = () => window.matchMedia('(prefers-color-scheme: dark)');
+const saved = () => (localStorage.getItem('theme') as Theme | null) ?? 'system';
+
+function paint() {
+    const dark = saved() === 'dark' || (saved() === 'system' && phone().matches);
+    document.documentElement.classList.toggle('dark', dark);
+}
+
+export function setTheme(theme: Theme) {
+    localStorage.setItem('theme', theme);
+    paint();
+    void native.setTheme(theme);
+}
+
+export function startTheme() {
+    phone().addEventListener('change', paint);
+    setTheme(saved());
+}
+```
+
+Call `startTheme` in your `app.tsx` or `app.ts`, so it runs as each page loads, and `setTheme` when the user changes the setting. `'system'` follows the phone again. The app remembers the last theme for its next launch.
+
+In dark mode, the header and tab bar take the color of `dark_background` under `[splash]`, or the system's dark colors without it. In a browser and the desktop app, `native.setTheme` does nothing.
+
+The hybrid starter kit already does this, in `resources/js/hooks/use-appearance.tsx`. If a [native screen](/native-screens/) can change the setting too, listen for the `lairport:theme` window event, whose `detail` is the new theme.
+
 ## Setting Rules for Pages
 
 A `[[rules]]` table changes how the app treats the pages that match it. Its `patterns` are regular expressions, matched against the URL path. They may use only the [syntax that iOS and Android share](#writing-patterns). A rule can then set these keys:

@@ -182,7 +182,31 @@ if (!tokens) {
 
 The page doesn't ask where it's running. The same `null` also covers a user who closes the sign-in sheet in the app, so one check handles both. In the same way, `native.biometrics.available()` resolving `false` means the page asks with `confirm()` instead, and `native.scanner.scan()` resolving `null` means it shows a text field for the code. The "In a browser" column below lists what each method resolves.
 
-`native.db` is the one exception. A browser has no database, so its methods throw there. Call them only after `native.isNative()` returns `true`.
+Some methods have nothing to fall back on, so they throw in a browser: those of `native.db`, `native.sql`, and `native.vault`, most of `native.files`, `native.nfc.scan` and `.write`, `native.websocket.connect`, and the [desktop APIs](#desktop-apis). Before you call one, check for it with `native.supports('sql')`. For a feature that your app had before Lairport 0.14, such as `native.db`, check `native.isMobile()` instead, because older apps don't say what they have.
+
+### Checking What the App Has
+
+Your pages change with each deploy, but an installed app keeps the plugins it was built with. `native.supports` tells you whether the app has a plugin, a method, or one of your own commands:
+
+```ts
+native.supports('camera');
+native.supports('gallery.save');
+native.supports('check_amount');
+```
+
+It returns `false` in a browser, and in every app built before Lairport 0.14, which doesn't say what it has. To check for a version of your app instead, call `native.app.atLeast('1.4.0')`, which works in those apps too. [Updating Installed Apps](/updating-installed-apps/#checking-for-a-feature) shows when to use each one.
+
+`native.app.info()` describes the installed app as an `AppInfo` object, such as for a support form:
+
+```ts
+const app = native.app.info();
+
+if (app) {
+    form.setData('app', `${app.platform} ${app.version}, Lairport ${app.lairport ?? 'before 0.14'}`);
+}
+```
+
+It returns `platform`, `version`, `lairport`, the version the app was built with, and `plugins`, a list of its keys under `[plugins]`. In an app built before 0.14, `lairport` and `plugins` are `null`. In a browser, the whole answer is `null`.
 
 ## Listening for Changes
 
@@ -223,18 +247,23 @@ Each method below takes the same arguments wherever your page runs. The tables s
 | `native.isMobile()` | `true` on an iPhone or Android device. | `false` on the desktop app and in a browser. | Nothing. |
 | `native.platform()` | `'ios'`, `'android'`, `'macos'`, `'windows'`, or `'linux'`. | `'web'` | Nothing. |
 | `native.isDesktop()` | `true` in the desktop app. | `false` | Nothing. |
+| `native.supports(feature)` | Whether the installed app has `feature`: a key under `[plugins]`, a method such as `'gallery.save'`, or one of your own commands. `false` in an app built before Lairport 0.14. See [Checking What the App Has](#checking-what-the-app-has). | `false` | Nothing. |
+| `native.app.info()` | `{ platform, version, lairport, plugins }`. What an app built before Lairport 0.14 doesn't say is `null`. | `null` | Nothing. |
+| `native.app.atLeast(version)` | Whether the installed app is this version or newer, such as `'1.4.0'`. | `false` | Nothing. |
+| `native.setTheme(theme)` | Makes the header, tab bar, and status bar follow your app's own setting: `'light'`, `'dark'`, or `'system'`. See [Following Your App's Dark Mode](/navigation/#following-your-apps-dark-mode). | Does nothing, as in the desktop app. | Nothing. Phones only. |
 | `native.haptics.impact(style?)` | A tap. `style` is `'light'`, `'medium'` (the default), `'heavy'`, `'soft'`, or `'rigid'`. | Does nothing. | `haptics = true`. Phones only. |
 | `native.haptics.success()`, `.warning()`, `.error()` | The haptic for a task that succeeded, needs attention, or failed. | Does nothing. | `haptics = true`. Phones only. |
 | `native.haptics.selection()` | The light tick of a changing selection, such as a picker value. | Does nothing. | `haptics = true`. Phones only. |
 | `native.haptics.vibrate(ms)` | Vibrates for `ms` milliseconds. | Does nothing. | `haptics = true`. Phones only. |
 | `native.biometrics.method()` | `'face'`, `'fingerprint'`, or `'iris'` when biometrics are set up. `'passcode'` when the phone has only a passcode, PIN, or pattern, or the Mac only its password. `null` when it has none. | `null` | `biometric = true` and `permissions.biometrics`. |
 | `native.biometrics.available()` | `true` when `method()` is not `null`. | `false` | `biometric = true` and `permissions.biometrics`. |
-| `native.biometrics.authenticate(reason, options?)` | `true` once the user confirms, and `false` if they cancel or fail. `options` takes `title`, the Android prompt's title, which defaults to "Verify it's you". It also takes `allowDeviceCredential`, which defaults to `true` and falls back to the passcode, and `cancelTitle`, the cancel button's label. | `false` | `biometric = true` and `permissions.biometrics`. |
+| `native.biometrics.authenticate(reason, options?)` | `true` once the user confirms, and `false` if they cancel or fail. `options` takes `title`, the Android prompt's title, which defaults to "Verify it's you". It also takes `allowDeviceCredential`, which defaults to `true` and falls back to the passcode, and `cancelTitle`, the cancel button's label. Your server can't check the answer. | `false` | `biometric = true` and `permissions.biometrics`. |
 | `native.biometrics.verify(reason, options?)` | Asks as `authenticate` does, and says why when it fails: `{ verified: true }`, or `{ verified: false, reason }` with the reason `'cancelled'`, `'lockout'`, `'unavailable'`, or `'failed'`. | `{ verified: false, reason: 'unavailable' }` | `biometric = true` and `permissions.biometrics`. |
 | `native.notifications.requestPermission()` | Asks the user to allow notifications, and resolves `true` or `false`. | The browser's prompt, or `false` where the browser has no notifications. | `permissions.notifications`, and `push-notifications = true` on phones. |
 | `native.notifications.granted()` | Whether the user allows notifications. On a phone it is `false` until this page calls `requestPermission()`. | Whether the browser allows notifications. | `permissions.notifications`, and `push-notifications = true` on phones. |
 | `native.notifications.send(title, options?)` | Shows a local notification if the user allows them. `options.body` sets its text. | Shows a web notification if the user allows them. | `permissions.notifications`, and `push-notifications = true` on phones. |
-| `native.push.register()` | Asks the user to allow notifications, registers the phone, and resolves a `{ token, platform }` object to send to your server, or `null` if the user says no. Tapping a notification whose data has a `url` opens that page. | `null` | `push-notifications = true` and `permissions.notifications`. Android also needs `resources/native/google-services.json`. |
+| `native.push.register()` | Asks the user to allow notifications, registers the phone, and resolves a `{ token, platform }` object to send to your server, or `null` if the user says no. Rejects with a `PushError`, whose `code` is `timeout`, when Apple or Google gives no token within 15 seconds. Tapping a notification whose data has a `url` opens that page. | `null` | `push-notifications = true` and `permissions.notifications`. Android also needs `resources/native/google-services.json`. |
+| `native.push.registerWith(url)` | Registers as `register` does, then posts `{ token, platform }` to `url`, a route of your app, with the user's session. Rejects with the code `refused` when your server answers with an error or a redirect. See [Push Notifications](/push-notifications/). | `null`, and sends nothing. | The same as `register`. |
 | `native.push.unregister()` | Stops push notifications to this phone. | Does nothing. | `push-notifications = true`. |
 | `native.push.onTap(callback)` | Calls `callback` with each notification the user taps, including the tap that opened the app, instead of opening its `url`. Returns a function that stops listening. | Does nothing. | `push-notifications = true`. |
 | `native.push.onReceive(callback)` | Calls `callback` with each push notification that arrives while the app is open, such as to reload the page. Returns a function that stops listening. | Does nothing. | `push-notifications = true`. |
@@ -243,9 +272,10 @@ Each method below takes the same arguments wherever your page runs. The tables s
 | `native.clipboard.read()` | The clipboard's text, or `null` when there is none. | The clipboard's text, or `null` if the browser refuses. | `clipboard-manager = true`. Also works in the desktop app. |
 | `native.location.current()` | `{ latitude, longitude, accuracy }` after asking the user, or `null` if they say no or location is off. | The browser's location, or `null`. | `geolocation = true` and `permissions.location`. |
 | `native.location.watch(callback)` | Calls `callback` with `{ latitude, longitude, accuracy }` each time the device moves, after asking the user. Returns a function that stops watching. If the user says no, it never calls back. | The browser's location, the same way. | `geolocation = true` and `permissions.location`. |
-| `native.scanner.scan(options?)` | The first barcode or QR code the camera reads, or `null` if the user cancels. `windowed` defaults to `true`, which shows the camera behind the page. `camera` is `'back'` (the default) or `'front'`. | `null` | `barcode-scanner = true` and `permissions.camera`. |
-| `native.scanner.cancel()` | Closes the camera, resolving a pending `scan()` with `null`. | Does nothing. | `barcode-scanner = true`. |
-| `native.browser.open(url)` | Opens an `http` or `https` page over the app, in a Custom Tab on Android and a Safari view on iOS, and resolves once the user closes it. See [In-App Browser](/in-app-browser/). | Opens the page in a new tab; the desktop app opens the default browser. | `browser = true`. |
+| `native.scanner.scan(options?)` | The first barcode or QR code the camera reads, or `null` if the user cancels or doesn't allow the camera. On iOS, the camera covers the page, with a Cancel button. On Android, it shows behind the page, so give the page a transparent background and its own Cancel button. `options` takes `windowed`, `camera`, and `timeout`. See [Scanning Barcodes](#scanning-barcodes). | `null` | `barcode-scanner = true` and `permissions.camera`. |
+| `native.scanner.cancel()` | Closes the camera, resolving a pending `scan()` with `null` at once. | Does nothing. | `barcode-scanner = true`. |
+| `native.browser.open(url, options?)` | Opens an `http` or `https` page, or a path on your server such as `/terms`, over the app, in a Custom Tab on Android and a Safari view on iOS. Resolves once the user closes it. `options` takes `toolbarColor`, such as `'#0f172a'`, and `colorScheme`, which is `'light'`, `'dark'`, or `'system'`. Any other address throws a `BrowserError` with the code `notAllowed`. See [In-App Browser](/in-app-browser/). | Opens the page in a new tab; the desktop app opens the default browser. | `browser = true`. |
+| `native.browser.close()` | Closes that page on iOS, such as after a payment, and resolves `true`. Resolves `false` when no page is open, and always on Android, where only the user can close it. | `false` | `browser = true`. |
 | `native.camera.takePhoto(options?)`, `.recordVideo(options?)` | Opens the camera and resolves a `File`, or `null` when the user cancels or refuses. See [Camera and Photos](/camera/). | The file chooser, with the camera where the browser offers it. | `camera = true` and `permissions.camera`. |
 | `native.gallery.pickOne(options?)`, `.pick(options?)` | The system photo picker, resolving a `File` or an array of them. | The file chooser. | `camera = true`. No permission. |
 | `native.gallery.save(file)` | Saves a photo or video, a `File`, `Blob`, or downloaded `path`, to the photo library, resolving `{ id, name }`, or `null` when the user refuses. See [Camera and Photos](/camera/#saving-to-the-photo-library). | Downloads the file, resolving `{ id: null, name }`. | `camera = true` and `permissions.save_photos`. |
@@ -257,9 +287,11 @@ Each method below takes the same arguments wherever your page runs. The tables s
 | `native.device.flashlight(on)` | Turns the flashlight on or off, resolving whether the phone has one. | `false`. | `device = true`. No permission. |
 | `native.device.openSettings()` | Opens the app's own page in the phone's Settings. | Does nothing. | `device = true`. |
 | `native.microphone.start()`, `.pause()`, `.resume()` | Records from the microphone as AAC in an `.m4a` file, asking the first time. A phone call pauses it, and `resume` carries on. See [The Microphone](/microphone/). | Records with `getUserMedia` and `MediaRecorder`, on https:// pages and localhost. | `microphone = true` and `permissions.microphone`. |
-| `native.microphone.stop()` | Resolves `{ path, name, type, duration, size, file() }`. `file()` resolves a `File` for an Inertia form; `path` goes to `native.files.upload`. Refusals throw a `MicrophoneError` with a `code`, such as `permissionDenied`. | The same, with a `path` of `null` and the browser's own `type`, often `audio/webm`. | `microphone = true`. |
+| `native.microphone.stop()` | Resolves `{ path, name, type, duration, size, file() }`. `file()` resolves a `File` for an Inertia form; `path` goes to `native.files.upload`. The phone keeps the recording until you delete it. Refusals throw a `MicrophoneError` with a `code`, such as `permissionDenied`. | The same, with a `path` of `null` and the browser's own `type`, often `audio/webm`. | `microphone = true`. |
+| `native.microphone.recordings()` | The recordings the phone still has, newest first, each as `stop` resolves it. One that was running when the app closed is among them, so call this when your app starts. | `[]` | `microphone = true`. |
+| `native.microphone.delete(path)` | Deletes a recording by its `path`. Call it once your server has the recording, as the phone doesn't clear them. | Does nothing. | `microphone = true`. |
 | `native.microphone.onLevel(callback)`, `.onInterrupt(callback)` | Calls back about ten times a second with the level from `0` to `1`, and when a call or another app pauses the recording. Each returns a function that stops listening. | The same, from the browser's recording. | `microphone = true`. |
-| `native.media.play({ url, title, artist, album, artwork })` | Plays audio that keeps playing in the background, with the title and controls on the lock screen and in the notification, replacing anything playing. Plays https:// addresses, paths on your server, and the app's own files. See [Playing Media](/media/). | Plays through an `<audio>` element and the Media Session, after a tap on the page. | `media = true`. No permission. |
+| `native.media.play({ url, title, artist, album, artwork })` | Plays audio that keeps playing in the background, with the title and controls on the lock screen and in the notification, replacing anything playing. Plays https:// addresses, paths on your server, and the app's own files. The phone sends no session cookie, so use a signed URL for private audio. See [Playing Media](/media/). | Plays through an `<audio>` element and the Media Session, after a tap on the page. | `media = true`. No permission. |
 | `native.media.pause()`, `.resume()`, `.seek(seconds)`, `.stop()`, `.state()` | Controls playback. `state()` resolves `{ playing, position, duration, url }`. Refusals throw a `MediaError` with a `code`, such as `notPlaying`. | The same. | `media = true`. |
 | `native.media.onChange(callback)` | Calls back with the state and an `event`, such as `playing`, `paused`, `ended`, `position` about once a second, or `interrupted` by a call. Returns a function that stops listening. | The same. | `media = true`. |
 | `native.review.request()` | Asks the store for its review prompt, Google Play's on Android and StoreKit's on iOS, and resolves once it has asked. The stores limit how often it shows and never say whether it did, so ask after a good moment, not from a button. See [Store Reviews](/reviews/). | Does nothing. | `review = true`. No permission. |
@@ -281,13 +313,36 @@ Each method below takes the same arguments wherever your page runs. The tables s
 | `native.navigation.reset()` | Forgets where each tab was, so a tab opens its own page again. The app does this by itself when the user changes, if your pages share `auth.user` with its `id`. See [Logging In as Another User](/navigation/#logging-in-as-another-user). | Does nothing, as in the desktop app. | Nothing. |
 | `native.forgetPages()` | Deletes the pages that native screens [keep on the phone](/native-screens/#opening-without-a-connection) to open without a connection. The app does this by itself when the user logs out or changes, if your pages share `auth.user` with its `id`. | Does nothing, as in the desktop app. | Nothing. |
 | `native.screen.lock(orientation)`, `.unlock()` | Locks the screen `'portrait'` or `'landscape'`, within `app.orientation`, until `unlock()`. See [Screen Orientation](/screen-orientation/). | Does nothing. | Nothing. Phones only. |
+| `native.screen.keepAwake()`, `.allowSleep()` | Keeps the screen on, such as while a ticket shows, and lets it sleep again. Call `keepAwake` when the page mounts, and `allowSleep` when it unmounts. A full page load also lets the screen sleep. See [Keeping the Screen On](/screen-orientation/#keeping-the-screen-on). | The same, where the browser can. The desktop app does it too. | Nothing. |
 | `native.opener.open(url)` | Opens an `http`, `https`, `mailto:`, or `tel:` link in the browser, mail, or phone app, outside your app. | Web pages in a new tab, and the others in their app. | Nothing: every app has the `opener` plugin. |
 | `native.os.version()`, `.arch()` | The operating system's version in three parts, such as `'18.2.0'` or `'14.0.0'`, and the processor architecture, such as `'aarch64'`. | `null`. | `os = true`. Without it, `null` in the app too. |
 | `native.os.locale()` | The user's language and region, such as `'en-US'`, or `null`. | The browser's language. | `os = true`. |
-| `native.share(data)` | Opens the system share sheet for `title`, `text`, `url`, and `files`. Resolves `true` once the user shares, and `false` if they cancel or no sheet opens. See [Sharing](/sharing/). | The browser's Web Share API where it has one, or `false`, so you can fall back to copying the link. | Nothing for text and links. Files need `share = true`; without it, Android resolves `true` once the sheet opens. |
-| `native.invoke(command, args?)` | Calls one of your own Tauri commands in `apps/native/src/lib.rs`. | Throws, so check `native.isNative()` first. | `sync` allows every command you register with `tauri::generate_handler!`. |
+| `native.share(data)` | Opens the system share sheet for `title`, `text`, `url`, and `files`. Each file is a `File`, up to 100 MB together, or a file on the phone, of any size: its path, its bare name, or what the camera gave with `as: 'path'`. Resolves `true` once the user shares, and `false` if they cancel or no sheet opens. Throws a `ShareError` with a `code`, such as `nothingToShare` without text, a link, or files. See [Sharing](/sharing/). | The browser's Web Share API where it has one, or `false`, so you can fall back to copying the link. A file on the phone throws an `UnsupportedError`. | Nothing for text and links, though Android then resolves `true` once the sheet opens. Files need `share = true`, and throw an `UnsupportedError` without it. |
+| `native.log.info(message)`, `.trace()`, `.debug()`, `.warn()`, `.error()` | Writes `message` to the app's log on the device. Never rejects, so you don't have to wait for it. Alpha. | Writes to the console. | `log = true`. Without it, writes to the console. Also works in the desktop app. |
+| `native.sql.open(name)` | Opens a SQLite database, creating it the first time, and resolves a `SqlDatabase`: `select(sql, bindings?)` resolves the rows, `execute(sql, bindings?)` runs any other statement and resolves `{ rowsAffected, lastInsertId }`, and `close()` closes it. The file isn't encrypted. `native.db` is the paid one, with migrations and transactions. Alpha. | Throws an `UnsupportedError`. | `sql = true`. Also works in the desktop app. |
+| `native.vault.open(name, password)` | Opens an encrypted file of JSON values, and resolves a `Vault` with `get(key)`, `put(key, value)`, `forget(key)`, and `save()`. Only `save` writes to the disk. Rejects when the password is wrong. A vault protects a lost or copied disk, not against a script on your pages, and a forgotten password can't be reset. Alpha. | Throws an `UnsupportedError`. | `stronghold = true`. Also works in the desktop app. |
+| `native.http.fetch(url, init?)` | Works as `window.fetch` does, but the app sends the request, so the server needs no CORS headers. The app has its own cookies, so the request isn't signed in as the page is. Every script on your pages can use it. Alpha. | `window.fetch`, where CORS applies. | `http = true`, and the server's host in [`network.hosts`](/configuration/#network), unless it is your own. Also works in the desktop app. |
+| `native.websocket.connect(url, options?)` | Opens a WebSocket from the app, with the `headers` in `options`, which a browser can't send. Resolves a `NativeWebSocket` with `send(message)`, `onMessage(callback)`, `onClose(callback)`, and `close()`. Messages are text or a `Uint8Array`. `onClose` hears `{ code, reason }` when either side closes the socket or the connection breaks, so connect again there. Close it when your page unmounts. Alpha. | Throws an `UnsupportedError`. Use `new WebSocket(url)`. | `websocket = true`, and the server's host in [`network.hosts`](/configuration/#network), unless it is your own. Also works in the desktop app. |
+| `native.nfc.available()` | Whether this phone can read NFC tags now. `false` when it has no NFC, or NFC is off. | `false` | `nfc = true` and `permissions.nfc`. Phones only. |
+| `native.nfc.scan(options?)` | Waits for a tag, and resolves `{ id, kind, records }`. Each record has its `bytes`, and `text` or `url` when it is one. `options.message` is what the sheet on iOS says. Android shows nothing, so have your page ask for the tag. Alpha. | Throws an `UnsupportedError`. | `nfc = true` and `permissions.nfc`. Phones only. |
+| `native.nfc.write(records)` | Waits for a tag, and replaces what is on it with `records`, such as `[{ text: 'Pump 7' }, { url: 'https://acme.com/pumps/7' }]`. Alpha. | Throws an `UnsupportedError`. | `nfc = true` and `permissions.nfc`. Phones only. |
+| `native.invoke(command, args?)` | Calls one of your own Tauri commands in `apps/native/src/lib.rs`. When the command fails, rejects with a `NativeError`, whose `cause` is what your command returned. | Throws, so check `native.isNative()` first. | `sync` allows every command you register with `tauri::generate_handler!`, and any script on your pages can call them, so check their input. `sync` names each one your pages can newly call. List one under [`server.blocked_commands`](/configuration/#server) to keep it from them. |
 
 In the desktop app, the phone-only features act as they do in a browser. Haptics do nothing, and `scanner.scan()` resolves `null`. On a Mac, `native.biometrics` asks for Touch ID, or for the Mac's password. Windows and Linux have no biometrics, so its methods answer there as they do in a browser. Storage, clipboard, and your own commands work as they do on phones. `location.current()` uses the WebView's location, `push.register()` resolves `null`, and notifications use the WebView's web Notification API.
+
+### Desktop APIs
+
+These methods work only in the [desktop app](/desktop-apps/). On a phone and in a browser, each one throws an `UnsupportedError`, so check for its plugin first, as in `native.supports('autostart')`. They are all in alpha.
+
+| Call | In the desktop app | Needs |
+| --- | --- | --- |
+| `native.updates.check()` | Resolves an `AppUpdate`, `{ version, notes, install(onProgress?) }`, when your server has a newer version, or `null`. `install` downloads and installs it, and `onProgress` hears `{ loaded, total }`. On macOS and Linux, call `native.process.restart()` afterwards. See [Desktop Apps](/desktop-apps/). | `updater = true`. |
+| `native.process.exit()`, `.restart()` | Quits the app, or closes it and opens it again. The page gets no warning, so save the user's work first. | `process = true`. |
+| `native.autostart.enable()`, `.disable()`, `.enabled()` | Opens the app when the user logs in to the computer, stops that, or resolves whether it does. Ask the user first. | `autostart = true`. |
+| `native.window.moveTo(position)` | Moves the window to `'top-left'`, `'top-center'`, `'top-right'`, `'left-center'`, `'center'`, `'right-center'`, `'bottom-left'`, `'bottom-center'`, or `'bottom-right'` of its screen. | `positioner = true`. |
+| `native.cli.matches()` | The arguments the app was opened with, by name. An argument with a value that wasn't given is left out. Rejects when the app was opened with one it doesn't know. | `cli = true`, and each argument under [`[[cli.args]]`](/configuration/#cli). |
+| `native.shell.run(name, args?)` | Runs one of the programs you name in `lairport.toml`, and resolves `{ code, stdout, stderr }` when it ends. A program that fails still resolves, so check `code`. Every script on your pages can run it too. | `shell = true`, and the program under [`[shell.commands]`](/configuration/#shell). |
+| `native.shortcuts.register(shortcut, callback)` | Calls `callback` when the user presses a shortcut such as `'CommandOrControl+Shift+K'`, also while another app is in front. Resolves a function that removes it. Rejects when another app has the shortcut. | `global-shortcut = true`. |
 
 ### Paid Plugin APIs
 
@@ -333,6 +388,31 @@ The paid plugins are not in the desktop app, so the desktop app treats them as a
 | `native.offline.clear()` | Deletes the signed-in user's queued requests and those with no owner. Call it before the logout request, once the user agrees to lose them. | Does nothing. | `offline = true`. A paid plugin. |
 | `native.offline.as(user)` | Says whose requests these are, by the user's ID, or `null` for nobody, in an app whose pages don't share `auth.user.id`. It holds until the next full page load. | Nothing is queued, so it changes nothing. | `offline = true`. A paid plugin. |
 
+## Scanning Barcodes
+
+`native.scanner.scan` opens the camera and resolves the first code it reads. The `windowed` option decides where the camera shows, and each phone has its own default:
+
+- On iOS, `windowed` is `false`. The camera covers the page, and the app draws a Cancel button over it.
+- On Android, `windowed` is `true`. The camera shows behind the page, so give the page a transparent background and a button that calls `native.scanner.cancel()`.
+
+An iOS app built before Lairport 0.14 has no Cancel button of its own, so it scans behind the page too. Keep your page's transparent background and button for it.
+
+> **Caution**
+>
+> Don't pass `windowed: true` on iOS. The scanner plugin can hang your app there once it reads a code, until [its fix](https://github.com/tauri-apps/plugins-workspace/pull/3349) ships.
+
+By default, the camera stays open until it reads a code or the user cancels. To close it after a while, pass a `timeout` in milliseconds. It counts from when the user has allowed the camera, and `scan` then resolves `null`:
+
+```ts
+const code = await native.scanner.scan({ timeout: 30000 });
+
+if (code) {
+    router.visit(`/products/${code}`);
+}
+```
+
+The `camera` option takes `'back'`, the default, or `'front'`.
+
 ## Using the Paid Plugins
 
 Six groups of methods above come from paid plugins: `secureStorage`, `biometricLogin`, `privacyScreen`, `oauth`, `db`, and `offline`. Paid plugins come from the `lairport` Cargo registry, which needs a sign-in with `lairport login`, and they are part of a Lairport Cloud plan. The [Status](/status/) page lists the stage of each one.
@@ -341,9 +421,60 @@ If your app lacks a paid plugin, its call throws an error that names the line to
 
 The `offline` plugin also needs the free `idempotent` middleware in the `web` group of your server, so that a request resent after a lost response runs once. The [Offline Requests](/native-plugins/#offline-requests) guide shows how to add it, and what to do when a request fails.
 
-## Calling a Plugin You Haven't Enabled
+## Handling Errors
 
-If you call a feature whose plugin isn't enabled, the call throws an error that names the `[plugins]` line to add to `lairport.toml`. Add it, run `lairport sync`, and rebuild the app. The exception is `share()`, which still shares text and links without its plugin.
+When a native call fails, it rejects with a `NativeError`. Its `code` says why, `plugin` is the plugin's key under `[plugins]`, or `null` for your own commands, and `cause` holds what the app answered. The `code` is the plugin's own when it has one, and otherwise one of these:
+
+- `unsupported` means that the installed app lacks what you called. This error is an `UnsupportedError`.
+- `denied` means that the app doesn't answer pages at this address. Set `server.url` to the address your pages load from. A release build can't tell this from a missing feature, so there the code is `unsupported`.
+- `failed` covers everything else. Read the `message`.
+
+Some features throw their own kind of `NativeError`, so you may check for one with `instanceof`:
+
+| Error | Thrown by | Codes |
+| --- | --- | --- |
+| `BrowserError` | `native.browser` | `busy`, `closed`, `notAllowed`, `unavailable` |
+| `CameraError` | `native.camera`, `native.gallery` | `busy`, `closed`, `invalidOption`, `noReason`, `permissionDenied`, `unavailable`, `unreadable`, `unsupported` |
+| `MediaError` | `native.media` | `notAllowed`, `notPlaying`, `unavailable`, `unsupported` |
+| `MicrophoneError` | `native.microphone` | `busy`, `noReason`, `notFound`, `notRecording`, `notSaved`, `permissionDenied`, `tooShort`, `unavailable`, `unsupported` |
+| `NewerSchemaError` | `native.db.migrate` | `newer_schema`. Its `migrations` lists the names your page lacks. |
+| `PushError` | `native.push.register`, `.registerWith` | `timeout` |
+| `ShareError` | `native.share` | `busy`, `closed`, `nothingToShare`, `notAllowed`, `unavailable` |
+| `TransferError` | `native.files.download`, `.upload` | `refused`. Its `status` and `body` are your server's answer. |
+
+For example, a page may point the user to the phone's Settings when they don't allow the microphone:
+
+```ts
+import { MicrophoneError, native } from '@lairport/core';
+
+try {
+    await native.microphone.start();
+} catch (error) {
+    if (!(error instanceof MicrophoneError) || error.code !== 'permissionDenied') {
+        throw error;
+    }
+
+    await native.dialog.alert('Allow the microphone in Settings to record a note.');
+}
+```
+
+Many calls also have an answer for a user who says no, such as the `null` of `native.location.current()` or the `false` of `native.biometrics.authenticate()`. The tables above list it.
+
+### Calling a Plugin You Haven't Enabled
+
+If the installed app lacks the plugin that you call, the call throws an `UnsupportedError`. Its `feature` names what is missing, such as `'camera'` or `'files.list'`, and its message names the `[plugins]` line to add to `lairport.toml`. Add it, run `lairport sync`, and rebuild the app. When the app has an older version of the plugin, the message tells you to run `lairport upgrade` instead.
+
+People who haven't updated your app yet get the same error, so [check for the feature](/updating-installed-apps/#checking-for-a-feature) or [catch the error](/updating-installed-apps/#handling-unsupported-features) in pages you deploy to them.
+
+Some calls don't throw, so a missing extra never breaks your page:
+
+- `native.haptics`, `native.screen`, `native.setTheme()`, `native.navigation.reset()`, `native.forgetPages()`, and `native.microphone.delete()` do nothing.
+- `native.toast()` and `native.dialog.actionSheet()` show their version in the page.
+- `native.log` writes to the console.
+- `native.browser.close()`, `native.camera.restored()`, `native.microphone.recordings()`, `native.nfc.available()`, and `native.oauth.pendingResult()` answer as they do in a browser.
+- `native.share()` still shares text and links. It throws only for files.
+- `native.offline.post()` and its siblings send the request right away.
+- Listeners, such as `native.keyboard.onChange()`, never call back, and warn in the console.
 
 The network calls use the browser's own events, so they need no plugin.
 
@@ -353,7 +484,23 @@ On Android, the page shrinks when the keyboard opens, so it stays above the keyb
 
 ## Exported Types
 
-The package also exports the TypeScript types for the values above: `Platform`, `NativeProp`, `NativeChrome`, `HeaderItem`, `HeaderItems`, `TabIcon`, `ImpactStyle`, `ShareData`, `NotificationOptions`, `AuthenticateOptions`, `VerificationMethod`, `VerificationFailure`, `VerificationResult`, `Coordinates`, `ScanOptions`, `PushToken`, `PushNotification`, `BiometricLoginOptions`, `BiometricLoginReason`, `BiometricLoginResult`, `PrivacyScreenState`, `OAuthProvider`, `OAuthTokens`, `OAuthSignOut`, `Bindings`, `OfflineRequest`, `OfflineReason`, `OfflineResult`, `SyncSummary`, and `Native`. It also exports the `NewerSchemaError` class, and the `nativeChrome()` function, which reads a `native` prop and returns the same values as `useNativeChrome()`.
+The package also exports the TypeScript types for the values above:
+
+- **The app and its chrome:** `Native`, `Platform`, `NativeProp`, `NativeChrome`, `AppInfo`, `HeaderItem`, `HeaderItems`, `TabIcon`, and `ScreenOrientation`.
+- **Dialogs and sharing:** `AlertOptions`, `ConfirmOptions`, `ActionSheetOptions`, `SheetAction`, `ToastOptions`, `FileFilter`, `ShareData`, and `BrowserOptions`.
+- **The device:** `ImpactStyle`, `AuthenticateOptions`, `VerificationMethod`, `VerificationFailure`, `VerificationResult`, `Coordinates`, `ScanOptions`, `DeviceModel`, `BatteryState`, `KeyboardState`, `NfcTag`, `NfcRecord`, and `NewNfcRecord`.
+- **Notifications:** `NotificationOptions`, `PushToken`, and `PushNotification`.
+- **The camera and photos:** `PhotoOptions`, `VideoOptions`, `PickOptions`, `AsFile`, `AsPath`, `MediaFile`, `FailedFile`, `CameraPermissions`, and `SavedToGallery`.
+- **Sound:** `Recording`, `MediaItem`, `MediaState`, `MediaChange`, and `MediaEvent`.
+- **Files:** `DownloadOptions`, `DownloadedFile`, `UploadOptions`, `TransferProgress`, `ListedFile`, and `MoveOptions`.
+- **Data and connections:** `SqlDatabase`, `SqlResult`, `Vault`, `NativeWebSocket`, and `SocketClosed`.
+- **The desktop app:** `AppUpdate`, `DesktopDownload`, `ShellOutput`, and `WindowPosition`.
+- **Paid plugins:** `BiometricLoginOptions`, `BiometricLoginReason`, `BiometricLoginResult`, `PrivacyScreenState`, `OAuthProvider`, `OAuthTokens`, `OAuthSignOut`, `Bindings`, `OfflineRequest`, `OfflineReason`, `OfflineResult`, and `SyncSummary`.
+- **Error codes:** `BrowserErrorCode`, `CameraErrorCode`, `MediaErrorCode`, `MicrophoneErrorCode`, `PushErrorCode`, and `ShareErrorCode`.
+
+It exports these error classes, which [Handling Errors](#handling-errors) describes: `NativeError`, `UnsupportedError`, `BrowserError`, `CameraError`, `MediaError`, `MicrophoneError`, `NewerSchemaError`, `PushError`, `ShareError`, and `TransferError`.
+
+The `nativeChrome()` function reads a `native` prop and returns the same values as `useNativeChrome()`.
 
 ## Next Steps
 

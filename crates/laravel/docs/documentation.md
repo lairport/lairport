@@ -12,7 +12,7 @@ These guides match the version of `lairport` this application depends on.
 - [In-App Browser](in-app-browser.md): Open web pages, such as your terms or a help article, over your app in a Custom Tab on Android and a Safari view on iOS, so your users never leave it.
 - [The Keyboard](keyboard.md): Hear when the on-screen keyboard opens and closes, read its height, hide it, and keep your pages clear of it on iOS.
 - [Running Your App](running.md): Preview your app in a phone's browser, run it natively in the iOS simulator, an Android emulator, or on a device, and learn what each one can test.
-- [Screen Orientation](screen-orientation.md): Choose which way your app turns on a phone, and lock it at runtime, such as for a video.
+- [Screen Orientation](screen-orientation.md): Choose which way your app turns on a phone, lock it at runtime, such as for a video, and keep the screen on.
 - [Sharing](sharing.md): Open the phone's share sheet from your Inertia pages to share text, links, and files such as a photo or a PDF with any other app.
 - [Toasts and Action Sheets](toasts-and-action-sheets.md): Show a short message that goes by itself, and offer a list of actions from the bottom of the screen.
 - [Configuration](configuration.md): Every lairport.toml table and key, with types and defaults, generated from the CLI's JSON Schema.
