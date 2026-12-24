@@ -512,7 +512,7 @@ When Cargo.lock has two versions of laravel-rust, which your server can't compil
 
 ###### **Options:**
 
-* `--check` — Fail if any generated file is out of date, without writing. For CI
+* `--check` — Fail if a generated file is out of date, a profile has a problem, or part of the app is from another minor version of Lairport, without writing. For CI
 
 
 

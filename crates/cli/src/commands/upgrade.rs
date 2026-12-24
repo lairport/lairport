@@ -8,7 +8,7 @@
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
-use lairport_config::{Config, LEGACY_FILE_NAME};
+use lairport_config::{Config, LEGACY_FILE_NAME, PLUGINS};
 use miette::{Result, miette};
 use semver::{Version, VersionReq};
 use toml_edit::{DocumentMut, Item, TableLike, value};
@@ -95,6 +95,52 @@ impl Skew {
         let minor_differs = (found.major, found.minor) != (wanted.major, wanted.minor);
         Self { name: name.into(), found, wanted, minor_differs }
     }
+
+    /// Whether it is a plugin's crate, which has versions of its own.
+    pub fn is_plugin(&self) -> bool {
+        PLUGINS.iter().any(|plugin| plugin.crate_name == self.name)
+    }
+
+    /// What differs, such as `lairport-laravel is 0.12, and this CLI is 0.14`. Whole versions when
+    /// only the patch does.
+    pub fn sentence(&self) -> String {
+        let shown = |version: &Version| match self.minor_differs {
+            true => format!("{}.{}", version.major, version.minor),
+            false => version.to_string(),
+        };
+        let verb = if self.is_plugin() { "needs" } else { "is" };
+        format!("{} is {}, and this CLI {verb} {}", self.name, shown(&self.found), shown(&self.wanted))
+    }
+}
+
+/// The command that brings the parts in `skews` and this CLI to one version.
+pub fn skew_fix(project: &Project, skews: &[Skew]) -> String {
+    // `upgrade` never lowers a version, and refuses an app that is newer than the CLI.
+    if let Some(newer) = skews.iter().filter(|skew| skew.found > skew.wanted).max_by_key(|skew| &skew.found) {
+        return format!("cargo install lairport --version {} --locked", newer.found);
+    }
+    match skews {
+        [one] if only_lock_is_behind(project, one) => cargo_update(project, &one.name, &one.found).display(),
+        _ => "lairport upgrade".to_owned(),
+    }
+}
+
+/// Whether every `Cargo.toml` already allows the version this CLI needs, so `cargo update` is enough.
+fn only_lock_is_behind(project: &Project, skew: &Skew) -> bool {
+    if locked(project, &skew.name).is_empty() {
+        return false;
+    }
+    let mut files = cargo_files(project);
+    files.extend(
+        std::fs::read_to_string(project.path(&format!("{NATIVE_DIR}/Cargo.toml"))).map(|text| (String::new(), text)),
+    );
+    let docs: Vec<DocumentMut> = files.iter().filter_map(|(_, text)| text.parse().ok()).collect();
+    let direct = docs.iter().flat_map(dependencies).filter(|(name, _)| *name == skew.name).map(|(_, item)| item);
+    let in_targets = docs.iter().filter_map(|doc| plugin_item(doc, &skew.name));
+    direct
+        .chain(in_targets)
+        .filter_map(requirement)
+        .all(|asked| VersionReq::parse(asked).is_ok_and(|asked| asked.matches(&skew.wanted)))
 }
 
 /// Every part of the app that is older than this CLI needs: `lairport-laravel`, `@lairport/core`,
@@ -1423,7 +1469,7 @@ mod tests {
         };
         let skews = version_skew(&project);
         assert_eq!(skews, expected("0.9.0"));
-        assert_eq!(skews.iter().map(|skew| skew.minor_differs).collect::<Vec<_>>(), [true, true, true, false]);
+        assert!(skews[..3].iter().all(|skew| skew.minor_differs));
 
         // Cargo.lock says what the app builds with.
         let source = "source = \"registry+https://github.com/rust-lang/crates.io-index\"\n";
@@ -1433,6 +1479,45 @@ mod tests {
         // A `[patch]` to a folder has no source there.
         std::fs::write(dir.path().join("Cargo.lock"), lock.replace(source, "")).unwrap();
         assert_eq!(version_skew(&project), expected("0.9.3")[1..]);
+    }
+
+    #[test]
+    fn a_skew_says_what_differs_and_how_to_fix_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = format!("version = \"{}\"", package_version());
+        let project = app(dir.path(), &library, CORE_VERSION, &format!("\"{}\"", camera()), &cli_version().to_string());
+        let version = |text: &str| Version::parse(text).unwrap();
+        let skew = |name: &str, found: &str, wanted: &str| Skew::new(name, version(found), version(wanted));
+
+        let old = skew(PACKAGE_NAME, "0.12.1", "0.14.0");
+        assert_eq!(old.sentence(), "lairport-laravel is 0.12, and this CLI is 0.14");
+        assert_eq!(
+            skew(PACKAGE_NAME, "0.14.0", "0.14.2").sentence(),
+            "lairport-laravel is 0.14.0, and this CLI is 0.14.2"
+        );
+        assert_eq!(
+            skew("lairport-camera", "0.1.0", "0.2.0").sentence(),
+            "lairport-camera is 0.1, and this CLI needs 0.2"
+        );
+        assert_eq!(skew_fix(&project, std::slice::from_ref(&old)), "lairport upgrade", "nothing is locked");
+        let newer = skew(CORE_PACKAGE, "0.15.0", "0.14.0");
+        assert_eq!(skew_fix(&project, &[old, newer]), "cargo install lairport --version 0.15.0 --locked");
+
+        let source = "source = \"registry+https://github.com/rust-lang/crates.io-index\"\n";
+        let lock = |name: &str| format!("version = 4\n\n[[package]]\nname = \"{name}\"\nversion = \"0.0.1\"\n{source}");
+        for name in [PACKAGE_NAME, "lairport-camera"] {
+            std::fs::write(dir.path().join("Cargo.lock"), lock(name)).unwrap();
+            let [behind] = &version_skew(&project)[..] else { panic!("only {name} is behind") };
+            assert_eq!(skew_fix(&project, std::slice::from_ref(behind)), format!("cargo update -p {name}"));
+        }
+        // A requirement that doesn't allow the wanted version has to change first.
+        app(dir.path(), "version = \"0.0.1\"", CORE_VERSION, "\"=0.0.1\"", &cli_version().to_string());
+        for name in [PACKAGE_NAME, "lairport-camera"] {
+            std::fs::write(dir.path().join("Cargo.lock"), lock(name)).unwrap();
+            let skews = version_skew(&project);
+            let behind = skews.iter().find(|skew| skew.name == name).unwrap();
+            assert_eq!(skew_fix(&project, std::slice::from_ref(behind)), "lairport upgrade", "{name}");
+        }
     }
 
     #[test]

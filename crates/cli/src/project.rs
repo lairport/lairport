@@ -483,6 +483,13 @@ impl Project {
         self.config_with(None)
     }
 
+    /// Reads `lairport.toml` and validates it and the app each of its profiles makes. For commands
+    /// that check the file: another profile's mistake must not stop a build or `config set`.
+    pub fn check(&self) -> Result<Config> {
+        Config::parse_all(&self.config_source()?, self.config_file())?;
+        self.config()
+    }
+
     /// `lairport.toml` with the keys of `[profiles.<profile>]` laid over it. `production` and
     /// `development` work without a table: production is the file itself, and development loads
     /// your tunnel's address, from [`Project::development_url`].

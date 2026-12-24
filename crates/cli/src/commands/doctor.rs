@@ -4,13 +4,14 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use lairport_config::Config;
+use lairport_config::{Config, ConfigError};
 use miette::{Result, miette};
 use semver::Version;
 use serde::Serialize;
 
 use crate::commands::sync;
-use crate::project::{Project, SHARED_DIR, local_url};
+use crate::commands::upgrade::{self, Skew};
+use crate::project::{Project, SHARED_DIR, cli_version, local_url};
 use crate::tauri::{self, PackageManager, Probe, Source};
 use crate::{DoctorArgs, Platform, ui};
 
@@ -133,28 +134,37 @@ fn project_checks(cwd: &Path) -> Vec<Check> {
     }
 
     let config_file = project.config_file();
-    match project.config() {
+    match project.check() {
         Ok(_) => checks.push(Check::ok(G, config_file, "valid")),
         Err(error) if project.config_source().is_err() => {
             checks.push(Check::fail(G, config_file, error.to_string()).manual_fix("lairport init"));
             return checks;
         }
         Err(error) => {
+            let keys: Vec<String> = error
+                .downcast_ref::<ConfigError>()
+                .map(|error| error.issues().iter().map(|issue| issue.path()).filter(|path| !path.is_empty()).collect())
+                .unwrap_or_default();
+            let detail = if keys.is_empty() { error.to_string() } else { format!("{error}: {}", keys.join(", ")) };
             checks.push(
-                Check::fail(G, config_file, error.to_string())
+                Check::fail(G, config_file, detail)
                     .hint("run `lairport config check` to see each problem on its line, and how to fix it"),
             );
         }
     }
-    if let Some(warning) = crate::commands::upgrade::warning(&project) {
+    if let Some(warning) = upgrade::warning(&project) {
         checks.push(Check::warn(G, "lairport-laravel", warning).fix("lairport upgrade"));
     }
 
     checks.push(workspace_check(&project));
+    let (plugins, lairport): (Vec<Skew>, Vec<Skew>) =
+        upgrade::version_skew(&project).into_iter().partition(Skew::is_plugin);
+    checks.push(versions_check(&project, "Lairport versions", &lairport));
 
     if let Ok(config) = project.config()
         && project.native_dir().join("Cargo.toml").exists()
     {
+        checks.push(versions_check(&project, "Plugin versions", &plugins));
         match sync::plan(&project, &config, None) {
             Ok(plan) if plan.is_empty() => {
                 checks.push(Check::ok(G, "Native files", format!("up to date with {config_file}")))
@@ -223,6 +233,17 @@ fn project_checks(cwd: &Path) -> Vec<Check> {
         checks.extend(cloud_settings_check(&project, &config));
     }
     checks
+}
+
+/// Whether parts of the app are at the versions this CLI goes with. Only a warning: with another
+/// minor version, `sync --check` fails.
+fn versions_check(project: &Project, name: &str, skews: &[Skew]) -> Check {
+    const G: &str = "Project";
+    if skews.is_empty() {
+        return Check::ok(G, name, format!("up to date with Lairport {}", cli_version()));
+    }
+    let differences: Vec<String> = skews.iter().map(Skew::sentence).collect();
+    Check::warn(G, name, differences.join("; ")).fix(upgrade::skew_fix(project, skews))
 }
 
 /// Whether Cargo builds `apps/native` and `crates/shared`: the native app as a member of the

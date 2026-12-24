@@ -25,13 +25,15 @@ pub fn run(cwd: &Path, command: ConfigCommand) -> Result<u8> {
         ConfigCommand::Set { key, value } => set(&Project::find(cwd)?, &key, &value)?,
         ConfigCommand::Check => {
             let project = Project::find(cwd)?;
-            let config = project.config()?;
+            let config = project.check()?;
             ui::success(format!("{} is valid.", project.config_file()));
             for warning in config.material_icon_warnings() {
                 ui::warn(warning);
             }
             ui::data("config", &config);
-            let plugins: Vec<&str> = config.enabled_plugins().iter().map(|plugin| plugin.key).collect();
+            let mut plugins: Vec<&str> = config.enabled_plugins().iter().map(|plugin| plugin.key).collect();
+            plugins.extend(config.plugins.custom.keys().map(String::as_str));
+            ui::data("plugins", &plugins);
             let rows = [
                 (
                     "App",

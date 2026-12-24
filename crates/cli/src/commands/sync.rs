@@ -10,6 +10,7 @@ use lairport_config::{
 };
 use miette::{Result, miette};
 use semver::Version;
+use serde_json::json;
 use toml_edit::{Array, DocumentMut, InlineTable, Item, Table, Value, value};
 
 use crate::commands::upgrade;
@@ -1322,7 +1323,7 @@ fn implicit_table() -> Item {
 
 pub fn run(cwd: &Path, args: SyncArgs) -> Result<u8> {
     let project = Project::find(cwd)?;
-    let config = project.config()?;
+    let config = if args.check { project.check()? } else { project.config()? };
     // Only `sync` writes a damaged record again, so here it counts as none.
     let recorded = project.recorded_version().unwrap_or_default();
     let plan = plan_from(&project, &config, None, recorded)?;
@@ -1349,7 +1350,7 @@ pub fn run(cwd: &Path, args: SyncArgs) -> Result<u8> {
         }
         if files.is_empty() {
             ui::success("Native files are up to date.");
-            return Ok(0);
+            return Ok(u8::from(warn_of_skew(&project) && !skips_version_check()));
         }
         ui::warn(match files.len() {
             1 => "1 generated file is out of date:".to_owned(),
@@ -1357,6 +1358,12 @@ pub fn run(cwd: &Path, args: SyncArgs) -> Result<u8> {
         });
         for file in &files {
             ui::err_line(format_args!("    {file}"));
+        }
+        if let Some(from) = &plan.moved_from {
+            ui::err_line(format_args!(
+                "  Lairport {from} made your native files, and this is {}, which may be the cause.",
+                cli_version()
+            ));
         }
         if stale_lock.is_some() {
             ui::err_line(format_args!(
@@ -1369,6 +1376,7 @@ pub fn run(cwd: &Path, args: SyncArgs) -> Result<u8> {
             ));
         }
         ui::err_line(format_args!("  Run {} to update them.", ui::cyan("lairport sync")));
+        warn_of_skew(&project);
         return Ok(1);
     }
 
@@ -1388,6 +1396,23 @@ pub fn run(cwd: &Path, args: SyncArgs) -> Result<u8> {
     }
     upgrade::repair_lock(&project);
     Ok(0)
+}
+
+/// Names each part of the app from another minor version, and returns whether there is one. A new
+/// key in lairport.toml comes with a minor version, and an older server doesn't know it.
+fn warn_of_skew(project: &Project) -> bool {
+    let mut skews = upgrade::version_skew(project);
+    skews.retain(|skew| skew.minor_differs);
+    let parts: Vec<_> = skews
+        .iter()
+        .map(|skew| json!({ "name": skew.name, "found": skew.found.to_string(), "wanted": skew.wanted.to_string() }))
+        .collect();
+    ui::data("version_skew", parts);
+    let fix = upgrade::skew_fix(project, &skews);
+    for skew in &skews {
+        ui::warn(format!("{}. Run `{fix}`.", skew.sentence()));
+    }
+    !skews.is_empty()
 }
 
 #[cfg(test)]

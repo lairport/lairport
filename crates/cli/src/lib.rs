@@ -1054,7 +1054,8 @@ pub struct UpgradeArgs {
 
 #[derive(Debug, Args)]
 pub struct SyncArgs {
-    /// Fail if any generated file is out of date, without writing. For CI.
+    /// Fail if a generated file is out of date, a profile has a problem, or part of the app is from
+    /// another minor version of Lairport, without writing. For CI.
     #[arg(long)]
     pub check: bool,
 }

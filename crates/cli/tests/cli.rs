@@ -1096,6 +1096,152 @@ fn dev_runs_the_apps_own_package_manager_and_an_optional_queue() {
         .stderr(predicate::str::contains("cannot be used with").not());
 }
 
+/// One of the checks `doctor` makes of the project, by its name.
+fn doctor_check(root: &Path, name: &str) -> serde_json::Value {
+    check(&project_checks(root), name).clone()
+}
+
+#[test]
+fn config_check_reports_every_broken_profile() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let path = root.join("lairport.toml");
+    let source = std::fs::read_to_string(&path).unwrap();
+    let broken = "\n[profiles.staging]\napp.id = \"not an id\"\nserver.url = \"staging\"\n\n[profiles.demo]\napp.id = \"demo\"\n";
+    std::fs::write(&path, source + broken).unwrap();
+
+    let line = std::fs::read_to_string(&path).unwrap().lines().position(|line| line.contains("not an id")).unwrap() + 1;
+    for args in [&["config", "check"][..], &["sync", "--check"]] {
+        cli(root)
+            .args(args)
+            .assert()
+            .code(1)
+            .stderr(predicate::str::contains("lairport.toml has 3 problems"))
+            .stderr(predicate::str::contains(format!("[lairport.toml:{line}:")))
+            .stderr(predicate::str::contains("profile `staging`: `not an id`"))
+            .stderr(predicate::str::contains("profile `staging`: `staging` is not a URL"))
+            .stderr(predicate::str::contains("profile `demo`: `demo`"));
+    }
+    let check = doctor_check(root, "lairport.toml");
+    assert_eq!(check["status"], "fail");
+    for key in ["profiles.staging.app.id", "profiles.staging.server.url", "profiles.demo.app.id"] {
+        assert!(check["detail"].as_str().unwrap().contains(key), "{check}");
+    }
+    assert_eq!(doctor_check(root, "Native files")["status"], "ok", "the other checks still run");
+
+    // The file itself is fine, so another command goes on.
+    cli(root).arg("sync").assert().success();
+}
+
+#[test]
+fn config_check_lists_custom_plugins() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let path = root.join("lairport.toml");
+    let source = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(&path, source + "\n[plugins.custom.hello]\nversion = \"2\"\n").unwrap();
+
+    cli(root).args(["config", "check"]).assert().success().stderr(predicate::str::contains(", hello\n"));
+    let output = cli(root).args(["config", "check", "--json"]).output().unwrap();
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(report["plugins"].as_array().unwrap().contains(&"hello".into()), "{report}");
+}
+
+/// The major and minor parts of this CLI's version.
+fn minor() -> String {
+    env!("CARGO_PKG_VERSION").rsplitn(2, '.').last().unwrap().to_owned()
+}
+
+#[test]
+fn sync_check_fails_on_version_skew() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let report = |code: i32| -> serde_json::Value {
+        let output = cli(root).args(["sync", "--check", "--json"]).output().unwrap();
+        assert_eq!(output.status.code(), Some(code));
+        serde_json::from_slice(&output.stdout).unwrap()
+    };
+    assert_eq!(report(0)["version_skew"], serde_json::json!([]));
+
+    std::fs::write(root.join("Cargo.lock"), locked("lairport-laravel", "0.1.4")).unwrap();
+    let sentence = format!("lairport-laravel is 0.1, and this CLI is {}. Run `", minor());
+    cli(root)
+        .args(["sync", "--check"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("Native files are up to date."))
+        .stderr(predicate::str::contains(&sentence))
+        .stderr(predicate::str::contains("may be the cause").not());
+    let found = report(1);
+    assert_eq!(found["out_of_date"], serde_json::json!([]));
+    assert_eq!(
+        found["version_skew"],
+        serde_json::json!([{ "name": "lairport-laravel", "found": "0.1.4", "wanted": env!("CARGO_PKG_VERSION") }])
+    );
+    // Lairport Cloud may build with another version than the app's.
+    cli(root)
+        .args(["sync", "--check"])
+        .env("LAIRPORT_SKIP_VERSION_CHECK", "1")
+        .assert()
+        .success()
+        .stderr(predicate::str::contains(&sentence));
+
+    // Only a newer CLI can work with a newer server.
+    std::fs::write(root.join("Cargo.lock"), locked("lairport-laravel", "99.0.0")).unwrap();
+    cli(root)
+        .args(["sync", "--check"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("Run `cargo install lairport --version 99.0.0 --locked`."));
+
+    // The version that made the files can be why one is out of date.
+    std::fs::remove_file(root.join("Cargo.lock")).unwrap();
+    std::fs::write(root.join(VERSION_FILE), "0.1.0\n").unwrap();
+    cli(root).args(["sync", "--check"]).assert().code(1).stderr(predicate::str::contains(concat!(
+        "Lairport 0.1.0 made your native files, and this is ",
+        env!("CARGO_PKG_VERSION"),
+        ", which may be the cause."
+    )));
+}
+
+#[test]
+fn doctor_names_version_skew() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    assert_eq!(doctor_check(root, "Lairport versions")["status"], "ok");
+
+    age(root, &library("0.12"), "^0.12.0");
+    std::fs::write(root.join("Cargo.lock"), locked("lairport-laravel", "0.12.2")).unwrap();
+    let check = doctor_check(root, "Lairport versions");
+    assert_eq!(check["status"], "warn");
+    assert_eq!(check["fix"], "lairport upgrade");
+    let minor = minor();
+    assert_eq!(
+        check["detail"],
+        format!("lairport-laravel is 0.12, and this CLI is {minor}; @lairport/core is 0.12, and this CLI is {minor}")
+    );
+}
+
+#[test]
+fn doctor_names_an_old_plugin_crate() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    assert_eq!(doctor_check(root, "Plugin versions")["status"], "ok");
+
+    // Cargo.toml asks for the version this CLI needs, and Cargo.lock is behind.
+    let name = plugin("haptics").crate_name;
+    std::fs::write(root.join("Cargo.lock"), locked(name, "0.0.1")).unwrap();
+    let check = doctor_check(root, "Plugin versions");
+    assert_eq!(check["status"], "warn");
+    assert!(check["detail"].as_str().unwrap().starts_with(&format!("{name} is 0.0, and this CLI needs ")), "{check}");
+    assert_eq!(check["fix"], format!("cargo update -p {name}"));
+}
+
 #[test]
 fn doctor_json_reports_project_checks() {
     let app = laravel_app();
@@ -9219,7 +9365,8 @@ fn a_native_app_with_its_own_cargo_workspace_works_the_same() {
         })
     };
     let (one, one_checks) = (results(), project_checks(root));
-    assert_eq!(one.each_ref().map(|(code, _)| *code), [Some(0); 3], "{one:?}");
+    // The crates are another minor version, which `sync --check` refuses.
+    assert_eq!(one.each_ref().map(|(code, _)| *code), [Some(1), Some(0), Some(0)], "{one:?}");
     assert!(one[1].1.contains("  run cargo update -p lairport-share"), "{}", one[1].1);
 
     split(root);
