@@ -15,7 +15,7 @@ plugins="$(cd "$(dirname "$0")/.." && pwd)"
 printf '\n[patch.crates-io]\n' >> "$dir/Cargo.toml"
 for plugin in "$@"; do
     [[ -f "$plugins/$plugin/Cargo.toml" ]] || { echo "There is no \"$plugin\" plugin in $plugins." >&2; exit 1; }
-    version="$(sed -n '/^version = /{s/^version = "\(.*\)"$/\1/p;q}' "$plugins/$plugin/Cargo.toml")"
+    version="$(sed -n '/^version = /{s/^version = "\(.*\)"$/\1/p;q;}' "$plugins/$plugin/Cargo.toml")"
     wanted="$(grep "^lairport-$plugin = " "$dir/apps/native/Cargo.toml" || true)"
     # Cargo builds the published plugin, without an error, when the app asks for another version.
     [[ "$wanted" == *"\"=$version\""* ]] || {
