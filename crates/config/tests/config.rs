@@ -6302,9 +6302,9 @@ fn only_save_offline_pages_are_kept() {
     let keep = between(&ios, "    private func keepPage(", "\n    }\n");
     assert!(keep.contains("pageQueue.async") && keep.contains(".completeFileProtection"), "{keep}");
     assert!(between(&ios, "    private func savedPage(", "\n    }\n").contains("pageQueue.sync"));
-    let age = between(&ios, "    private func savedPageAge(", "\n    }\n");
+    let age = between(&ios, "    private nonisolated func savedPageAge(", "\n    }\n");
     assert!(age.contains(r#"pathExtension == "json""#) && age.contains("0..<7 * 24 * 60 * 60"), "{age}");
-    assert!(between(&ios, "    private func dropOldPages() {", "\n    }\n").contains(".prefix(50)"));
+    assert!(between(&ios, "    private nonisolated func dropOldPages() {", "\n    }\n").contains(".prefix(50)"));
     assert!(between(&ios, "    override func load(webview: WKWebView) {", "\n    }\n").contains("dropOldPages()"));
     let page = between(&ios, "public func page(_ invoke: Invoke) throws {", "\n    }\n");
     let steps = [

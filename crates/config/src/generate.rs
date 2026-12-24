@@ -998,6 +998,8 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
 
     // The text size from the phone's settings, which WebKit leaves out of web pages. It grows the
     // text and not the layout, as on Android. The page's styles get it as `--lairport-text-scale`.
+    // Most iPads show a page as a Mac does, where WebKit ignores the percentage, so there only the
+    // page's own styles can grow the text.
     @objc private func scaleText() {
         guard let webview = webview else { return }
         let size = UITraitCollection(preferredContentSizeCategory: UIApplication.shared.preferredContentSizeCategory)
@@ -2255,7 +2257,7 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     }
 
     // The `save_offline` pages as they were last shown, by their URL. Read and write them on `pageQueue`.
-    private func savedPages() -> URL? {
+    private nonisolated func savedPages() -> URL? {
         try? FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
             .appendingPathComponent("lairport-pages", isDirectory: true)
     }
@@ -2271,14 +2273,14 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     }
 
     // Seven days at most. An older version of the app kept every native page, in files without `.json`.
-    private func savedPageAge(_ file: URL) -> TimeInterval? {
+    private nonisolated func savedPageAge(_ file: URL) -> TimeInterval? {
         guard file.pathExtension == "json",
             let saved = try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate else { return nil }
         let age = Date().timeIntervalSince(saved)
         return (0..<7 * 24 * 60 * 60).contains(age) ? age : nil
     }
 
-    private func dropOldPages() {
+    private nonisolated func dropOldPages() {
         guard let dir = savedPages(),
             let files = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else { return }
         let ages = files.compactMap { file in savedPageAge(file).map { (file: file, age: $0) } }
@@ -2313,7 +2315,7 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     }
 
     // The mark on a folder covers every file in it.
-    private func makeFolderWithoutBackup(_ url: URL) {
+    private nonisolated func makeFolderWithoutBackup(_ url: URL) {
         var folder = url
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         var values = URLResourceValues()
