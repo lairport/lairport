@@ -117,7 +117,7 @@ use serde_json::{Value, json};
 use crate::config::services::AppleSignIn;
 
 /// `app.id` in `lairport.toml`.
-pub const APP_ID: &str = "com.acme.app";
+pub const APP_ID: &str = "com.acme.receipts";
 
 /// Trades the code of a sign-in for a token that `revoke` takes. A code works once, for 5 minutes.
 pub async fn token(code: &str) -> laravel::Result<String> {

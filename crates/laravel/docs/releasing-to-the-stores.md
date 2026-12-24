@@ -38,8 +38,8 @@ lairport credentials android create
 The command writes a keystore and a properties file to your home folder, outside the project, where `build android --release` finds them:
 
 ```text
-~/.lairport/keystores/com.acme.app.jks
-~/.lairport/keystores/com.acme.app.properties
+~/.lairport/keystores/com.acme.receipts.jks
+~/.lairport/keystores/com.acme.receipts.properties
 ```
 
 The keystore gets a random password, and both files are readable only by you. The command refuses to replace an existing key, because Google Play pins the first key you upload. To see what it would create without creating anything, you may provide the `--dry-run` option.
@@ -177,8 +177,8 @@ The command shows the build's record, as it also does before each upload:
 
 ```text
 lairport submit android would:
-  upload target/lairport/builds/production/1.4.0-12/app-universal-release.aab to the internal track of com.acme.app on Google Play
-  app ID com.acme.app
+  upload target/lairport/builds/production/1.4.0-12/app-universal-release.aab to the internal track of com.acme.receipts on Google Play
+  app ID com.acme.receipts
   profile production
   server https://acme.com
   version 1.4.0 (build 12)

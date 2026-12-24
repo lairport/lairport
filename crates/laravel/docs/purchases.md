@@ -23,7 +23,7 @@ People who already bought Acme Pro on your website may use it in the app. Apple 
 
 ## Setting Up the Stores
 
-First, create the product in both stores, with the same ID. This guide uses `com.acme.app.pro`:
+First, create the product in both stores, with the same ID. This guide uses `com.acme.receipts.pro`:
 
 - In App Store Connect, add a non-consumable in-app purchase to your app. Your account also needs a signed agreement for paid apps.
 - In the Play Console, add a one-time product to your app. Google offers products only to an app it knows, so upload a build to a test track first.
@@ -150,7 +150,7 @@ use uuid::Uuid;
 use crate::config::services::Stores;
 
 /// `app.id` in `lairport.toml`.
-const APP_ID: &str = "com.acme.app";
+const APP_ID: &str = "com.acme.receipts";
 const PLAY: &str = "https://androidpublisher.googleapis.com/androidpublisher/v3/applications";
 
 /// A purchase that the store says is paid.
@@ -310,7 +310,7 @@ use uuid::{Uuid, uuid};
 use crate::models::{Purchase, User};
 use crate::stores;
 
-const PRO: &str = "com.acme.app.pro";
+const PRO: &str = "com.acme.receipts.pro";
 
 /// The same ID for a user each time, which says nothing about them. Make your own namespace once,
 /// with `uuidgen`, and never change it.

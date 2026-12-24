@@ -45,7 +45,7 @@ For that reason, ask after a good moment your app recognizes on its own, such as
 ```js
 const store = native.platform() === 'ios'
     ? 'https://apps.apple.com/app/id1234567890?action=write-review'
-    : 'https://play.google.com/store/apps/details?id=com.acme.app';
+    : 'https://play.google.com/store/apps/details?id=com.acme.receipts';
 
 await native.opener.open(store);
 ```

@@ -17,7 +17,7 @@ Here is a `lairport.toml` file that uses every section, so you can see how they 
 ```toml title="lairport.toml"
 [app]
 name = "Acme"
-id = "com.acme.app"
+id = "com.acme.receipts"
 version = "1.2.0"
 build = 7
 description = "Expenses for teams that travel."
@@ -377,7 +377,7 @@ Build profiles, such as `[profiles.staging]`. Each changes any of the keys above
 
 ```toml
 [profiles.staging]
-app.id = "com.acme.app.staging"
+app.id = "com.acme.receipts.staging"
 app.name = "Acme Staging"
 server.url = "https://staging.acme.com"
 ```

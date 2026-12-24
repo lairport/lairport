@@ -417,7 +417,7 @@ LAIRPORT_REGISTRY_INDEX=https://mirror.acme.com/index/
 If Android refuses an APK with `INSTALL_FAILED_UPDATE_INCOMPATIBLE`, the app on the phone was signed with a different key, such as a local build when you install one from Lairport Cloud. Uninstall it once, which also deletes its data on the phone, then install the new one:
 
 ```sh
-adb uninstall com.acme.app
+adb uninstall com.acme.receipts
 ```
 
 ## Android Release Builds Need an Upload Key

@@ -15,7 +15,7 @@ To keep your app upright, set `orientation` in the `app` section of your `lairpo
 ```toml title="lairport.toml"
 [app]
 name = "Acme"
-id = "com.acme.app"
+id = "com.acme.receipts"
 orientation = "portrait"
 ```
 
