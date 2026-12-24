@@ -22,7 +22,11 @@ import { useEffect } from 'react';
 export default function Inbox({ messages }: { messages: { id: number; body: string }[] }) {
     useEffect(() => {
         const stopPause = native.app.onPause(() => saveDraft());
-        const stopResume = native.app.onResume(() => router.reload({ only: ['messages'] }));
+        const stopResume = native.app.onResume(() => {
+            if (native.network.online()) {
+                router.reload({ only: ['messages'] });
+            }
+        });
 
         return () => {
             stopPause();
@@ -35,6 +39,75 @@ export default function Inbox({ messages }: { messages: { id: number; body: stri
 ```
 
 The app pauses when it goes to the background, such as when your user goes home or opens another app, and resumes when it comes back to the front. A permission prompt or the notification shade over your app doesn't count. In a browser and the desktop app, `onPause` and `onResume` follow the page's own visibility instead.
+
+The check on `native.network.online()` skips a refresh that can't work. A phone can also be connected to a network that doesn't reach your server. The refresh then fails, and the page stays as it is, with what your user typed.
+
+## Coming Back After the System Closed the App
+
+A phone can close an app that is in the background, such as to free memory while your user takes a photo. When your user comes back within 30 minutes, the app opens on the page they left, with your first page under it for Back.
+
+Some pages don't open again, and the app starts on its first page instead:
+
+- A page in a sheet, or under none of your tabs, such as a login page.
+- An address with `token`, `code`, `state`, or `signature` in its query, since such a link often works only once.
+- A page of a user who has logged out since.
+
+When a deep link or a tapped notification starts the app, its page opens instead.
+
+### Keeping a Draft
+
+The page that opens again is a fresh one from your server, so what your user typed is gone. For a long form, keep a draft in `localStorage`. Save it when the app pauses, restore it when the page opens, and remove it once your server has the form:
+
+```tsx title="resources/js/pages/receipts/Create.tsx"
+import { native } from '@lairport/core';
+import { useForm } from '@inertiajs/react';
+import { useEffect, useRef } from 'react';
+
+const oneDay = 24 * 60 * 60 * 1000;
+
+export default function Create({ auth }: { auth: { user: { id: number } } }) {
+    const form = useForm({ title: '', notes: '' });
+    const latest = useRef(form.data);
+    // Each user has their own draft, for phones that people share.
+    const key = `receipt-draft-${auth.user.id}`;
+
+    useEffect(() => {
+        latest.current = form.data;
+    });
+
+    useEffect(() => {
+        const draft = JSON.parse(localStorage.getItem(key) ?? 'null');
+
+        if (draft && Date.now() - draft.savedAt < oneDay) {
+            form.setData(draft.data);
+        }
+
+        return native.app.onPause(() => {
+            localStorage.setItem(key, JSON.stringify({ data: latest.current, savedAt: Date.now() }));
+        });
+    }, [key]);
+
+    function save(event: React.FormEvent) {
+        event.preventDefault();
+        form.post('/receipts', {
+            onSuccess: () => {
+                localStorage.removeItem(key);
+                form.reset();
+            },
+        });
+    }
+
+    return (
+        <form onSubmit={save}>
+            <input value={form.data.title} onChange={(event) => form.setData('title', event.target.value)} />
+            <textarea value={form.data.notes} onChange={(event) => form.setData('notes', event.target.value)} />
+            <button disabled={form.processing}>Save</button>
+        </form>
+    );
+}
+```
+
+The time limit keeps an old draft from coming back as a surprise. Never put passwords, card numbers, or other secrets in a draft: `localStorage` isn't encrypted, and every script on your pages can read it.
 
 ## Handling Back Yourself
 
@@ -82,5 +155,6 @@ Ordinary `<Link>`s and forms need no change: your user tapped them.
 
 ## Next Steps
 
+- See what the app does with [a form on a bad connection](/one-repository/#forms-on-a-bad-connection).
 - Show a quick message with [toasts and action sheets](/toasts-and-action-sheets/).
 - Read about the [native header and tab bar](/navigation/), which Back walks through.

@@ -121,6 +121,129 @@ if ('serviceWorker' in navigator) {
 }
 ```
 
+## A Page Turns Blank After an Error
+
+If a page turns white, or its content disappears, a component probably threw an error while it rendered. React then removes the whole app, and Vue leaves the component empty. A browser has a reload button, but an app doesn't, so give your users a way out. The starter kits already do, in `resources/js/components/error-boundary.tsx`.
+
+In React, put an error boundary around Inertia's app:
+
+```tsx title="resources/js/components/error-boundary.tsx"
+import { router } from '@inertiajs/react';
+import { Component, type ReactNode } from 'react';
+
+export class ErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+    state = { failed: false };
+
+    private failedUrl = '';
+    private stopListening = () => {};
+
+    static getDerivedStateFromError() {
+        return { failed: true };
+    }
+
+    componentDidMount() {
+        // React would start Inertia again at the first page it showed, so load the next page in full.
+        this.stopListening = router.on('navigate', () => {
+            if (this.state.failed && location.href !== this.failedUrl) {
+                location.reload();
+            }
+        });
+    }
+
+    componentDidCatch(error: Error) {
+        this.failedUrl = location.href;
+        // Report the error to your error tracker here.
+        console.error(error);
+    }
+
+    componentWillUnmount() {
+        this.stopListening();
+    }
+
+    render() {
+        if (!this.state.failed) {
+            return this.props.children;
+        }
+
+        return (
+            <main role="alert">
+                <h1>Something went wrong</h1>
+                <button onClick={() => location.reload()}>Try again</button>
+                <a href="/">Home</a>
+            </main>
+        );
+    }
+}
+```
+
+The `navigate` listener matters: without it, a tap on another tab would leave the error on the screen. Then wrap the app in `withApp`:
+
+```tsx title="resources/js/app.tsx"
+import { createInertiaApp } from '@inertiajs/react';
+import { ErrorBoundary } from '@/components/error-boundary';
+
+createInertiaApp({
+    withApp(app) {
+        return <ErrorBoundary>{app}</ErrorBoundary>;
+    },
+    // ...
+});
+```
+
+If your `app.tsx` has a `setup` function instead, as with Inertia 2, wrap the `<App {...props} />` that it renders.
+
+In Vue, the rest of the app keeps running after an error, so a screen over the page is enough. Add one that goes away when another page opens:
+
+```ts title="resources/js/error-screen.ts"
+import { router } from '@inertiajs/vue3';
+
+export function showErrorScreen() {
+    const failedUrl = location.href;
+    const screen = document.createElement('div');
+    screen.setAttribute('role', 'alert');
+    screen.style.cssText = 'position: fixed; inset: 0; z-index: 50; background: Canvas; color: CanvasText';
+    screen.innerHTML = `
+        <h1>Something went wrong</h1>
+        <button onclick="location.reload()">Try again</button>
+        <a href="/">Home</a>
+    `;
+    document.body.append(screen);
+
+    const stopListening = router.on('navigate', () => {
+        if (location.href !== failedUrl) {
+            stopListening();
+            screen.remove();
+        }
+    });
+}
+```
+
+If your Content Security Policy forbids inline scripts, add the button's listener with `addEventListener` instead of `onclick`.
+
+Show it from `app.config.errorHandler`. Vue calls this handler for every error, also one in a click handler that leaves the page intact, so check where the error came from:
+
+```ts title="resources/js/app.ts"
+import { createInertiaApp } from '@inertiajs/vue3';
+import { showErrorScreen } from '@/error-screen';
+
+createInertiaApp({
+    withApp(app) {
+        app.config.errorHandler = (error, component, source) => {
+            // Report the error to your error tracker here.
+            console.error(error);
+
+            // Vue names the source in development. In a build it gives a link that ends in a number.
+            if (/^(setup|render) function$|#runtime-[01]$/.test(source)) {
+                showErrorScreen();
+            }
+        };
+    },
+    // ...
+});
+```
+
+This covers errors in your page's own code. For an error on your server, see [Showing an Error Page](/laravel-server/#showing-an-error-page).
+
 ## The Tauri CLI Isn't Installed
 
 The `tauri::not_installed` error means the Tauri CLI that `init` added to your `package.json` file hasn't been installed yet, which usually happens on a fresh clone. Install your project's dependencies:

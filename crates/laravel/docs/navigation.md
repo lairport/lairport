@@ -97,7 +97,7 @@ const form = useRemember({ note: '' }, 'CreateNote');
 </template>
 ```
 
-A tap on a tab is a new visit, not a step back, so `useRemember` starts empty there. After the user has been to another tab, Back can be a new visit too. If a draft must last through that, save it yourself, such as in `sessionStorage`.
+A tap on a tab is a new visit, not a step back, so `useRemember` starts empty there. After the user has been to another tab, Back can be a new visit too. If a draft must last through that, save it yourself, as [Keeping a Draft](/app-lifecycle/#keeping-a-draft) shows.
 
 ### Logging In as Another User
 

@@ -694,7 +694,7 @@ const stop = native.offline.onSync(({ sent, failed }) => {
 stop();
 ```
 
-Only reload the page after a request was sent. An Inertia request made while the phone is offline can't reach your server, so the app shows its offline page in place of yours, hiding the message that the request was saved. For the same reason, a page that refreshes itself on a timer should skip the refresh while `native.network.online()` returns `false`:
+Only visit another page after a request was sent. A visit made while the phone is offline can't reach your server, so the app shows its offline page in place of yours, hiding the message that the request was saved. A `router.reload()` that fails leaves the page as it is, but a page that refreshes itself on a timer should still skip the refresh while `native.network.online()` returns `false`:
 
 ```ts
 setInterval(() => {

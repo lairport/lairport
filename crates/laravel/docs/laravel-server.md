@@ -91,9 +91,44 @@ A key belongs to the session that sent it. A request without a session belongs t
 
 The first successful (`2xx`) response is saved for 24 hours, in your default cache store. The saved response keeps its status and headers, except `Set-Cookie`, and keeps its body when the body is at most 1 MiB and valid UTF-8. A retry with the same key, method, path, and query string gets the saved response back, with an `Idempotent-Replayed: true` header, and your handler does not run again.
 
-A retry with the same key but a different request body gets a `422`, so generate a new key for each new request. A retry that arrives while the first attempt is still running gets a `409` with a `Retry-After: 1` header, and the running marker expires after one minute. Redirects and error responses are not saved, so a retry runs your handler again.
+A retry with the same key but a different request body gets a `422`, so generate a new key for each new request. A retry that arrives while the first attempt is still running gets a `409` with a `Retry-After: 1` header, and the running marker expires after one minute. The redirect of an Inertia form is saved too, unless the form had validation errors or your sessions use the `cookie` driver. Other redirects and error responses are not saved, so a retry runs your handler again.
 
-The offline plugin sends this header on the requests it queues. The [status](/status/) page lists the stage of the offline plugin.
+The offline plugin sends this header on the requests it queues, and native screens send it with their forms. For a form on a web page, [Saving a Form Once](/one-repository/#saving-a-form-once) shows how to send it. The [status](/status/) page lists the stage of the offline plugin.
+
+## Showing an Error Page
+
+When a handler fails, or a page doesn't exist, Laravel Rust answers with a plain error page. In a browser your user can go back or reload. In the app that page is a dead end, so render errors with an Inertia page of your own. The starter kits already do.
+
+First, name the page in your Inertia middleware:
+
+```rust title="src/http/middleware/handle_inertia_requests.rs"
+impl inertia::Middleware for HandleInertiaRequests {
+    // ...
+
+    fn error_page(&self) -> Option<&str> {
+        Some("Error")
+    }
+}
+```
+
+Then create the page. It receives an `error` prop with the `status` and a `message`, and gives your user a way out:
+
+```tsx title="resources/js/pages/Error.tsx"
+export default function Error({ error }: { error: { status: number; message: string } }) {
+    return (
+        <main>
+            <h1>{error.message}</h1>
+            <p>Error {error.status}</p>
+            <button onClick={() => location.reload()}>Try again</button>
+            <a href="/">Home</a>
+        </main>
+    );
+}
+```
+
+Keep this page simple, and give it no layout that needs your shared props: a prop that failed is missing here. With `APP_DEBUG=true`, a `5xx` error still shows Laravel Rust's debug page, so set it to `false` to see yours.
+
+In the app, this page opens when your user visits a page. A form that gets a `5xx` stays on the screen with a message instead, as [Forms on a Bad Connection](/one-repository/#forms-on-a-bad-connection) describes. An error in your page's own JavaScript never reaches your server, so [catch it in the page](/troubleshooting/#a-page-turns-blank-after-an-error).
 
 ## Sending Push Notifications
 

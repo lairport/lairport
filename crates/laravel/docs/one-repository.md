@@ -136,19 +136,203 @@ Much of an existing app works on every platform with no changes at all:
 - Routes, handlers, models, validation, and sessions work as they do in the browser. The app loads your server's own address, so session cookies and CSRF tokens behave the same way.
 - An `<input type="file" accept="image/*" capture="environment" />` can open the camera on a phone. The Android manifest declares the camera intents for it, and the file picker opens on the web and the desktop.
 - Links to other websites open in the browser. `mailto:` links open the mail app, and `tel:` links open the phone app.
-- When a page can't load, because the phone is offline or the server can't be reached, the app shows its offline page instead of the system's error page. The page tries again on its own when the server answers. `lairport install offline-page` copies it to `resources/native/offline.html` for you to restyle. Your copy gets the `[splash]` colors from `lairport.toml` as CSS variables, so set your colors there once:
-
-  ```css
-  body { background: var(--lairport-background); color: var(--lairport-text); }
-  @media (prefers-color-scheme: dark) {
-      body { background: var(--lairport-dark-background); color: var(--lairport-dark-text); }
-  }
-  ```
-
-  The text colors are black or white, whichever reads better on the background. Without `dark_background`, the dark ones match the light ones.
+- When a page can't load, the app shows its [offline page](#the-offline-page) instead of the system's error page, and returns on its own when your server answers.
 - Push notifications that your server sends with the `Push` channel reach the phones that registered for them, whether the send comes from a web request or a queued job.
 
 Test these on a phone before you rely on them, since some depend on the device's own browser features.
+
+## When the Connection Is Bad
+
+Phones lose their connection in lifts, trains, and basements, and your server is away for a moment during a deploy. The app handles the common cases for you. This part covers your web pages. [Native screens](/native-screens/#when-a-form-fails) show messages of their own.
+
+### Forms on a Bad Connection
+
+When a form can't reach your server, or your server answers with a `5xx` error, the page stays as it is with everything your user typed. The app shows one of these messages:
+
+| What happened | What the app says |
+| --- | --- |
+| No answer from the server | Couldn't reach the server. Your changes are still here, so try again. |
+| A `5xx` error | Something went wrong on the server. Your changes are still here, so try again. |
+| No answer yet after 10 seconds | Still sending. Keep this page open. |
+
+You don't write any code for this, as long as the form is sent with Inertia 3. In the desktop app, the messages need an import from `@lairport/core/react` or `@lairport/core/vue`, or a call to `connectRouter(router)`. With only `@lairport/core`, a form there fails without a message.
+
+A background refresh is different. When a `router.reload()`, a poll, or a prefetch fails, the page stays as it is, and the app says nothing.
+
+To show your own message, listen for the `lairport:form-failed` event on `window`, and call `preventDefault()` to leave out the app's. The event's `detail` holds the form's `url`, `method`, and `status`. The `status` is `0` when no answer came, and `500` or more otherwise:
+
+```ts title="resources/js/app.tsx"
+window.addEventListener('lairport:form-failed', (event) => {
+    const { status } = (event as CustomEvent<{ url: string; method: string; status: number }>).detail;
+
+    event.preventDefault();
+    setMessage(status === 0 ? 'No answer from the server. Check your connection, then try again.' : 'We could not save your receipt.');
+});
+```
+
+For a single form, use Inertia's own `onNetworkError` and `onHttpException` callbacks. They run first, and when one returns `false`, the app shows no message and sends no event.
+
+#### Saving a Form Once
+
+A form that looks failed may have reached your server: only the answer was lost. If your user then tries again, your handler runs twice. The `lairport::idempotent` middleware runs it once, by the `Idempotency-Key` header of the request. [Native screens](/native-screens/#saving-a-form-once) send this header by themselves. On a web page, you send it.
+
+First, add the middleware as [Running Retried Requests Once](/laravel-server/#running-retried-requests-once) shows. Then give the form a key. Keep the key while your user tries the same form again, and take a new one when the form's data changes or your server has answered:
+
+```tsx title="resources/js/pages/receipts/Create.tsx"
+import { useForm } from '@inertiajs/react';
+import { useEffect, useRef } from 'react';
+
+export default function Create() {
+    const form = useForm({ title: '' });
+    const key = useRef('');
+    const newKey = () => {
+        key.current = crypto.getRandomValues(new Uint32Array(4)).join('-');
+    };
+
+    useEffect(newKey, [form.data]);
+
+    function save(event: React.FormEvent) {
+        event.preventDefault();
+        form.post('/receipts', {
+            headers: { 'Idempotency-Key': key.current },
+            onSuccess: newKey,
+            onError: newKey,
+        });
+    }
+
+    return (
+        <form onSubmit={save}>
+            <input value={form.data.title} onChange={(event) => form.setData('title', event.target.value)} />
+            <button disabled={form.processing}>Save</button>
+        </form>
+    );
+}
+```
+
+The middleware can't help in two cases. With the `cookie` session driver, a form that ends in a redirect runs again, so set `SESSION_DRIVER` to `database`, `file`, or `redis`. And when the connection drops while your handler is still running, the next try runs it again. Where a second run would do harm, such as a payment, protect the data itself too, for example with a unique index.
+
+### The Offline Page
+
+When your user opens a page and it can't load, the app shows its offline page. The page has a text for each reason, `offline`, `busy`, or `secure`:
+
+| Reason | When it opens | What it says |
+| --- | --- | --- |
+| `offline` | The phone has no connection, or your server can't be reached. | You're offline |
+| `busy` | A proxy in front of your server answers with a `502`, `503`, or `504`, such as during a deploy. | Acme is not answering |
+| `secure` | On a phone, your server's certificate is not valid, or the phone's clock is wrong. | No secure connection |
+
+Your own Inertia error page still shows when your app sends one with these statuses. In the desktop app, `busy` opens only for Inertia visits, so a page that loads in full shows the proxy's own answer. The app never offers a way past an invalid certificate.
+
+The offline page checks your server after 2 seconds, then waits longer each time, up to about 30 seconds, and returns as soon as your server answers. The "Try again" button checks at once, and leaves the page only when your server is back. For this, the page reads the navigation rules that `lairport-laravel` serves. If your server has a version older than 0.14, or doesn't use the crate, the page returns after about a minute instead, or about three minutes for `busy`.
+
+To design your own page, copy it to `resources/native/offline.html`:
+
+```sh
+lairport install offline-page
+```
+
+Your copy gets the `[splash]` colors from `lairport.toml` as CSS variables, so set your colors there once:
+
+```css
+body { background: var(--lairport-background); color: var(--lairport-text); }
+@media (prefers-color-scheme: dark) {
+    body { background: var(--lairport-dark-background); color: var(--lairport-dark-text); }
+}
+```
+
+The text colors are black or white, whichever reads better on the background. Without `dark_background`, the dark ones match the light ones.
+
+The texts come as `window.lairportStrings`, in the phone's language when you have [translated them](#translating-the-apps-own-text). It holds `offline`, `busy`, and `secure`, each with a `title` and a `message`, along with `try_again`, `lang`, and `dir`. The page's address holds the `reason`. Your copy also sets `window.lairportStrings` in a `<script>` of its own, with the texts of the day you copied it. Remove that `<script>`, and your page always has the newest ones.
+
+An upgrade doesn't change your copy, so it keeps its old script. To get the new one, move your file away, run `lairport install offline-page` again, and make your changes in the new copy.
+
+### Working Offline
+
+Lairport apps are online first: your pages and their scripts come from your server, so a web page can't open without a connection. Here is what your user can still do:
+
+- A page that is already open stays open, along with what was typed there.
+- A native screen with `save_offline = true` in its rule opens again with the data it last had, as [Opening Without a Connection](/native-screens/#opening-without-a-connection) shows.
+- With the paid `offline` plugin, requests wait on the phone and go out later. [Offline Requests](/native-plugins/#offline-requests) shows how, and lists its limits.
+
+To change a page while there is no connection, such as to turn off a button, use `native.network.online()` and `native.network.onChange(callback)`.
+
+## Translating the App's Own Text
+
+Your pages choose their own language. The app itself has text too: the titles in `[[tabs]]` and `[[menu]]`, the buttons and messages it shows, and the offline page. It takes their translations from the JSON files in your Laravel Rust app's `lang` folder. The key is the English text, as in any Laravel translation file, and `:app` stands for your app's name:
+
+```json title="lang/es.json"
+{
+    "Home": "Inicio",
+    "Receipts": "Recibos",
+    "Back": "Atrás",
+    "Close": "Cerrar",
+    "Cancel": "Cancelar",
+    "Try again": "Reintentar",
+    "You're offline": "Sin conexión",
+    ":app will continue when you're connected again.": ":app continuará cuando vuelva la conexión.",
+    "Couldn't reach the server. Your changes are still here, so try again.": "No se pudo conectar con el servidor. Tus cambios siguen aquí, inténtalo de nuevo."
+}
+```
+
+These texts are built into the app. After a change, run `lairport sync` and make a new build:
+
+```sh
+lairport sync
+```
+
+The app follows the phone's language. On a phone set to Brazilian Portuguese it looks in `lang/pt_BR.json`, then in `lang/pt.json`, and a text that neither has stays in English. With a language that reads from right to left, such as `lang/ar.json`, iOS mirrors the header and the tab bar too.
+
+Besides the titles in your `lairport.toml`, these are all the texts you may translate:
+
+```text
+Back
+Close
+Cancel
+OK
+Menu
+Try again
+Change server
+Update
+Not now
+Continue on the web page
+You're offline
+:app will continue when you're connected again.
+:app is not answering
+It may be updating. This page will continue by itself.
+No secure connection
+Check the date and time on this device, and the network you're on.
+Couldn't reach the server. Your changes are still here, so try again.
+Something went wrong on the server. Your changes are still here, so try again.
+Something went wrong on the server. Try again.
+Still sending. Keep this page open.
+This is still being sent. Wait a moment.
+That file is too large to send.
+This page had expired. Try again.
+Too many attempts. Wait a moment, then try again.
+You're offline. Connect to the internet, then try again.
+Saved. It will send when you're back online.
+Offline. This is the page as you last saw it.
+That page stopped working, so the app opened its first page.
+Update Android System WebView to use this app's features.
+Update Chrome to use this app's features.
+Allow Nearby devices for this app in Settings to reach your computer.
+```
+
+Permission prompts, such as the reason your app gives for using the camera, can't be translated yet. They show the text from `lairport.toml` in every language.
+
+## Following the Phone's Text Size
+
+Many people set larger text in their phone's settings. The text of your pages follows that setting on both phones, with no work from you. On an iPhone it grows and shrinks with Dynamic Type, between 80 and 200 percent. On Android it follows the font size in the system's settings.
+
+Only the text changes, not the widths and heights around it, so a tight layout can cut large text off. Your styles can read the size as `--lairport-text-scale`, which is `1.3` for text that is 30 percent larger. Use it to give the text more room, with `1` as the default for browsers:
+
+```css title="resources/css/app.css"
+.receipt-card {
+    min-width: calc(11rem * var(--lairport-text-scale, 1));
+}
+```
+
+Set your phone to its largest text and walk through your main screens before each release.
 
 ## Choosing Between One Page and Two
 

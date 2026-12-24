@@ -378,7 +378,7 @@ A form can fail for a reason that has nothing to do with what the user typed. Th
 
 You don't write any code for this. When the token had expired, the app has already fetched a new one, so the next try works. If the user's session has ended too, the login screen opens instead, and what they typed is lost.
 
-A failed `reload` or `loadMore` shows the same messages. When a visit to another page fails, your app's own Inertia error page opens if the server sent one. Without a connection, the [offline page](/one-repository/#what-works-without-changes) opens.
+A failed `reload` or `loadMore` shows the same messages. When a visit to another page fails, your app's own Inertia error page opens if the server sent one. Without a connection, the [offline page](/one-repository/#the-offline-page) opens.
 
 The message appears over the page, where a sheet or a dialog can cover it. So in a dialog with a form, show `navigator.failure` as well, which holds the same text. Call `navigator.clearErrors()` when you open the dialog, so it doesn't start with the errors of an earlier form:
 
