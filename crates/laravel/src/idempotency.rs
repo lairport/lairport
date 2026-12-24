@@ -130,6 +130,14 @@ impl Saved {
 ///
 /// A graceful shutdown of the server doesn't wait for a handler whose phone has disconnected.
 /// After a crash, the key is free again within a minute.
+///
+/// # SQLite
+///
+/// SQLite lets one connection write at a time. With the cache or the sessions in the same SQLite
+/// file as your data, a retry during a long transaction can get a `500` instead of a `409`. Your
+/// handler still runs once when the transaction takes less than 20 seconds. A longer one can keep
+/// `idempotent` from marking the request as still running, so a retry can run your handler again.
+/// Redis, PostgreSQL, and MySQL do not have this limit.
 #[middleware]
 pub async fn idempotent(request: Request, next: Next) -> laravel::Result<Response> {
     // A Precognition check only validates, so its `204` must not stand in for the real submission.

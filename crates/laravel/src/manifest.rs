@@ -30,8 +30,10 @@ struct Unusable {
 impl Manifest {
     /// Reads the file in `base_path`, with the profile that `LAIRPORT_PROFILE` names over it.
     pub(crate) fn read(base_path: &Path, env: &Env) -> Self {
+        // A deployed server's base path is `.`, and the log must name the folder.
+        let base_path = std::path::absolute(base_path).unwrap_or_else(|_| base_path.to_owned());
         let profile = env.get::<String>("LAIRPORT_PROFILE");
-        let read = source(base_path).and_then(|source| match source {
+        let read = source(&base_path).and_then(|source| match source {
             Some(source) => parse(&source, profile.as_deref()).map(|(config, issues)| (Some(Arc::new(config)), issues)),
             None => Ok((None, Vec::new())),
         });
@@ -43,7 +45,7 @@ impl Manifest {
             let header = Some(config.header.clone().unwrap_or_default());
             Arc::new(lairport_config::Config { header, ..config.clone() })
         });
-        Self { base_path: base_path.to_owned(), file, pages, issues }
+        Self { base_path, file, pages, issues }
     }
 
     pub(crate) fn config(&self) -> Option<&Arc<lairport_config::Config>> {

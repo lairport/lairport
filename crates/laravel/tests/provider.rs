@@ -567,6 +567,12 @@ async fn a_missing_file_in_production_is_logged() {
     let warning = format!("There is no lairport.toml in {}, so the app's links", folder.display());
     assert!(log.contains("WARN") && log.contains(&warning), "{log}");
 
+    // A deployed server's base path is `.`, which doesn't say where to put the file.
+    let (_, booted, log) = boot(".".into(), &[PRODUCTION]).await;
+    booted.unwrap();
+    let warning = concat!("There is no lairport.toml in ", env!("CARGO_MANIFEST_DIR"), ", so the app's links");
+    assert!(log.contains(warning), "{log}");
+
     // Elsewhere `lairport init` may not have run yet.
     let (_, booted, log) = boot(folder, &[]).await;
     booted.unwrap();
