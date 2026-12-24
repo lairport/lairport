@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# Runs the plugins check page on a running Android emulator or phone: the app has every plugin for
+# Android, and fs, sql, stronghold, log, http and websocket each do a call that works and one that is
+# refused. Without NFC on the phone it says so, and with NFC it doesn't scan. It clears the check app's own
+# data. Takes a screenshot into out/, and exits non-zero unless every check passes.
+#
+#   tests/plugins/check-android out/plugins.apk
+set -euo pipefail
+
+apk="${1:?usage: check-android <apk>}"
+here="$(cd "$(dirname "$0")" && pwd)"
+out="$here/out"
+log="$out/server.log"
+app=app.lairport.pluginscheck
+mkdir -p "$out"
+
+finish() {
+    adb logcat -d > "$out/logcat.txt" 2>/dev/null || true
+    adb shell am force-stop "$app" 2>/dev/null || true
+    adb reverse --remove tcp:8000 2>/dev/null || true
+    kill "${server:-}" 2>/dev/null || true
+}
+trap finish EXIT
+adb logcat -c || true
+
+python3 -u "$here/server.py" > "$log" 2>&1 &
+server=$!
+for _ in $(seq 1 100); do
+    python3 -c 'import urllib.request; urllib.request.urlopen("http://127.0.0.1:8000/", timeout=1)' 2>/dev/null && break
+    sleep 0.2
+done
+adb reverse tcp:8000 tcp:8000
+adb install -r "$apk" > /dev/null
+# Nothing stays from an earlier run.
+adb shell pm clear "$app" > /dev/null
+# A file where the WebView keeps the cookies. The page asks for it.
+adb shell "run-as $app sh -c 'mkdir -p app_webview && echo secret > app_webview/check.txt'"
+adb shell monkey -p "$app" -c android.intent.category.LAUNCHER 1 > /dev/null
+
+# A debug build takes long to open a vault.
+for _ in $(seq 1 300); do
+    grep -qE '^(PASS|FAIL) done' "$log" && break
+    sleep 1
+done
+sleep 1
+adb exec-out screencap -p > "$out/done.png"
+adb logcat -d > "$out/logcat.txt"
+grep -q 'hello log from the plugins check' "$out/logcat.txt" || echo 'FAIL log: the line is not in logcat' >> "$log"
+cat "$log"
+sed -n 's/^SKIP \([^ ]*\) \(.*\)$/Not checked: \1, \2./p' "$log"
+grep -q '^PASS done 0 failed' "$log" && ! grep -q '^FAIL' "$log"

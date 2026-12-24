@@ -1,0 +1,12 @@
+[package]
+name = "tauri-plugin-hello"
+version = "0.1.0"
+edition = "2021"
+publish = false
+links = "tauri-plugin-hello"
+
+[dependencies]
+tauri = { version = "2", default-features = false }
+
+[build-dependencies]
+tauri-plugin = { version = "2", features = ["build"] }

@@ -1,7 +1,8 @@
-# Builds an app with every free plugin for Android, the iOS simulator and the desktops, and runs
-# the plugins' own checks on the emulator and the simulator. The app takes each folder in
-# plugins/, so a new plugin joins without an edit here. The plugins' Rust and JavaScript tests run
-# in ci.yml.
+# Builds an app with every free plugin, Tauri's and Lairport's, for Android, the iOS simulator and
+# the desktops, and runs its page there. The app takes the keys from docs/reference/plugins.md, so a
+# new one joins without an edit here. The plugins in plugins/ also have checks of their own on the
+# emulator and the simulator, and tests/custom-plugin is an app with a plugin of its own. The plugins'
+# Rust and JavaScript tests run in ci.yml.
 #
 # A release waits for this workflow on its commit, so every job must run on a push to `dev`.
 name: Plugins
@@ -14,6 +15,8 @@ on:
       - plugins/**
       - crates/config/**
       - packages/mobile/**
+      - tests/plugins/**
+      - tests/custom-plugin/**
       - .github/workflows/plugins.yml
   workflow_dispatch:
 
@@ -35,7 +38,7 @@ jobs:
     if: github.repository == 'lairport/lairport' || github.event_name == 'workflow_dispatch'
     name: Android
     runs-on: ubuntu-26.04
-    timeout-minutes: 90
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -87,6 +90,10 @@ jobs:
           build keyboard
           plugins/keyboard/tests/make-app "$RUNNER_TEMP/keyboard-covered" covered
           build keyboard-covered
+          tests/plugins/make-app "$RUNNER_TEMP/plugins"
+          build plugins
+          tests/custom-plugin/make-app "$RUNNER_TEMP/custom-plugin"
+          build custom-plugin
 
       - name: Check the plugins on the Android emulator
         uses: reactivecircus/android-emulator-runner@v2
@@ -101,6 +108,8 @@ jobs:
             plugins/tests/app/check-android "$RUNNER_TEMP/apks/packages.apk"
             plugins/keyboard/tests/check-android "$RUNNER_TEMP/apks/keyboard.apk"
             plugins/keyboard/tests/check-android "$RUNNER_TEMP/apks/keyboard-covered.apk" covered
+            tests/plugins/check-android "$RUNNER_TEMP/apks/plugins.apk"
+            tests/custom-plugin/check-android "$RUNNER_TEMP/apks/custom-plugin.apk"
 
       - uses: actions/upload-artifact@v7
         if: always()
@@ -109,6 +118,8 @@ jobs:
           path: |
             plugins/tests/app/out
             plugins/keyboard/tests/out
+            tests/plugins/out
+            tests/custom-plugin/out
           if-no-files-found: warn
 
   # The macOS desktop is here too, so that the plugins take one macOS runner.
@@ -116,7 +127,7 @@ jobs:
     if: github.repository == 'lairport/lairport' || github.event_name == 'workflow_dispatch'
     name: iOS simulator
     runs-on: macos-26
-    timeout-minutes: 180
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -136,15 +147,31 @@ jobs:
       - run: cargo build -p lairport
         id: cli
 
-      - name: Check every plugin in one app
-        run: plugins/tests/app/check-ios
+      # Each app compiles Tauri again, so take its build away once it is checked.
+      - name: Check Lairport's plugins in one app
+        run: |
+          plugins/tests/app/check-ios
+          rm -rf /tmp/packages-app/target
 
-      # The check before this one made the app. On a desktop it has only the plugins that run there,
-      # so check the others by themselves.
-      - name: Check the macOS desktop
+      - name: Check every plugin in one app
         if: ${{ !cancelled() && steps.cli.outcome == 'success' }}
         run: |
-          (cd /tmp/packages-app && cargo check -p native)
+          tests/plugins/check-ios
+          rm -rf /tmp/plugins-app/target
+
+      - name: Check a plugin of the app's own
+        if: ${{ !cancelled() && steps.cli.outcome == 'success' }}
+        run: |
+          tests/custom-plugin/check-ios
+          rm -rf /tmp/custom-plugin-app/target
+
+      # tests/plugins/check-ios made the app. On a desktop it has only the plugins that run there, so
+      # check the others by themselves.
+      - name: Build the macOS desktop
+        if: ${{ !cancelled() && steps.cli.outcome == 'success' }}
+        run: |
+          (cd /tmp/plugins-app && "$GITHUB_WORKSPACE/target/debug/lairport" build desktop --debug -- --no-bundle)
+          rm -rf /tmp/plugins-app/target
           cargo check --workspace --locked --manifest-path plugins/Cargo.toml
 
       - name: Check each plugin in its own app
@@ -167,13 +194,15 @@ jobs:
           path: |
             plugins/tests/app/out
             plugins/*/tests/out
+            tests/plugins/out
+            tests/custom-plugin/out
           if-no-files-found: warn
 
   linux:
     if: github.repository == 'lairport/lairport' || github.event_name == 'workflow_dispatch'
     name: Linux desktop
     runs-on: ubuntu-26.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -184,31 +213,37 @@ jobs:
       - name: Install Tauri's Linux libraries
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
+          sudo apt-get install -y -qq libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev xvfb dbus-x11
 
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo build -p lairport
 
-      - run: plugins/tests/app/make-app "$RUNNER_TEMP/packages"
-      # ci.yml checks the plugins by themselves on Linux.
-      - run: cargo check -p native
-        working-directory: ${{ runner.temp }}/packages
+      # ci.yml checks the plugins in plugins/ by themselves on Linux.
+      - name: Build the app with every plugin
+        run: |
+          tests/plugins/make-app "$RUNNER_TEMP/plugins"
+          cd "$RUNNER_TEMP/plugins"
+          "$GITHUB_WORKSPACE/target/debug/lairport" build desktop --debug -- --no-bundle
+      - name: Check the plugins in the desktop app
+        run: xvfb-run -a dbus-run-session -- tests/plugins/check-desktop "$RUNNER_TEMP/plugins/target/debug/plugins-check"
 
-      # Tauri needs icons/icon.ico on Windows, and only `lairport dev` and `lairport build` make it.
-      - name: Make the icons
-        run: ../../node_modules/.bin/tauri icon ../../resources/native/icon.png --output icons
-        working-directory: ${{ runner.temp }}/packages/apps/native
-
-      # Last, since it takes this checkout's path out of the app.
+      # Last, since it takes this checkout's path out of the app. The build above made icons/icon.ico,
+      # which Tauri needs on Windows.
       - name: Pack the app for Windows
         run: |
-          tests/starter-kits/pack-app "$RUNNER_TEMP/packages" "$RUNNER_TEMP/packages.tar.gz"
-          tar -tzf "$RUNNER_TEMP/packages.tar.gz" ./apps/native/icons/icon.ico
+          tests/starter-kits/pack-app "$RUNNER_TEMP/plugins" "$RUNNER_TEMP/plugins.tar.gz"
+          tar -tzf "$RUNNER_TEMP/plugins.tar.gz" ./apps/native/icons/icon.ico
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: plugins-linux
+          path: tests/plugins/out
+          if-no-files-found: warn
       - uses: actions/upload-artifact@v7
         with:
           name: plugins-app
-          path: ${{ runner.temp }}/packages.tar.gz
+          path: ${{ runner.temp }}/plugins.tar.gz
           retention-days: 3
 
   # The scripts that make the app write this checkout's path in the form that Linux and macOS use,
@@ -217,7 +252,7 @@ jobs:
     name: Windows desktop
     needs: linux
     runs-on: windows-2025
-    timeout-minutes: 45
+    timeout-minutes: 60
     defaults:
       run:
         shell: bash
@@ -232,8 +267,8 @@ jobs:
         with:
           name: plugins-app
           path: ${{ runner.temp }}
-      - run: tests/starter-kits/unpack-app "$RUNNER_TEMP/packages.tar.gz" "$RUNNER_TEMP/packages" --no-install
+      - run: tests/starter-kits/unpack-app "$RUNNER_TEMP/plugins.tar.gz" "$RUNNER_TEMP/plugins" --no-install
 
-      - run: cargo check -p native
-        working-directory: ${{ runner.temp }}/packages
+      - run: cargo build -p native
+        working-directory: ${{ runner.temp }}/plugins
       - run: cargo check --workspace --locked --manifest-path plugins/Cargo.toml

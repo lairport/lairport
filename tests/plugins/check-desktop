@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# Runs the plugins check page in the Linux desktop app: as check-android does, and also cli, shell,
+# updater, autostart, positioner and a refused shortcut. The app gets a home folder of its own. With
+# GTK's broadwayd installed, no window opens on your screen. Exits non-zero unless every check passes.
+#
+#   tests/plugins/make-app /tmp/plugins-app
+#   cd /tmp/plugins-app && lairport build desktop --debug -- --no-bundle
+#   tests/plugins/check-desktop /tmp/plugins-app/target/debug/plugins-check
+set -euo pipefail
+
+app="$(realpath "${1:?usage: check-desktop <app>}")"
+here="$(cd "$(dirname "$0")" && pwd)"
+out="$here/out"
+log="$out/server.log"
+mkdir -p "$out"
+home="$(mktemp -d)"
+
+finish() {
+    kill "${running:-}" "${screen:-}" "${server:-}" 2>/dev/null || true
+    wait 2>/dev/null || true
+    rm -rf "$home"
+}
+trap finish EXIT
+
+export HOME="$home" XDG_CONFIG_HOME="$home/config" XDG_DATA_HOME="$home/data" XDG_CACHE_HOME="$home/cache"
+data="$XDG_DATA_HOME/app.lairport.pluginscheck"
+mkdir -p "$XDG_CONFIG_HOME" "$data"
+# A file outside the folder a page may reach. The page asks for it.
+echo secret > "$data/check.txt"
+
+python3 -u "$here/server.py" > "$log" 2>&1 &
+server=$!
+for _ in $(seq 1 100); do
+    python3 -c 'import urllib.request; urllib.request.urlopen("http://127.0.0.1:8000/", timeout=1)' 2>/dev/null && break
+    sleep 0.2
+done
+if command -v broadwayd > /dev/null; then
+    broadwayd --address 127.0.0.1 --port 8088 :8 > /dev/null 2>&1 &
+    screen=$!
+    export GDK_BACKEND=broadway BROADWAY_DISPLAY=:8
+    sleep 1
+fi
+"$app" --open /receipts > "$out/app.log" 2>&1 &
+running=$!
+
+for _ in $(seq 1 300); do
+    grep -qE '^(PASS|FAIL) done' "$log" && break
+    kill -0 "$running" 2>/dev/null || { echo 'The app closed:'; tail -20 "$out/app.log"; break; }
+    sleep 1
+done
+grep -rqs 'hello log from the plugins check' "$data/logs" || echo 'FAIL log: the line is not in the log file' >> "$log"
+cat "$log"
+grep -q '^PASS done 0 failed' "$log" && ! grep -q '^FAIL' "$log"
