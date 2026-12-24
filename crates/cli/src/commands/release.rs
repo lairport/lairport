@@ -4,16 +4,19 @@
 use std::path::Path;
 
 use miette::Result;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::cloud::Cloud;
+use crate::commands::credentials::profile_flag;
 use crate::commands::profiles::confirm_production;
 use crate::commands::submit::{PASS_FORCE, confirm_release, release_steps};
 use crate::project::{PRODUCTION, Project};
 use crate::{PromoteArgs, RolloutArgs, ui};
 
 pub fn promote(cwd: &Path, args: PromoteArgs) -> Result<u8> {
-    let config = Project::find(cwd)?.config()?;
+    let project = Project::find(cwd)?;
+    let config = project.config()?;
+    let flag = profile_flag(args.profile.as_deref());
     let app = config.app.id.clone();
     let release = args.release.release()?;
     let cloud = Cloud::connect()?;
@@ -22,6 +25,18 @@ pub fn promote(cwd: &Path, args: PromoteArgs) -> Result<u8> {
         format!("release version code {} of {app} to {} on Google Play", args.version_code, args.to),
         format!("the {track} track"),
     ];
+    // Lairport Cloud asks for --profile when it was sent for more than one app ID, so only one is named.
+    let submissions = cloud.get_retrying(&format!("/v1/projects/{app}/submissions"))?;
+    let sent = submissions.as_array().into_iter().flatten().find(|sent| {
+        sent["version_code"] == args.version_code
+            && sent["state"] == "succeeded"
+            && args.profile.as_deref().is_none_or(|name| sent["profile"].as_str().unwrap_or(PRODUCTION) == name)
+    });
+    if let Some(sent) = sent {
+        steps.push(format!("app ID {}", sent["package_id"].as_str().unwrap_or(&app)));
+        steps.push(format!("profile {}", sent["profile"].as_str().unwrap_or(PRODUCTION)));
+        steps.extend(sent["git_sha"].as_str().map(|sha| format!("commit {sha}")));
+    }
     steps.extend(release_steps(&release));
     if args.dry_run {
         ui::plan("lairport promote would:", &steps);
@@ -32,10 +47,11 @@ pub fn promote(cwd: &Path, args: PromoteArgs) -> Result<u8> {
         return Ok(1);
     }
     ui::step(format!("Promoting version code {} to {}...", args.version_code, args.to));
+    let body = json!({ "version_code": args.version_code, "rollout": release.rollout, "notes": release.notes });
     let promoted = cloud.call(
         "POST",
         &format!("/v1/projects/{app}/destinations/{}/promote", encode(&args.to)),
-        Some(json!({ "version_code": args.version_code, "rollout": release.rollout, "notes": release.notes })),
+        Some(with_profile(body, args.profile.as_deref())),
     )?;
     ui::data("submission", &promoted);
     let track = promoted["track"].as_str().unwrap_or_default();
@@ -45,8 +61,8 @@ pub fn promote(cwd: &Path, args: PromoteArgs) -> Result<u8> {
                 "Promoted version code {} to the {track} track on Google Play, rolling out to {percent}% of users.",
                 args.version_code
             ));
-            let widen = format!("lairport rollout {track} 50%");
-            let complete = format!("lairport rollout {track} --complete");
+            let widen = format!("lairport rollout {track} 50%{flag}");
+            let complete = format!("lairport rollout {track} --complete{flag}");
             ui::next_steps(&[(widen.as_str(), "reach more users"), (complete.as_str(), "release it to everyone")]);
         }
         None => {
@@ -66,8 +82,17 @@ pub fn promote(cwd: &Path, args: PromoteArgs) -> Result<u8> {
         );
     }
     ui::info(format!("Google Play's review state shows at {}.", cloud.app_url(&app, "/submissions")));
-    crate::cloud::warn_about_app_links(&config);
+    crate::cloud::warn_about_app_links(&project.config_with(args.profile.as_deref()).unwrap_or(config));
     Ok(0)
+}
+
+/// Names the build's profile in a request, only when the developer did: it confirms that a build of
+/// another profile than production may go to everyone.
+pub(crate) fn with_profile(mut body: Value, profile: Option<&str>) -> Value {
+    if let Some(name) = profile {
+        body["profile"] = json!(name);
+    }
+    body
 }
 
 pub fn rollout(cwd: &Path, args: RolloutArgs) -> Result<u8> {
@@ -91,6 +116,7 @@ pub fn rollout(cwd: &Path, args: RolloutArgs) -> Result<u8> {
     let track = if args.halt { None } else { Some(cloud.track(app, &args.destination)?) };
     let mut steps = vec![step];
     steps.extend(track.iter().map(|track| format!("the {track} track")));
+    steps.extend(args.profile.iter().map(|name| format!("profile {name}")));
     if args.dry_run {
         ui::plan("lairport rollout would:", &steps);
         return Ok(0);
@@ -104,19 +130,22 @@ pub fn rollout(cwd: &Path, args: RolloutArgs) -> Result<u8> {
     let changed = cloud.call(
         "POST",
         &format!("/v1/projects/{app}/destinations/{}/rollout", encode(&args.destination)),
-        Some(body),
+        Some(with_profile(body, args.profile.as_deref())),
     )?;
     ui::data("rollout", &changed);
     let version = changed["version_code"].as_u64().unwrap_or_default();
     let on = &args.destination;
+    // A profile can have its own app on the track.
+    let of = changed["package_id"].as_str().filter(|id| id != app).map(|id| format!(" of {id}")).unwrap_or_default();
+    let flag = profile_flag(args.profile.as_deref());
     match (changed["status"].as_str(), changed["rollout"].as_f64()) {
         (Some("halted"), _) => ui::success(format!(
-            "Halted the rollout of version code {version} on {on}. Users who have it keep it; `lairport rollout {on} --resume` carries on."
+            "Halted the rollout of version code {version}{of} on {on}. Users who have it keep it; `lairport rollout {on} --resume{flag}` carries on."
         )),
         (Some("inProgress"), Some(percent)) => {
-            ui::success(format!("Version code {version} now rolls out to {percent}% of users on {on}."))
+            ui::success(format!("Version code {version}{of} now rolls out to {percent}% of users on {on}."))
         }
-        _ => ui::success(format!("Released version code {version} to everyone on {on}.")),
+        _ => ui::success(format!("Released version code {version}{of} to everyone on {on}.")),
     }
     Ok(0)
 }

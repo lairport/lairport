@@ -309,6 +309,7 @@ Checks lairport.toml, the workspace, Rust, the Tauri CLI, Node, and the iOS, And
 ### Options
 
 * `--release` — Also check what a store release needs: a production server.url, signing keys, and the store credentials `submit` uses
+* `--profile <NAME>` — With --release, check the app this build profile makes, such as staging. Default: production
 * `--fix` — Run the fix of each failure and warning that has one, asking before each, then check again. Without a terminal to ask in, it needs --yes. It lists the fixes you run yourself
 * `-y`, `--yes` — With --fix, run the fixes without asking. The ones you run yourself still don't run
 
@@ -419,7 +420,7 @@ Uploads the newest store build of the profile, production by default, from targe
 
 ### Options
 
-* `--profile <NAME>` — The build profile to send, such as staging. Default: production
+* `--profile <NAME>` — The build profile to send, such as staging. Default: production. With --build, it confirms the profile that build was made with, which a release to production needs for any but production
 * `--path <FILE>` — The .ipa or .aab to upload, instead of the profile's newest store build
 * `--track <TRACK>` — Android only: the Google Play track, instead of release.play_track
 
@@ -683,6 +684,7 @@ Writes a keystore and its password to ~/.lairport/keystores/&lt;app.id>, outside
 
 ### Options
 
+* `--profile <NAME>` — Create the key for the app this build profile makes, such as staging. Default: production
 * `--dry-run` — Print what would be created, then exit
 * `--cloud` — Create the key in Lairport Cloud instead, where it never leaves the cloud and signs cloud builds. For an app Google Play has never seen. Needs `lairport login`
 
@@ -692,7 +694,11 @@ Send this machine's upload key and Google Play service account to Lairport Cloud
 
 Reads the key `create` wrote to ~/.lairport/keystores/&lt;app.id>, and the service account's JSON key from ~/.lairport/google-play.json or GOOGLE_APPLICATION_CREDENTIALS, the same one `submit android` uses. Sends whichever this machine has. Needs `lairport login`.
 
-**Usage:** `lairport credentials android push`
+**Usage:** `lairport credentials android push [OPTIONS]`
+
+### Options
+
+* `--profile <NAME>` — Send the keys of the app this build profile makes, such as staging. Default: production
 
 ## `lairport credentials android setup`
 
@@ -704,6 +710,7 @@ Uses the gcloud CLI, signed in with `gcloud auth login`, to create a Google Clou
 
 ### Options
 
+* `--profile <NAME>` — Set up the app this build profile makes, such as staging. Default: production
 * `--project <ID>` — Use this Google Cloud project instead of creating one
 * `--separate` — Keep this app's key in ~/.lairport/google-play/&lt;app.id>.json instead of the key every app on this machine shares, for an app on another Play developer account
 * `--dry-run` — Print the gcloud commands it would run, then exit
@@ -724,7 +731,11 @@ Check that the App Store Connect key works and the app is set up for TestFlight.
 
 Signs in with APPLE_API_KEY, APPLE_API_ISSUER, and the key's .p8 file, then checks that app.id is registered to ios.team_id and has an app record in App Store Connect. Runs on any machine; nothing is changed.
 
-**Usage:** `lairport credentials ios check`
+**Usage:** `lairport credentials ios check [OPTIONS]`
+
+### Options
+
+* `--profile <NAME>` — Check the app this build profile makes, such as staging. Default: production
 
 ## `lairport builds`
 
@@ -946,6 +957,7 @@ Lairport Cloud moves the release without building or uploading again, so the ver
 ### Options
 
 * `--to <DESTINATION>` — The destination to release it to, such as "Google Play production", or a track
+* `--profile <NAME>` — The build profile it was built with, such as staging. A release to production needs it for any profile but production, and so does a version code sent for more than one app ID
 * `--rollout <PERCENT>` — Release to this percent of users first, such as --rollout=10%, as a staged rollout. Widen it later with `lairport rollout`. Everyone gets it without this
 * `--notes <TEXT>` — What's new in this release, shown in Google Play in your store listing's language
 * `--notes-file <FILE>` — Read the release notes from this file, such as --notes-file=CHANGELOG-latest.md
@@ -967,6 +979,7 @@ Start one with --rollout on `build --cloud --submit`, `submit`, or `promote`, th
 
 ### Options
 
+* `--profile <NAME>` — The build profile of the release, such as staging, when the track has releases of more than one app ID
 * `--halt` — Stop releasing it to more users. Those who have it keep it
 * `--resume` — Carry on a halted rollout at its percent
 * `--complete` — Release it to everyone

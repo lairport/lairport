@@ -4075,7 +4075,7 @@ fn add_staging_profile(root: &Path) {
     std::fs::write(path, format!("{config}\n{staging}")).unwrap();
 }
 
-fn staging(record: &mut serde_json::Value) {
+fn staging_record(record: &mut serde_json::Value) {
     record["app_id"] = "com.acme.staging".into();
     record["profile"] = "staging".into();
     record["server_url"] = "https://staging.acme.com".into();
@@ -4087,7 +4087,7 @@ fn submit_android_refuses_a_build_of_another_profile() {
     let root = app.path();
     init(root);
     add_staging_profile(root);
-    let bundle = kept_build(root, 12, b"staging bundle", staging);
+    let bundle = kept_build(root, 12, b"staging bundle", staging_record);
 
     submit_dry_run(root, &[])
         .assert()
@@ -4118,7 +4118,7 @@ fn submit_with_that_profile_uploads_it() {
     add_staging_profile(root);
     kept_build(root, 11, b"production bundle", |_| {});
     kept_build(root, 12, b"staging bundle", |record| {
-        staging(record);
+        staging_record(record);
         record["commit"] = "0a1b2c3d4e5f".into();
     });
     let git = |args: &[&str]| {
@@ -4146,6 +4146,138 @@ fn submit_with_that_profile_uploads_it() {
         .stderr(predicate::str::contains("commit 0a1b2c3d4e5f"))
         .stderr(predicate::str::contains("This build is from commit 0a1b2c3, and your checkout is at"))
         .stderr(predicate::str::contains("Your checkout has uncommitted changes"));
+}
+
+#[test]
+fn submit_and_credentials_use_the_profiles_app_id() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    add_staging_profile(root);
+    let home = root.join("home");
+    save_play_key(&home);
+    let keys = home.join(".lairport/keystores");
+    let run = |args: &[&str]| {
+        let mut command = cli(root);
+        crate::home(command.args(args), &home).env_remove("APPLE_API_KEY");
+        command
+    };
+    let staging = "The app ID is com.acme.staging, from the staging profile.";
+
+    run(&["credentials", "android", "create", "--dry-run"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("The app ID is com.acme.app, from the production profile."))
+        .stderr(predicate::str::contains("com.acme.app.properties"));
+    run(&["credentials", "android", "create", "--profile", "staging", "--dry-run"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains(staging))
+        .stderr(predicate::str::contains("com.acme.staging.properties"));
+    run(&["build", "android", "--release", "--profile", "staging", "--dry-run"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("run `lairport credentials android create --profile staging`"));
+    run(&["credentials", "android", "setup", "--profile", "staging", "--dry-run"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains(staging))
+        .stderr(predicate::str::contains("can reach com.acme.staging"));
+    run(&["credentials", "ios", "check", "--profile", "staging"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains(staging));
+    run(&["credentials", "android", "create", "--profile", "stagign", "--dry-run"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("there is no profile named `stagign`"))
+        .stderr(predicate::str::contains("did you mean `staging`?"));
+
+    std::fs::create_dir_all(&keys).unwrap();
+    let keystore = keys.join("com.acme.staging.jks");
+    std::fs::write(&keystore, "key").unwrap();
+    std::fs::write(keys.join("com.acme.staging.properties"), key_properties(&keystore)).unwrap();
+    let mut server = mockito::Server::new();
+    let sent = ["android", "google-play"].map(|kind| {
+        let path = format!("/v1/projects/com.acme.staging/credentials/{kind}");
+        server.mock("PUT", path.as_str()).with_body("{}").create()
+    });
+    run(&["credentials", "android", "push", "--profile", "staging"])
+        .env("LAIRPORT_CLOUD_URL", server.url())
+        .env("LAIRPORT_CLOUD_TOKEN", "lrm_test")
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("for com.acme.staging to Lairport Cloud"));
+    for mock in sent {
+        mock.assert();
+    }
+
+    kept_build(root, 12, b"staging bundle", staging_record);
+    run(&["submit", "android", "--profile", "staging", "--dry-run"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("track of com.acme.staging on Google Play"));
+}
+
+#[test]
+fn doctor_release_checks_the_profiles_app() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    add_staging_profile(root);
+    let home = root.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let doctor = |args: &[&str]| {
+        let mut command = cli(root);
+        crate::home(command.args(["doctor", "--json", "--platform", "android"]).args(args), &home);
+        without_internet(&mut command).output().unwrap()
+    };
+    let output = doctor(&["--release", "--profile", "staging"]);
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let check = |name: &str| report["checks"].as_array().unwrap().iter().find(|check| check["name"] == name).unwrap();
+    assert_eq!(check("App ID")["detail"], "com.acme.staging, from the staging profile");
+    assert_eq!(check("server.url")["detail"], "https://staging.acme.com");
+    assert_eq!(check("Android upload key")["fix"], "lairport credentials android create --profile staging");
+
+    let unknown = doctor(&["--release", "--profile", "stagign"]);
+    assert_eq!(unknown.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&unknown.stdout).contains("there is no profile named `stagign`"), "{unknown:?}");
+    assert_eq!(doctor(&["--profile", "staging"]).status.code(), Some(2));
+}
+
+#[test]
+fn a_403_on_production_names_the_permission() {
+    let app = laravel_app();
+    let root = app.path();
+    let mut server = mockito::Server::new();
+    let mut submit = play_submission(root, &mut server, b"signed bundle");
+    play_upload(&mut server, "e");
+    server.mock("PUT", "/session").with_body(r#"{"versionCode":7}"#).create();
+    server
+        .mock("PUT", "/androidpublisher/v3/applications/com.acme.app/edits/e/tracks/production")
+        .with_status(403)
+        .with_body(r#"{"error":{"message":"The caller does not have permission"}}"#)
+        .create();
+    let permission = "Release to production, exclude devices, and use Play App Signing";
+    submit
+        .args(["--track", "production", "--force"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("Release to testing tracks"))
+        .stderr(predicate::str::contains(permission));
+
+    // Setup asks for it only when the app's releases go there.
+    std::fs::remove_dir_all(root.join("home")).unwrap();
+    let setup = || {
+        let mut command = cli(root);
+        home(command.args(["credentials", "android", "setup", "--dry-run"]), &root.join("home"));
+        command.assert().success()
+    };
+    setup()
+        .stderr(predicate::str::contains("in Play Console with Release to testing tracks, then check"))
+        .stderr(predicate::str::contains(permission).not());
+    cli(root).args(["config", "set", "release.play_track", "production"]).assert().success();
+    setup().stderr(predicate::str::contains(format!("with Release to testing tracks and {permission}, then check")));
 }
 
 #[test]
@@ -7564,22 +7696,30 @@ fn the_key_check_uses_the_app_the_cloud_signs_for() {
     let root = app.path();
     init(root);
     lock_packages(root);
-    let mobile = root.join("lairport.toml");
-    let config = std::fs::read_to_string(&mobile).unwrap();
-    std::fs::write(&mobile, config + "\n[profiles.staging]\napp.id = \"com.acme.staging\"\n").unwrap();
-    // The cloud files a build under lairport.toml's own app ID, whatever ID its profile sets, and
-    // signs it with that app's key.
+    add_staging_profile(root);
+    // The cloud signs with the key of the app the profile makes, or else of lairport.toml's own.
     let staging = ["--aab", "--profile", "staging", "--no-wait"];
-    let (server, create) = cloud_that_leaves_bundles_unsigned("com.acme.app", 1);
-    cloud_build(root, &server.url()).args(staging).assert().success();
-    create.assert();
+    for key_for in ["com.acme.staging", "com.acme.app"] {
+        let (mut server, create) = cloud_that_leaves_bundles_unsigned(key_for, 0);
+        let named = server
+            .mock("POST", "/v1/builds")
+            .match_body(mockito::Matcher::PartialJson(serde_json::json!({
+                "app_id": "com.acme.app", "profile": "staging", "package_id": "com.acme.staging", "app_version": "1.0.0",
+            })))
+            .with_body(r#"{"id":"b1","upload":{"size":1,"part_size":104857600,"parts":1}}"#)
+            .create();
+        cloud_build(root, &server.url()).args(staging).assert().success();
+        named.assert();
+        create.assert();
+    }
 
-    let (server, create) = cloud_that_leaves_bundles_unsigned("com.acme.staging", 0);
+    let (server, create) = cloud_that_leaves_bundles_unsigned("com.other.app", 0);
     cloud_build(root, &server.url())
         .args(staging)
         .assert()
         .code(1)
-        .stderr(predicate::str::contains("Lairport Cloud has none for com.acme.app"));
+        .stderr(predicate::str::contains("Lairport Cloud has none for com.acme.staging"))
+        .stderr(predicate::str::contains("lairport credentials android push --profile staging"));
     create.assert();
 }
 
@@ -7974,6 +8114,7 @@ fn promote_and_rollout_move_a_release_on_google_play_without_building() {
         .mock("GET", "/v1/projects/com.acme.app/destinations")
         .with_body(r#"[{"name":"Google Play production","track":"production"}]"#)
         .create();
+    server.mock("GET", "/v1/projects/com.acme.app/submissions").with_body("[]").create();
     let promote = server
         .mock("POST", "/v1/projects/com.acme.app/destinations/Google%20Play%20production/promote")
         .match_body(mockito::Matcher::Json(serde_json::json!({ "version_code": 42, "rollout": 10.0, "notes": null })))
@@ -8055,6 +8196,14 @@ fn cloud_with_destinations(root: &Path) -> (mockito::ServerGuard, impl Fn(&str, 
     server
         .mock("GET", "/v1/builds/b8")
         .with_body(r#"{"id":"b8","build_number":42,"git":{"sha":"0a1b2c3d"},"settings":{"profile":"staging"}}"#)
+        .create();
+    server
+        .mock("GET", "/v1/projects/com.acme.app/submissions")
+        .with_body(
+            r#"[{"version_code":42,"state":"failed","profile":"qa"},
+                {"version_code":42,"state":"succeeded","profile":"staging","package_id":"com.acme.staging","git_sha":"0a1b2c3d"},
+                {"version_code":42,"state":"succeeded","profile":null,"package_id":"com.acme.app","git_sha":null}]"#,
+        )
         .create();
     let root = root.to_owned();
     let run = move |url: &str, args: &[&str]| {
@@ -8138,6 +8287,105 @@ fn production_needs_force_without_a_terminal() {
     cli(root).args(["config", "set", "release.play_track", "production"]).assert().success();
     submit(&[]).stderr(predicate::str::contains(refused));
     sent.assert();
+}
+
+#[test]
+fn promote_sends_the_profile_only_when_named() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let (mut server, run) = cloud_with_destinations(root);
+    let url = server.url();
+    let path = "/v1/projects/com.acme.app/destinations/Everyone/promote";
+    let promote = ["promote", "42", "--to", "Everyone", "--force"];
+    let body = serde_json::json!({ "version_code": 42, "rollout": null, "notes": null });
+
+    // The cloud's own message says which flag to add.
+    let message = "Build #8 uses the staging profile. To release it anyway, name its profile with `--profile staging`.";
+    let refused = server
+        .mock("POST", path)
+        .match_body(mockito::Matcher::Json(body.clone()))
+        .with_status(422)
+        .with_body(serde_json::json!({ "error": "profile_not_production", "message": message }).to_string())
+        .create();
+    run(&url, &promote)
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("cloud::profile_not_production"))
+        .stderr(predicate::str::contains("name its profile with `--profile staging`"));
+    refused.assert();
+
+    let mut named = body;
+    named["profile"] = "staging".into();
+    let promoted = server
+        .mock("POST", path)
+        .match_body(mockito::Matcher::Json(named))
+        .with_body(r#"{"track":"production","release_status":"completed"}"#)
+        .create();
+    run(&url, &[&promote[..], &["--profile", "staging"]].concat())
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("app ID com.acme.staging"))
+        .stderr(predicate::str::contains("profile staging"))
+        .stderr(predicate::str::contains("commit 0a1b2c3d"));
+    promoted.assert();
+    // The profile picks the release that the plan shows.
+    run(&url, &["promote", "42", "--to", "Everyone", "--profile", "production", "--dry-run"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("app ID com.acme.app"))
+        .stderr(predicate::str::contains("profile production"));
+
+    // A rollout names the app that changed, when it isn't lairport.toml's own.
+    let halted = server
+        .mock("POST", "/v1/projects/com.acme.app/destinations/Everyone/rollout")
+        .match_body(mockito::Matcher::Json(serde_json::json!({ "action": "halt", "profile": "staging" })))
+        .with_body(r#"{"version_code":42,"status":"halted","rollout":10,"package_id":"com.acme.staging"}"#)
+        .create();
+    run(&url, &["rollout", "Everyone", "--halt", "--profile", "staging"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("Halted the rollout of version code 42 of com.acme.staging on Everyone."))
+        .stderr(predicate::str::contains("`lairport rollout Everyone --resume --profile staging` carries on"));
+    halted.assert();
+}
+
+#[test]
+fn submit_build_sends_the_profile_only_when_named() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    add_staging_profile(root);
+    let (mut server, run) = cloud_with_destinations(root);
+    let url = server.url();
+    let submit = ["submit", "android", "--build", "8", "--to", "Everyone", "--force"];
+    // It stops here, so nothing waits for Google Play.
+    let mut refuse = |body: serde_json::Value| {
+        let refusal = r#"{"error":"profile_not_production","message":"Name its profile."}"#;
+        let body = mockito::Matcher::Json(body);
+        server.mock("POST", "/v1/builds/b8/submit").match_body(body).with_status(422).with_body(refusal).create()
+    };
+    let unnamed = refuse(serde_json::json!({ "destination": "Everyone", "rollout": null, "notes": null }));
+    let named =
+        refuse(serde_json::json!({ "destination": "Everyone", "rollout": null, "notes": null, "profile": "staging" }));
+    for more in [&[][..], &["--profile", "staging"]] {
+        run(&url, &[&submit[..], more].concat())
+            .assert()
+            .code(1)
+            .stderr(predicate::str::contains("Submitting cloud build 8."))
+            .stderr(predicate::str::contains("app ID com.acme.staging"))
+            .stderr(predicate::str::contains("profile staging"))
+            .stderr(predicate::str::contains("cloud::profile_not_production"));
+    }
+    unnamed.assert();
+    named.assert();
+
+    run(&url, &[&submit[..], &["--profile", "production"]].concat())
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("submit::bundle_mismatch"))
+        .stderr(predicate::str::contains("cloud build 8 was built with the `staging` profile, not `production`"))
+        .stderr(predicate::str::contains("pass `--profile staging`"));
 }
 
 #[test]

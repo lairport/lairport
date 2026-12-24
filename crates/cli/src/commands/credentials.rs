@@ -2,11 +2,12 @@
 
 use std::path::{Path, PathBuf};
 
+use lairport_config::Config;
 use miette::{Report, Result, miette};
 
 use crate::app_store::{ApiKey, AppStore};
 use crate::process::Process;
-use crate::project::{Project, cannot_remove, cannot_write};
+use crate::project::{PRODUCTION, Project, cannot_remove, cannot_write};
 use crate::{AndroidCredentialsCommand, CredentialsCommand, IosCredentialsCommand, signals, ui};
 
 /// The alias of the key inside the upload keystore.
@@ -14,25 +15,39 @@ const ALIAS: &str = "upload";
 
 pub fn run(cwd: &Path, command: CredentialsCommand) -> Result<u8> {
     match command {
-        CredentialsCommand::Android(AndroidCredentialsCommand::Create { cloud: true, .. }) => {
-            crate::cloud::create_android_key(&Project::find(cwd)?.config()?)
+        CredentialsCommand::Android(AndroidCredentialsCommand::Create { profile, cloud: true, .. }) => {
+            crate::cloud::create_android_key(&app(cwd, profile.as_deref())?.1)
         }
-        CredentialsCommand::Android(AndroidCredentialsCommand::Create { dry_run, .. }) => create_android(cwd, dry_run),
-        CredentialsCommand::Android(AndroidCredentialsCommand::Setup { project, separate, dry_run }) => {
-            crate::commands::play_setup::run(cwd, project, separate, dry_run)
+        CredentialsCommand::Android(AndroidCredentialsCommand::Create { profile, dry_run, .. }) => {
+            create_android(cwd, profile.as_deref(), dry_run)
         }
-        CredentialsCommand::Android(AndroidCredentialsCommand::Push) => {
-            crate::cloud::push_credentials(&Project::find(cwd)?.config()?)
+        CredentialsCommand::Android(AndroidCredentialsCommand::Setup { profile, project, separate, dry_run }) => {
+            crate::commands::play_setup::run(cwd, profile.as_deref(), project, separate, dry_run)
         }
-        CredentialsCommand::Ios(IosCredentialsCommand::Check) => check_ios(cwd),
+        CredentialsCommand::Android(AndroidCredentialsCommand::Push { profile }) => {
+            crate::cloud::push_credentials(&app(cwd, profile.as_deref())?.1, profile.as_deref())
+        }
+        CredentialsCommand::Ios(IosCredentialsCommand::Check { profile }) => check_ios(cwd, profile.as_deref()),
     }
+}
+
+/// The project, and the config of the app that `profile` makes, after saying which app that is.
+pub(crate) fn app(cwd: &Path, profile: Option<&str>) -> Result<(Project, Config)> {
+    let project = Project::find(cwd)?;
+    let config = project.config_with(profile)?;
+    ui::info(format!("The app ID is {}, from the {} profile.", config.app.id, profile.unwrap_or(PRODUCTION)));
+    Ok((project, config))
+}
+
+/// ` --profile staging`, to end a command that a message suggests, or nothing without a profile.
+pub(crate) fn profile_flag(profile: Option<&str>) -> String {
+    profile.map(|name| format!(" --profile {name}")).unwrap_or_default()
 }
 
 /// Checks what `submit ios` needs from App Store Connect, without changing anything: the key signs
 /// in, app.id is registered to the team, and the app has a record to upload builds to.
-fn check_ios(cwd: &Path) -> Result<u8> {
-    let project = Project::find(cwd)?;
-    let config = project.config()?;
+fn check_ios(cwd: &Path, profile: Option<&str>) -> Result<u8> {
+    let (project, config) = app(cwd, profile)?;
     let id = &config.app.id;
     let key = ApiKey::find()?;
 
@@ -88,9 +103,10 @@ fn check_ios(cwd: &Path) -> Result<u8> {
     if failed > 0 {
         return Ok(1);
     }
+    let flag = profile_flag(profile);
     ui::next_steps(&[
-        ("lairport build ios --release", "build a signed .ipa on a Mac"),
-        ("lairport submit ios", "upload it to TestFlight"),
+        (&format!("lairport build ios --release{flag}"), "build a signed .ipa on a Mac"),
+        (&format!("lairport submit ios{flag}"), "upload it to TestFlight"),
     ]);
     Ok(0)
 }
@@ -101,9 +117,9 @@ fn hint(fix: &str) {
 
 /// Creates the Android upload key that release builds are signed with: a keystore and the
 /// properties file the Gradle block `sync` writes reads, both outside the repository.
-fn create_android(cwd: &Path, dry_run: bool) -> Result<u8> {
-    let project = Project::find(cwd)?;
-    let config = project.config()?;
+fn create_android(cwd: &Path, profile: Option<&str>, dry_run: bool) -> Result<u8> {
+    let (project, config) = app(cwd, profile)?;
+    let flag = profile_flag(profile);
     let home = home()?;
     let properties = home.join(config.android_key_file());
     let keystore = properties.with_extension("jks");
@@ -125,7 +141,7 @@ fn create_android(cwd: &Path, dry_run: bool) -> Result<u8> {
             return Err(miette!(
                 code = "credentials::exists",
                 help = format!(
-                    "keep using it: `lairport build android --release` signs with it. To replace a key Google \
+                    "keep using it: `lairport build android --release{flag}` signs with it. To replace a key Google \
                      Play has never seen, move {} and {} somewhere safe first",
                     shown(&properties),
                     shown(&store)
@@ -135,10 +151,10 @@ fn create_android(cwd: &Path, dry_run: bool) -> Result<u8> {
                 shown(&store)
             ));
         }
-        (true, false) => return Err(incomplete(&config.app.id, &shown(&keystore), &shown(&properties), "")),
+        (true, false) => return Err(incomplete(&config.app.id, &shown(&keystore), &shown(&properties), "", &flag)),
         (false, true) => {
             let moved = ", set storeFile to where the key is now";
-            return Err(incomplete(&config.app.id, &shown(&properties), &shown(&store), moved));
+            return Err(incomplete(&config.app.id, &shown(&properties), &shown(&store), moved, &flag));
         }
         (false, false) => {}
     }
@@ -206,7 +222,7 @@ fn create_android(cwd: &Path, dry_run: bool) -> Result<u8> {
             std::fs::remove_file(&unfinished).map_err(cannot_remove(&unfinished))?;
         }
         let contents = format!(
-            "# The Android upload key for {id}, created by `lairport credentials android create`.\n\
+            "# The Android upload key for {id}, created by `lairport credentials android create{flag}`.\n\
              # Back up this file and {keystore}: Google Play needs the same key for every update.\n\
              storeFile={store}\nstorePassword={password}\nkeyAlias={ALIAS}\nkeyPassword={password}\n",
             id = config.app.id,
@@ -267,19 +283,20 @@ fn create_android(cwd: &Path, dry_run: bool) -> Result<u8> {
         config.app.name
     ));
     ui::next_steps(&[
-        ("lairport build android --release", "build a signed AAB for Google Play on this machine"),
-        ("lairport credentials android push", "or send the key to Lairport Cloud, for cloud builds"),
+        (&format!("lairport build android --release{flag}"), "build a signed AAB for Google Play on this machine"),
+        (&format!("lairport credentials android push{flag}"), "or send the key to Lairport Cloud, for cloud builds"),
     ]);
     Ok(0)
 }
 
-/// The error for an upload key with only one of its two files. `or` is one more way to fix it.
-fn incomplete(app: &str, found: &str, missing: &str, or: &str) -> Report {
+/// The error for an upload key with only one of its two files. `or` is one more way to fix it, and
+/// `flag` is the profile's.
+fn incomplete(app: &str, found: &str, missing: &str, or: &str, flag: &str) -> Report {
     miette!(
         code = "credentials::incomplete",
         help = format!(
             "restore {missing} from a backup{or}, or move {found} away if Google Play has never seen the key, \
-             then run `lairport credentials android create`"
+             then run `lairport credentials android create{flag}`"
         ),
         "{app} has {found} but not {missing}"
     )

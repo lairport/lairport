@@ -29,7 +29,6 @@ pub const PLAY_KEY_FILE: &str = ".lairport/google-play.json";
 
 pub fn run(cwd: &Path, args: SubmitArgs) -> Result<u8> {
     let project = Project::find(cwd)?;
-    let config = project.config_with(args.profile.as_deref())?;
     if args.release.is_set() && args.platform != Platform::Android {
         return Err(miette!(
             code = "submit::release_android_only",
@@ -53,9 +52,17 @@ pub fn run(cwd: &Path, args: SubmitArgs) -> Result<u8> {
                 "--build sends Android cloud builds to Google Play; iOS cloud builds are coming soon"
             ));
         }
-        let to = args.to.or(args.track).unwrap_or_else(|| play_track(&config));
-        return crate::cloud::submit_build(&config, number, &to, &release, args.force, args.dry_run);
+        return crate::cloud::submit_build(
+            &project,
+            number,
+            args.to.or(args.track),
+            args.profile.as_deref(),
+            &release,
+            args.force,
+            args.dry_run,
+        );
     }
+    let config = project.config_with(args.profile.as_deref())?;
     let extension = match args.platform {
         Platform::Android => "aab",
         Platform::Ios => "ipa",

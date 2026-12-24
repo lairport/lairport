@@ -7,9 +7,10 @@ use std::process::Command;
 
 use miette::{Result, miette};
 
-use crate::commands::submit::PLAY_KEY_FILE;
-use crate::play::{Play, ServiceAccount};
-use crate::project::{Project, cannot_write};
+use crate::commands::credentials::{app, profile_flag};
+use crate::commands::submit::{PLAY_KEY_FILE, play_track};
+use crate::play::{PRODUCTION_PERMISSION, Play, ServiceAccount, TESTING_PERMISSION};
+use crate::project::{PRODUCTION, cannot_write};
 use crate::ui;
 
 /// The service account's name in its project, which makes its email.
@@ -20,9 +21,15 @@ const PLAY_CONSOLE: &str = "https://play.google.com/console";
 const INVITE_STEP: &str =
     "Open https://play.google.com/console, then Users and permissions in the developer account's menu (not an app's)";
 
-pub fn run(cwd: &Path, project_id: Option<String>, separate: bool, dry_run: bool) -> Result<u8> {
-    let project = Project::find(cwd)?;
-    let config = project.config()?;
+pub fn run(cwd: &Path, profile: Option<&str>, project_id: Option<String>, separate: bool, dry_run: bool) -> Result<u8> {
+    let (_, config) = app(cwd, profile)?;
+    let flag = profile_flag(profile);
+    let to_production = play_track(&config) == PRODUCTION;
+    let permissions = if to_production {
+        format!("{TESTING_PERMISSION} and {PRODUCTION_PERMISSION}")
+    } else {
+        TESTING_PERMISSION.to_owned()
+    };
     let key_path = key_path(&config.app.id, separate)?;
 
     if !key_path.exists() {
@@ -57,7 +64,7 @@ pub fn run(cwd: &Path, project_id: Option<String>, separate: bool, dry_run: bool
             }
             let mut would: Vec<String> = steps.iter().chain([&key_step]).map(|step| shown(step)).collect();
             would.push(format!(
-                "wait for you to invite {email} in Play Console, then check it can reach {}",
+                "wait for you to invite {email} in Play Console with {permissions}, then check it can reach {}",
                 config.app.id
             ));
             ui::plan("lairport credentials android setup would:", &would);
@@ -148,9 +155,14 @@ pub fn run(cwd: &Path, project_id: Option<String>, separate: bool, dry_run: bool
         ui::err_line(format_args!("  1. {INVITE_STEP}, then Invite new users."));
         ui::err_line(format_args!("  2. Paste {}.", ui::cyan(&account.client_email)));
         ui::err_line(format_args!(
-            "  3. Under App permissions, add {} and tick Release to testing tracks, then Invite user.",
+            "  3. Under App permissions, add {} and tick {permissions}, then Invite user.",
             config.app.name
         ));
+        if !to_production {
+            ui::err_line(format_args!(
+                "  To release to production from the command line, also tick {PRODUCTION_PERMISSION}."
+            ));
+        }
         ui::err_line(format_args!("  A new key or API can take a few minutes to work, too."));
     }
     while let Err(error) = &result {
@@ -158,37 +170,48 @@ pub fn run(cwd: &Path, project_id: Option<String>, separate: bool, dry_run: bool
             if missing {
                 return Err(miette!(
                     code = "credentials::play_app_missing",
-                    help =
-                        "create the app in Play Console as above, then run `lairport credentials android setup` again",
+                    help = format!(
+                        "create the app in Play Console as above, then run `lairport credentials android setup{flag}` again"
+                    ),
                     "{error}"
                 ));
             }
             return Err(miette!(
                 code = "credentials::play_not_invited",
-                help = "invite it in Play Console as above, then run `lairport credentials android setup` again",
+                help = format!(
+                    "invite it in Play Console as above, then run `lairport credentials android setup{flag}` again"
+                ),
                 "{error}"
             ));
         }
         ui::err_line(format_args!("  {}", ui::dim(error.to_string())));
         let again = ui::answer(cliclack::confirm("Check again?").initial_value(true).interact())?;
         if !again {
-            ui::info("Run `lairport credentials android setup` again once it's invited.");
+            ui::info(format!("Run `lairport credentials android setup{flag}` again once it's invited."));
             return Ok(1);
         }
         result = check();
     }
     ui::success(format!("{} can release {} on Google Play.", account.client_email, config.app.id));
+    if to_production {
+        ui::info(format!(
+            "release.play_track is production, so it also needs {PRODUCTION_PERMISSION}. Setup can't check that one: Google Play only says so at the release."
+        ));
+    }
 
     if crate::paid::token().is_some() {
         crate::cloud::push_play_key(&crate::cloud::Cloud::connect()?, &config, &key_path)?;
         ui::next_steps(&[(
-            "lairport build android --cloud --submit",
+            &format!("lairport build android --cloud --submit{flag}"),
             "build on Lairport Cloud and send it to Google Play",
         )]);
     } else {
         ui::next_steps(&[
-            ("lairport submit android", "upload the newest release build from this machine"),
-            ("lairport login", "then `lairport credentials android push`, to submit from Lairport Cloud"),
+            (&format!("lairport submit android{flag}"), "upload the newest release build from this machine"),
+            (
+                "lairport login",
+                &format!("then `lairport credentials android push{flag}`, to submit from Lairport Cloud"),
+            ),
         ]);
     }
     Ok(0)

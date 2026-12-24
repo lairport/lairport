@@ -508,6 +508,11 @@ pub struct PromoteArgs {
     #[arg(long, value_name = "DESTINATION")]
     pub to: String,
 
+    /// The build profile it was built with, such as staging. A release to production needs it for any
+    /// profile but production, and so does a version code sent for more than one app ID.
+    #[arg(long, value_name = "NAME")]
+    pub profile: Option<String>,
+
     #[command(flatten)]
     pub release: ReleaseArgs,
 
@@ -530,6 +535,11 @@ pub struct RolloutArgs {
     /// The percent of users it reaches now, such as 50%.
     #[arg(value_parser = parse_percent)]
     pub percent: Option<f64>,
+
+    /// The build profile of the release, such as staging, when the track has releases of more than
+    /// one app ID.
+    #[arg(long, value_name = "NAME")]
+    pub profile: Option<String>,
 
     /// Stop releasing it to more users. Those who have it keep it.
     #[arg(long)]
@@ -636,7 +646,11 @@ pub enum IosCredentialsCommand {
     /// Signs in with APPLE_API_KEY, APPLE_API_ISSUER, and the key's .p8 file, then checks that
     /// app.id is registered to ios.team_id and has an app record in App Store Connect. Runs on
     /// any machine; nothing is changed.
-    Check,
+    Check {
+        /// Check the app this build profile makes, such as staging. Default: production.
+        #[arg(long, value_name = "NAME")]
+        profile: Option<String>,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -647,6 +661,10 @@ pub enum AndroidCredentialsCommand {
     /// project, where `build android --release` finds them. Back both files up: Google Play needs
     /// the same key for every update.
     Create {
+        /// Create the key for the app this build profile makes, such as staging. Default: production.
+        #[arg(long, value_name = "NAME")]
+        profile: Option<String>,
+
         /// Print what would be created, then exit.
         #[arg(long)]
         dry_run: bool,
@@ -663,7 +681,11 @@ pub enum AndroidCredentialsCommand {
     /// Reads the key `create` wrote to ~/.lairport/keystores/<app.id>, and the service account's
     /// JSON key from ~/.lairport/google-play.json or GOOGLE_APPLICATION_CREDENTIALS, the same one
     /// `submit android` uses. Sends whichever this machine has. Needs `lairport login`.
-    Push,
+    Push {
+        /// Send the keys of the app this build profile makes, such as staging. Default: production.
+        #[arg(long, value_name = "NAME")]
+        profile: Option<String>,
+    },
 
     /// Set up the Google Play service account that `submit android` and `build --cloud --submit`
     /// upload with.
@@ -674,6 +696,10 @@ pub enum AndroidCredentialsCommand {
     /// Console, so it then waits for that, checks the account can reach app.id, and sends the key
     /// to Lairport Cloud when you're signed in. Skips the steps already done.
     Setup {
+        /// Set up the app this build profile makes, such as staging. Default: production.
+        #[arg(long, value_name = "NAME")]
+        profile: Option<String>,
+
         /// Use this Google Cloud project instead of creating one.
         #[arg(long, value_name = "ID")]
         project: Option<String>,
@@ -831,6 +857,10 @@ pub struct DoctorArgs {
     /// store credentials `submit` uses.
     #[arg(long)]
     pub release: bool,
+
+    /// With --release, check the app this build profile makes, such as staging. Default: production.
+    #[arg(long, value_name = "NAME", requires = "release")]
+    pub profile: Option<String>,
 
     /// Run the fix of each failure and warning that has one, asking before each, then check again.
     /// Without a terminal to ask in, it needs --yes. It lists the fixes you run yourself.
@@ -1007,8 +1037,9 @@ pub struct SubmitArgs {
     #[arg(value_enum)]
     pub platform: Platform,
 
-    /// The build profile to send, such as staging. Default: production.
-    #[arg(long, value_name = "NAME", conflicts_with = "build")]
+    /// The build profile to send, such as staging. Default: production. With --build, it confirms the
+    /// profile that build was made with, which a release to production needs for any but production.
+    #[arg(long, value_name = "NAME")]
     pub profile: Option<String>,
 
     /// The .ipa or .aab to upload, instead of the profile's newest store build.

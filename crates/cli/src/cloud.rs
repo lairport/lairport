@@ -19,7 +19,9 @@ use miette::{Result, miette};
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 
-use crate::commands::submit::{confirm_release, release_steps};
+use crate::commands::credentials::profile_flag;
+use crate::commands::release::with_profile;
+use crate::commands::submit::{confirm_release, play_track, release_steps};
 use crate::http::Progress;
 use crate::play::Release;
 use crate::project::{PRODUCTION, Project, cannot_read, cannot_write};
@@ -272,12 +274,20 @@ impl Cloud {
                     "install Lairport's GitHub App on the repo at https://github.com/apps/lairport/installations/new",
                 "{message}"
             ),
-            // Each of these messages names the account to use, or the person to ask.
-            _ if let Some(
-                error @ ("app_in_other_account" | "other_account" | "linked_elsewhere" | "owner_required"),
-            ) = value["error"].as_str() =>
+            // Each of these messages names the account or the profile to use, or the person to ask.
+            _ if matches!(
+                value["error"].as_str(),
+                Some(
+                    "app_in_other_account"
+                        | "other_account"
+                        | "linked_elsewhere"
+                        | "owner_required"
+                        | "profile_not_production"
+                        | "which_profile"
+                )
+            ) =>
             {
-                miette!(code = format!("cloud::{error}"), "{message}")
+                miette!(code = format!("cloud::{}", value["error"].as_str().unwrap_or_default()), "{message}")
             }
             409 if value["error"] == "key_exists" => miette!(code = "cloud::key_exists", "{message}"),
             404 if value["error"] == "project_not_found" => miette!(
@@ -362,17 +372,22 @@ pub fn build(
     check_sources(project, config)?;
     let format = kind.format();
     let format = format.as_str();
+    // Only the cloud knows what a dashboard profile changes.
+    let built = project.config_with(profile).ok();
+    let package_id = built.as_ref().map(|built| &built.app.id);
+    let app_version = built.as_ref().map(|built| &built.app.version);
+    let signed_as = SignedAs { app: built.as_ref().unwrap_or(config), main: config, profile };
     if let Kind::Android(format) = kind {
-        allow_unsigned = check_signing(&cloud, config, format, submit.is_some(), allow_unsigned)?;
+        allow_unsigned = check_signing(&cloud, &signed_as, format, submit.is_some(), allow_unsigned)?;
     }
     if submit.is_some() {
-        check_submission(&cloud, config)?;
+        check_submission(&cloud, &signed_as)?;
     }
     // Read before packing, which can take long enough for another commit.
     let git = commit(root);
     if let Some(to) = submit
         && cloud.track(&config.app.id, to)? == PRODUCTION
-        && !confirm_build(project, config, to, profile, build_number, &git, force, release)?
+        && !confirm_build(config, built.as_ref(), to, profile, build_number, &git, force, release)?
     {
         return Ok(1);
     }
@@ -406,6 +421,8 @@ pub fn build(
         && pending["format"] == json!(format)
         && pending["build_number"] == json!(build_number)
         && pending["profile"] == json!(profile)
+        && pending["package_id"] == json!(package_id)
+        && pending["app_version"] == json!(app_version)
         && pending["environment"] == json!(environment)
         && pending["submit"] == json!(submit)
         && pending["rollout"] == json!(release.rollout)
@@ -435,6 +452,8 @@ pub fn build(
                     "format": format,
                     "build_number": build_number,
                     "profile": profile,
+                    "package_id": package_id,
+                    "app_version": app_version,
                     "environment": environment,
                     "submit": submit,
                     "rollout": release.rollout,
@@ -463,6 +482,8 @@ pub fn build(
                 "format": format,
                 "build_number": build_number,
                 "profile": profile,
+                "package_id": package_id,
+                "app_version": app_version,
                 "environment": environment,
                 "submit": submit,
                 "rollout": release.rollout,
@@ -506,7 +527,7 @@ pub fn build(
     let finished = follow_log(&cloud, &id)?;
     save(&cloud, project, &id, &finished, format, submit.is_some(), allow_unsigned)?;
     match submit {
-        Some(_) => follow_submission(&cloud, config, &id),
+        Some(_) => follow_submission(&cloud, config, signed_as.app, &id),
         None => Ok(0),
     }
 }
@@ -514,8 +535,8 @@ pub fn build(
 /// Asks before a build with --submit goes to the production track, while nothing is uploaded yet.
 #[allow(clippy::too_many_arguments)]
 fn confirm_build(
-    project: &Project,
     config: &Config,
+    built: Option<&Config>,
     to: &str,
     profile: Option<&str>,
     build_number: Option<u32>,
@@ -523,11 +544,9 @@ fn confirm_build(
     force: bool,
     release: &Release,
 ) -> Result<bool> {
-    // Only the cloud knows what a dashboard profile changes, so its version and server aren't shown.
-    let built = project.config_with(profile).ok();
     let mut what = config.app.name.clone();
     let mut about = Vec::new();
-    if let Some(built) = &built {
+    if let Some(built) = built {
         what = format!("{} {}", built.app.name, built.app.version);
         about.push(format!("app ID {}", built.app.id));
     }
@@ -576,7 +595,7 @@ pub(crate) fn follow_build(project: &Project, config: &Config, number: u32, plat
     let submitted = has_submission(&build);
     // An unsigned bundle that was built was allowed when it started, so it only warns here.
     save(&cloud, project, id, &build, format_of(&build), submitted, true)?;
-    if submitted { follow_submission(&cloud, config, id) } else { Ok(0) }
+    if submitted { follow_submission(&cloud, config, &built_app(project, config, &build), id) } else { Ok(0) }
 }
 
 /// `builds download <number>`: downloads what a finished build made, again or for the first time.
@@ -753,23 +772,43 @@ fn check_sources(project: &Project, config: &Config) -> Result<()> {
     Ok(())
 }
 
+/// The apps whose credentials a cloud build uses: the one it makes, which a profile can give its own
+/// app ID, and lairport.toml's own for each credential the first one lacks.
+struct SignedAs<'a> {
+    app: &'a Config,
+    main: &'a Config,
+    profile: Option<&'a str>,
+}
+
+impl SignedAs<'_> {
+    /// Whether Lairport Cloud has a credential of this kind for the build, in its list of apps.
+    fn has(&self, projects: &Value, kind: &str) -> bool {
+        let ids = [&self.app.app.id, &self.main.app.id];
+        projects
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|project| ids.iter().any(|id| project["app_id"] == json!(id)))
+            .flat_map(|project| project["credentials"].as_array().into_iter().flatten())
+            .any(|credential| credential["kind"] == kind)
+    }
+
+    /// The flag that makes `credentials` work on the build's own app, when that isn't the main one.
+    fn flag(&self) -> String {
+        profile_flag(self.profile.filter(|_| self.app.app.id != self.main.app.id))
+    }
+}
+
 /// Before a build with --submit, makes sure the cloud has what Google Play needs, so a build
 /// that can't be submitted isn't charged: the upload key, and a Play service account it can send
 /// from this machine when it has one.
-fn check_submission(cloud: &Cloud, config: &Config) -> Result<()> {
+fn check_submission(cloud: &Cloud, signed_as: &SignedAs) -> Result<()> {
+    let config = signed_as.app;
     let projects = cloud.call("GET", "/v1/projects", None)?;
-    let kinds: Vec<String> = projects
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|project| project["app_id"] == json!(config.app.id))
-        .flat_map(|project| project["credentials"].as_array().into_iter().flatten())
-        .filter_map(|credential| credential["kind"].as_str().map(str::to_owned))
-        .collect();
-    if !kinds.iter().any(|kind| kind == "android-upload-key") {
-        return Err(no_upload_key(config, ""));
+    if !signed_as.has(&projects, "android-upload-key") {
+        return Err(no_upload_key(signed_as, ""));
     }
-    if kinds.iter().any(|kind| kind == "play-service-account") {
+    if signed_as.has(&projects, "play-service-account") {
         return Ok(());
     }
     let local = crate::commands::submit::play_key(&config.app.id).ok();
@@ -790,9 +829,10 @@ fn check_submission(cloud: &Cloud, config: &Config) -> Result<()> {
     Err(miette!(
         code = "cloud::no_service_account",
         help = format!(
-            "run `lairport credentials android push` with the service account's JSON key in ~/{}, or add it on the app's Submissions page at {}",
+            "run `lairport credentials android push{}` with the service account's JSON key in ~/{}, or add it on the app's Submissions page at {}",
+            signed_as.flag(),
             crate::commands::submit::PLAY_KEY_FILE,
-            cloud.app_url(&config.app.id, "/submissions")
+            cloud.app_url(&signed_as.main.app.id, "/submissions")
         ),
         "Lairport Cloud needs a Google Play service account to upload {}",
         config.app.id
@@ -801,27 +841,43 @@ fn check_submission(cloud: &Cloud, config: &Config) -> Result<()> {
 
 /// `submit android --build <number>`: has Lairport Cloud send a build it already made, without
 /// downloading it, then waits for Google Play's answer. A dry run only looks the build up.
+/// `profile` is the one the developer named, if any.
 pub(crate) fn submit_build(
-    config: &Config,
+    project: &Project,
     number: u32,
-    to: &str,
+    to: Option<String>,
+    profile: Option<&str>,
     release: &Release,
     force: bool,
     dry_run: bool,
 ) -> Result<u8> {
+    // The cloud files every build under lairport.toml's own app ID, whatever its profile sets.
+    let config = &project.config()?;
     let cloud = Cloud::connect()?;
     let found = cloud.find_build(&config.app.id, number, Some(Platform::Android))?;
     let id = found["id"].as_str().unwrap_or_default();
-    // Only the build itself has its profile and commit, not the list.
+    // Only the build itself has its settings, not the list.
     let build = cloud.get_retrying(&format!("/v1/builds/{id}"))?;
+    let made_with = profile_of(&build);
+    if let Some(name) = profile.filter(|name| *name != made_with) {
+        return Err(miette!(
+            code = "submit::bundle_mismatch",
+            help = format!("pass `--profile {made_with}`, or run `lairport builds` to find the build you mean"),
+            "cloud build {number} was built with the `{made_with}` profile, not `{name}`"
+        ));
+    }
+    let built = built_app(project, config, &build);
+    let to = &to.unwrap_or_else(|| play_track(&built));
     let track = cloud.track(&config.app.id, to)?;
     let code = build["build_number"].as_u64();
     let mut steps = vec![
         format!("send cloud build {number} of {} to {to} on Google Play", config.app.id),
         format!("the {track} track"),
+        format!("app ID {}", build["package_id"].as_str().unwrap_or(&built.app.id)),
+        format!("profile {made_with}"),
     ];
+    steps.extend(build["app_version"].as_str().map(|version| format!("version {version}")));
     steps.extend(code.map(|code| format!("version code {code}")));
-    steps.push(format!("profile {}", build["settings"]["profile"].as_str().unwrap_or(PRODUCTION)));
     steps.extend(build["git"]["sha"].as_str().map(|sha| format!("commit {sha}")));
     steps.extend(release_steps(release));
     if dry_run {
@@ -829,23 +885,35 @@ pub(crate) fn submit_build(
         return Ok(0);
     }
     let what = match code {
-        Some(code) => format!("{} version code {code}", config.app.name),
-        None => format!("{} cloud build {number}", config.app.name),
+        Some(code) => format!("{} version code {code}", built.app.name),
+        None => format!("{} cloud build {number}", built.app.name),
     };
-    if track == PRODUCTION && !confirm_release(&what, release, force, &steps)? {
+    ui::info(format!("Submitting cloud build {number}."));
+    for step in &steps {
+        ui::err_line(format_args!("  {step}"));
+    }
+    if track == PRODUCTION && !confirm_release(&what, release, force, &[])? {
         return Ok(1);
     }
-    cloud.call(
-        "POST",
-        &format!("/v1/builds/{id}/submit"),
-        Some(json!({ "destination": to, "rollout": release.rollout, "notes": release.notes })),
-    )?;
-    follow_submission(&cloud, config, id)
+    let body = json!({ "destination": to, "rollout": release.rollout, "notes": release.notes });
+    cloud.call("POST", &format!("/v1/builds/{id}/submit"), Some(with_profile(body, profile)))?;
+    follow_submission(&cloud, config, &built, id)
+}
+
+/// The profile a cloud build was made with.
+fn profile_of(build: &Value) -> &str {
+    build["settings"]["profile"].as_str().unwrap_or(PRODUCTION)
+}
+
+/// The app a cloud build made, or `config`'s when only the cloud knows what its profile changes.
+fn built_app(project: &Project, config: &Config, build: &Value) -> Config {
+    project.config_with(Some(profile_of(build))).unwrap_or_else(|_| config.clone())
 }
 
 /// After a build with --submit: waits for Google Play's answer to the upload the cloud started.
-/// Returns 3 when it is still pending after 20 minutes.
-fn follow_submission(cloud: &Cloud, config: &Config, id: &str) -> Result<u8> {
+/// Returns 3 when it is still pending after 20 minutes. `config` is lairport.toml's own, which has
+/// the dashboard's page, and `built` is the app that was sent.
+fn follow_submission(cloud: &Cloud, config: &Config, built: &Config, id: &str) -> Result<u8> {
     ui::step("Sending it to Google Play...");
     let page = cloud.app_url(&config.app.id, "/submissions");
     let started = std::time::Instant::now();
@@ -896,7 +964,7 @@ fn follow_submission(cloud: &Cloud, config: &Config, id: &str) -> Result<u8> {
     }
     ui::success(format!(
         "Sent {} version code {} to {to}.",
-        config.app.name,
+        built.app.name,
         submission["version_code"].as_u64().unwrap_or_default()
     ));
     ui::data("submission", &submission);
@@ -912,7 +980,7 @@ fn follow_submission(cloud: &Cloud, config: &Config, id: &str) -> Result<u8> {
              (Publishing overview, then Send changes for review).",
         );
     }
-    warn_about_app_links(config);
+    warn_about_app_links(built);
     Ok(0)
 }
 
@@ -948,15 +1016,16 @@ pub(crate) fn push_play_key(cloud: &Cloud, config: &Config, path: &Path) -> Resu
 }
 
 /// A Google Play bundle that Lairport Cloud has no key to sign. `otherwise` ends the help.
-fn no_upload_key(config: &Config, otherwise: &str) -> miette::Report {
+fn no_upload_key(signed_as: &SignedAs, otherwise: &str) -> miette::Report {
+    let flag = signed_as.flag();
     miette!(
         code = "cloud::no_upload_key",
         help = format!(
-            "run `lairport credentials android push` to send this machine's upload key, or `lairport credentials \
-             android create --cloud` for an app Google Play hasn't seen{otherwise}"
+            "run `lairport credentials android push{flag}` to send this machine's upload key, or `lairport credentials \
+             android create --cloud{flag}` for an app Google Play hasn't seen{otherwise}"
         ),
         "Google Play only takes bundles signed with the app's upload key, and Lairport Cloud has none for {}",
-        config.app.id
+        signed_as.app.app.id
     )
 }
 
@@ -964,37 +1033,36 @@ fn no_upload_key(config: &Config, otherwise: &str) -> miette::Report {
 /// to set one up. Without one, the app's test key signs an APK, which installs on phones but not
 /// on Google Play, and an AAB stays unsigned, so it stops where nobody can answer. Returns whether
 /// the developer accepts an unsigned build.
-// The cloud signs with the key of the app the build is filed under: lairport.toml's own app.id,
-// also when the profile sets another.
-fn check_signing(cloud: &Cloud, config: &Config, format: &str, submitting: bool, allow_unsigned: bool) -> Result<bool> {
+fn check_signing(
+    cloud: &Cloud,
+    signed_as: &SignedAs,
+    format: &str,
+    submitting: bool,
+    allow_unsigned: bool,
+) -> Result<bool> {
     // A cloud that can't say goes on; the build itself reports how it was signed.
     let Ok(projects) = cloud.call("GET", "/v1/projects", None) else { return Ok(allow_unsigned) };
-    let has_key = projects
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|project| project["app_id"] == json!(config.app.id))
-        .flat_map(|project| project["credentials"].as_array().into_iter().flatten())
-        .any(|credential| credential["kind"] == "android-upload-key");
-    if has_key {
+    if signed_as.has(&projects, "android-upload-key") {
         return Ok(allow_unsigned);
     }
     if format == "aab" && !allow_unsigned && !ui::interactive() {
         let otherwise = if submitting { "" } else { "; to build it unsigned, pass `--allow-unsigned`" };
-        return Err(no_upload_key(config, otherwise));
+        return Err(no_upload_key(signed_as, otherwise));
     }
     let without = if format == "apk" {
         "A test key signs this APK, so it installs on phones, but Google Play won't take it."
     } else {
         "This AAB will be unsigned, so Google Play won't take it."
     };
+    let config = signed_as.app;
+    let flag = signed_as.flag();
     ui::warn(format!("Lairport Cloud has no upload key for {}. {without}", config.app.id));
     let local = local_key(config).iter().any(|(key, _)| key == "storeFile");
     if !ui::interactive() {
         ui::info(if local {
-            "Run `lairport credentials android push` to send this machine's upload key first."
+            format!("Run `lairport credentials android push{flag}` to send this machine's upload key first.")
         } else {
-            "Run `lairport credentials android create --cloud` to create one first."
+            format!("Run `lairport credentials android create --cloud{flag}` to create one first.")
         });
         return Ok(allow_unsigned);
     }
@@ -1003,14 +1071,15 @@ fn check_signing(cloud: &Cloud, config: &Config, format: &str, submitting: bool,
     }
     let mut choice = cliclack::select("Set up an upload key before this build?");
     if local {
-        choice = choice.item("push", "Send this machine's upload key", "lairport credentials android push");
+        let push = format!("lairport credentials android push{flag}");
+        choice = choice.item("push", "Send this machine's upload key", push);
     }
     let skip = if format == "apk" { "Build with the test key" } else { "Build unsigned" };
     let mut choice = choice
         .item("create", "Create one in Lairport Cloud", "for an app Google Play hasn't seen yet")
         .item("skip", skip, "set up a key later");
     match ui::answer(choice.interact())? {
-        "push" => push_android_key(config).map(|_| false),
+        "push" => push_android_key(config, &flag).map(|_| false),
         "create" => create_android_key(config).map(|_| false),
         _ => Ok(true),
     }
@@ -1523,7 +1592,7 @@ pub(crate) fn commit(root: &Path) -> Value {
 
 /// `credentials android push`: sends this machine's upload key to Lairport Cloud, so cloud builds
 /// of the app are signed with it.
-pub fn push_android_key(config: &Config) -> Result<u8> {
+fn push_android_key(config: &Config, flag: &str) -> Result<u8> {
     let properties = local_key(config);
     let property = |key: &str| properties.iter().rev().find(|(k, _)| k == key).map(|(_, v)| v.clone());
     let (Some(store), Some(store_password), Some(alias)) =
@@ -1531,7 +1600,9 @@ pub fn push_android_key(config: &Config) -> Result<u8> {
     else {
         return Err(miette!(
             code = "cloud::no_upload_key",
-            help = "run `lairport credentials android create` to make one here, or `lairport credentials android create --cloud` to make one in the cloud",
+            help = format!(
+                "run `lairport credentials android create{flag}` to make one here, or `lairport credentials android create --cloud{flag}` to make one in the cloud"
+            ),
             "~/{} has no upload key",
             config.android_key_file()
         ));
@@ -1556,14 +1627,15 @@ pub fn push_android_key(config: &Config) -> Result<u8> {
 
 /// `credentials android push`: sends this machine's upload key and Play service account, whichever
 /// it has, to Lairport Cloud.
-pub fn push_credentials(config: &Config) -> Result<u8> {
+pub fn push_credentials(config: &Config, profile: Option<&str>) -> Result<u8> {
+    let flag = profile_flag(profile);
     let upload_key = local_key(config).iter().any(|(key, _)| key == "storeFile");
     let play = crate::commands::submit::play_key(&config.app.id).ok();
     if !upload_key && play.is_none() {
         return Err(miette!(
             code = "cloud::nothing_to_push",
             help = format!(
-                "run `lairport credentials android create` to make an upload key here, and save the Play service \
+                "run `lairport credentials android create{flag}` to make an upload key here, and save the Play service \
                  account's JSON key to ~/{}",
                 crate::commands::submit::PLAY_KEY_FILE
             ),
@@ -1572,7 +1644,7 @@ pub fn push_credentials(config: &Config) -> Result<u8> {
         ));
     }
     if upload_key {
-        push_android_key(config)?;
+        push_android_key(config, &flag)?;
     }
     if let Some(path) = play {
         push_play_key(&Cloud::connect()?, config, &path)?;

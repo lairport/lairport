@@ -12,9 +12,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use ureq::ResponseExt;
 
+use crate::commands::credentials::profile_flag;
 use crate::commands::sync;
 use crate::commands::upgrade::{self, Skew};
-use crate::project::{ANDROID_SCREENS, IOS_SCREENS, Project, SHARED_DIR, cli_version, local_url};
+use crate::project::{ANDROID_SCREENS, IOS_SCREENS, PRODUCTION, Project, SHARED_DIR, cli_version, local_url};
 use crate::source::without_comments;
 use crate::tauri::{self, CORE_PACKAGE, PackageManager, Probe, Source};
 use crate::{DoctorArgs, Platform, ui};
@@ -1059,7 +1060,7 @@ fn sdk_package_checks(sdk: &Path) -> Vec<Check> {
     checks
 }
 
-pub fn checks(cwd: &Path, platform: Option<Platform>, release: bool) -> Vec<Check> {
+pub fn checks(cwd: &Path, platform: Option<Platform>, release: bool, profile: Option<&str>) -> Vec<Check> {
     let mut checks = project_checks(cwd);
     checks.extend(rust_checks(platform));
     checks.extend(node_checks());
@@ -1075,7 +1076,7 @@ pub fn checks(cwd: &Path, platform: Option<Platform>, release: bool) -> Vec<Chec
     }
     if release
         && let Ok(project) = Project::find(cwd)
-        && let Ok(config) = project.config()
+        && let Ok(config) = project.config_with(profile)
     {
         // A cloud build needs none of this machine's toolchain, so with --release only the
         // release checks fail; the rest stay as warnings for building here.
@@ -1087,7 +1088,7 @@ pub fn checks(cwd: &Path, platform: Option<Platform>, release: bool) -> Vec<Chec
             check.status = Status::Warn;
             check.detail = format!("{} (needed only to build on this machine)", check.detail);
         }
-        checks.extend(release_checks(&project, &config, platform));
+        checks.extend(release_checks(&project, &config, platform, profile));
     }
     checks
 }
@@ -1468,7 +1469,7 @@ const PLAY_TARGET_SDK: u32 = 36;
 
 /// What `build --release` and `submit` need, so a release fails here in a second rather than
 /// after a long build.
-fn release_checks(project: &Project, config: &Config, platform: Option<Platform>) -> Vec<Check> {
+fn release_checks(project: &Project, config: &Config, platform: Option<Platform>, profile: Option<&str>) -> Vec<Check> {
     const G: &str = "Release";
     let from_error = |name: &str, error: miette::Report| {
         let check = Check::fail(G, name, error.to_string());
@@ -1477,9 +1478,12 @@ fn release_checks(project: &Project, config: &Config, platform: Option<Platform>
             None => check,
         }
     };
-    let mut checks = Vec::new();
+    let flag = profile_flag(profile);
+    let from = profile.unwrap_or(PRODUCTION);
+    let mut checks = vec![Check::ok(G, "App ID", format!("{}, from the {from} profile", config.app.id))];
 
-    if config.server.url.starts_with("http://") || local_url(&config.server.url) {
+    let local_server = config.server.url.starts_with("http://") || local_url(&config.server.url);
+    if local_server {
         checks.push(Check::fail(G, "server.url", format!("{} is not a production URL", config.server.url)).hint(
             format!("release builds load server.url, so set it to your app's https URL in {}", project.config_file()),
         ));
@@ -1488,7 +1492,7 @@ fn release_checks(project: &Project, config: &Config, platform: Option<Platform>
     }
     let routes = routes(project);
     checks.push(app_paths_check(project, config, routes.as_deref()));
-    if checks[0].status == Status::Ok {
+    if !local_server {
         checks.extend(live_server_checks(project, config, routes.as_deref()));
     }
     // A phone without screens has a `Native screens` check, with a fix.
@@ -1496,13 +1500,17 @@ fn release_checks(project: &Project, config: &Config, platform: Option<Platform>
     checks.extend(sync::config_warnings(project, &with_screens).into_iter().map(|(key, why)| Check::warn(G, key, why)));
 
     if platform.is_none_or(|p| p == Platform::Android) {
-        match crate::commands::build::check_upload_key(config) {
+        match crate::commands::build::check_upload_key(config, profile) {
             Ok(()) => checks.push(Check::ok(G, "Android upload key", format!("~/{}", config.android_key_file()))),
             Err(error) => {
                 let missing =
                     !home().join(config.android_key_file()).exists() && std::env::var_os("ANDROID_KEYSTORE").is_none();
                 let check = from_error("Android upload key", error);
-                checks.push(if missing { check.manual_fix("lairport credentials android create") } else { check });
+                checks.push(if missing {
+                    check.manual_fix(format!("lairport credentials android create{flag}"))
+                } else {
+                    check
+                });
             }
         }
         match crate::commands::submit::play_key(&config.app.id)
@@ -1510,7 +1518,8 @@ fn release_checks(project: &Project, config: &Config, platform: Option<Platform>
         {
             Ok(account) => checks.push(Check::ok(G, "Google Play service account", account.client_email)),
             Err(error) => checks.push(
-                from_error("Google Play service account", error).manual_fix("lairport credentials android setup"),
+                from_error("Google Play service account", error)
+                    .manual_fix(format!("lairport credentials android setup{flag}")),
             ),
         }
         let gradle = project.native_dir().join(lairport_config::ANDROID_GRADLE);
@@ -1633,7 +1642,12 @@ fn print(checks: &[Check]) {
 
 pub fn run(cwd: &Path, args: DoctorArgs) -> Result<u8> {
     let platform = args.platform();
-    let mut results = checks(cwd, platform, args.release);
+    let profile = args.profile.as_deref();
+    // A profile that isn't there is an error, not a report without its checks.
+    if profile.is_some() {
+        Project::find(cwd)?.config_with(profile)?;
+    }
+    let mut results = checks(cwd, platform, args.release, profile);
 
     if args.fix {
         let fixes: Vec<String> = fixes(&results).into_iter().map(str::to_owned).collect();
@@ -1679,7 +1693,7 @@ pub fn run(cwd: &Path, args: DoctorArgs) -> Result<u8> {
             ran.push(serde_json::json!({ "command": fix, "ok": ok }));
         }
         ui::data("fixes", ran);
-        results = checks(cwd, platform, args.release);
+        results = checks(cwd, platform, args.release, profile);
     }
 
     report(&results, !args.fix);

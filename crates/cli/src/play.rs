@@ -20,6 +20,10 @@ use crate::{cloud, http};
 const API_ENV: &str = "LAIRPORT_GOOGLE_API";
 const SCOPE: &str = "https://www.googleapis.com/auth/androidpublisher";
 
+/// The permissions a release needs in Play Console, by the names it gives them.
+pub const TESTING_PERMISSION: &str = "Release to testing tracks";
+pub const PRODUCTION_PERMISSION: &str = "Release to production, exclude devices, and use Play App Signing";
+
 /// How much of a bundle one request sends. Google takes multiples of 256 KiB.
 const PART: u64 = 8 * 1024 * 1024;
 
@@ -418,9 +422,9 @@ fn check(response: Result<Response<String>, ureq::Error>, action: &str) -> Resul
         _ if used => {
             "raise app.build in lairport.toml above the highest version code Google Play has, or pass --build-number, then build again"
         }
-        401 | 403 => {
-            "in Play Console, open Users and permissions in the developer account's menu (not an app's), invite the service account's email, and give it Release to testing tracks for this app"
-        }
+        401 | 403 => &format!(
+            "in Play Console, open Users and permissions in the developer account's menu (not an app's), invite the service account's email, and give it {TESTING_PERMISSION} for this app. The production track also needs {PRODUCTION_PERMISSION}"
+        ),
         404 => "create the app in Play Console with app.id as its package name first; the API cannot create apps",
         // Play's bare FAILED_PRECONDITION gives no reason; on production it's usually missing access.
         400 if message.to_lowercase().contains("precondition check failed") => {

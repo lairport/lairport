@@ -145,7 +145,7 @@ fn cloud(project: &Project, config: &Config, args: &BuildArgs) -> Result<u8> {
     // The prompt may have saved a new server.url, which the build reports to the cloud.
     let config = &project.config()?;
     let track =
-        args.submit.as_ref().map(|to| to.clone().unwrap_or_else(|| crate::commands::submit::play_track(config)));
+        args.submit.as_ref().map(|to| to.clone().unwrap_or_else(|| crate::commands::submit::play_track(&built)));
     crate::cloud::build(
         project,
         config,
@@ -354,7 +354,7 @@ pub fn tauri_build(project: &Project, config: &Config, args: &BuildArgs) -> Resu
     }
 
     if args.release && args.platform == Platform::Android {
-        check_upload_key(config)?;
+        check_upload_key(config, args.profile.as_deref())?;
     }
 
     let mut tauri: Vec<String> = Vec::new();
@@ -732,7 +732,7 @@ fn target_dir(project: &Project) -> Option<PathBuf> {
 /// Fails before a long build when Google Play would reject the bundle for being unsigned. Reads
 /// the upload key the same way the Gradle block `sync` writes does: the key file in the home
 /// directory, overridden by `ANDROID_KEYSTORE` and friends.
-pub(crate) fn check_upload_key(config: &Config) -> Result<()> {
+pub(crate) fn check_upload_key(config: &Config, profile: Option<&str>) -> Result<()> {
     // `HOME`, or `USERPROFILE` on Windows, like the Gradle block's `user.home`.
     let home = std::env::home_dir().unwrap_or_default();
     let key_file = home.join(config.android_key_file());
@@ -762,8 +762,9 @@ pub(crate) fn check_upload_key(config: &Config) -> Result<()> {
         return Err(miette!(
             code = "build::no_upload_key",
             help = format!(
-                "run `lairport credentials android create`, which writes {keystore} and {key_file}. \
-                 In CI, set ANDROID_KEYSTORE, ANDROID_KEYSTORE_PASSWORD, and ANDROID_KEY_ALIAS instead"
+                "run `lairport credentials android create{}`, which writes {keystore} and {key_file}. \
+                 In CI, set ANDROID_KEYSTORE, ANDROID_KEYSTORE_PASSWORD, and ANDROID_KEY_ALIAS instead",
+                crate::commands::credentials::profile_flag(profile)
             ),
             "Android release builds must be signed with an upload key"
         ));
