@@ -1,14 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { HeaderItem, HeaderItems } from '../src/index';
-import { globals, inApp } from './helpers';
+import { fakeReactRoot, fakeVueRoot, globals, inApp } from './helpers';
 
 const android = 'Mozilla/5.0 (Linux; Android 15) Lairport/1.0.0 (android; header; tabs; actions)';
 const drawn = { native: { is_app: true, chrome: { header: true, tabs: true, actions: true } } };
 const browser = { native: { is_app: false } };
 
 /** What Inertia's `usePage()` gives, and the router the package connects to. */
-let page: { props: Record<string, unknown> };
+let page: { url?: string; props: Record<string, unknown> };
 let router: { visit: ReturnType<typeof vi.fn>; reload: ReturnType<typeof vi.fn>; on(event: string, listener: Listener): void };
 let listeners: Record<string, Listener[]>;
 let windowListeners: Record<string, Array<(event: object) => void>>;
@@ -38,38 +38,13 @@ function showPage(persisted: boolean) {
     windowListeners.pageshow.forEach((listener) => listener({ persisted }));
 }
 
-/** The part of a browser's document that React needs to render a text. */
-function fakeRoot() {
-    const fakeNode = (nodeType: number, more: object = {}) => ({ nodeType, addEventListener: () => {}, ...more });
-    const ownerDocument = fakeNode(9, { createTextNode: (nodeValue: string) => fakeNode(3, { nodeValue }) });
-    const children: Array<{ nodeValue?: string }> = [];
-    const insert = (child: object, before?: object) => {
-        const at = before ? children.indexOf(before) : children.length;
-        children.splice(at, 0, child);
-    };
-
-    return fakeNode(1, {
-        tagName: 'DIV',
-        nodeName: 'DIV',
-        namespaceURI: 'http://www.w3.org/1999/xhtml',
-        ownerDocument,
-        children,
-        appendChild: insert,
-        insertBefore: insert,
-        removeChild: (child: object) => children.splice(children.indexOf(child), 1),
-        set textContent(_: string) {
-            children.length = 0;
-        },
-    }) as unknown as Element & { children: Array<{ nodeValue: string }> };
-}
-
 async function withReact(): Promise<Rendered> {
     vi.doMock('@inertiajs/react', () => ({ router, usePage: () => page }));
     const { NativeHeader } = await import('../src/react');
     const { act, createElement, StrictMode } = await import('react');
     const { createRoot } = await import('react-dom/client');
     globals.IS_REACT_ACT_ENVIRONMENT = true;
-    const container = fakeRoot();
+    const container = fakeReactRoot();
     const root = createRoot(container);
 
     return {
@@ -84,35 +59,12 @@ async function withVue(): Promise<Rendered> {
     const { NativeHeader } = await import('../src/vue');
     const { createRenderer, h, nextTick, reactive, shallowRef } = await import('vue');
     page = reactive(page);
-    interface Node {
-        text: string;
-        children: Node[];
-        parent?: Node;
-    }
-    const node = (text = ''): Node => ({ text, children: [] });
-    const remove = (child: Node) => void child.parent?.children.splice(child.parent.children.indexOf(child), 1);
-    const { render } = createRenderer<Node, Node>({
-        createElement: () => node(),
-        createText: node,
-        createComment: () => node(),
-        setText: (target, text) => void (target.text = text),
-        setElementText: (target, text) => void (target.text = text),
-        patchProp: () => {},
-        insert(child, parent, anchor) {
-            child.parent = parent;
-            parent.children.splice(anchor ? parent.children.indexOf(anchor) : parent.children.length, 0, child);
-        },
-        remove,
-        parentNode: ({ parent }) => parent ?? null,
-        nextSibling: (child) => child.parent?.children[child.parent.children.indexOf(child) + 1] ?? null,
-    });
+    const { render, root, text } = fakeVueRoot(createRenderer);
     const headers = shallowRef<HeaderItems[]>([]);
-    const root = node();
     render(h({ render: () => headers.value.map((items, key) => h(NativeHeader, { key, ...items }, () => 'Fallback')) }), root);
-    const text = (from: Node): string => from.text + from.children.map(text).join('');
 
     return {
-        text: () => text(root),
+        text,
         async render(...items) {
             headers.value = items;
             await nextTick();
@@ -343,6 +295,20 @@ describe('<NativeHeader> on the server', () => {
         expect(rendered.replace(/<!--.*?-->/g, '')).toBe(html);
         expect(invoke).not.toHaveBeenCalled();
     });
+});
+
+it('waits in React for the new page to render, when Inertia navigates before', async () => {
+    page.url = '/notes/1';
+    const { render } = await withReact();
+    await render({ actions: [{ label: 'Save' }] });
+    const count = sent().length;
+    navigate('/notes/2');
+    expect(sent()).toHaveLength(count);
+
+    page = { url: '/notes/2', props: drawn };
+    await render({ actions: [{ label: 'Print' }] });
+    expect(sent()).toHaveLength(count + 1);
+    expect(last()).toMatchObject({ url: 'https://acme.com/notes/2', actions: [{ label: 'Print' }] });
 });
 
 it('follows a change inside the items in Vue', async () => {

@@ -60,3 +60,59 @@ export function fakePage(): FakeElement[] {
 
     return body;
 }
+
+/** The part of a browser's document that React needs to render a text. */
+export function fakeReactRoot() {
+    const fakeNode = (nodeType: number, more: object = {}) => ({ nodeType, addEventListener: () => {}, ...more });
+    const ownerDocument = fakeNode(9, { createTextNode: (nodeValue: string) => fakeNode(3, { nodeValue }) });
+    const children: Array<{ nodeValue?: string }> = [];
+    const insert = (child: object, before?: object) => {
+        const at = before ? children.indexOf(before) : children.length;
+        children.splice(at, 0, child);
+    };
+
+    return fakeNode(1, {
+        tagName: 'DIV',
+        nodeName: 'DIV',
+        namespaceURI: 'http://www.w3.org/1999/xhtml',
+        ownerDocument,
+        children,
+        appendChild: insert,
+        insertBefore: insert,
+        removeChild: (child: object) => children.splice(children.indexOf(child), 1),
+        set textContent(_: string) {
+            children.length = 0;
+        },
+    }) as unknown as Element & { children: Array<{ nodeValue: string }> };
+}
+
+interface VueNode {
+    text: string;
+    children: VueNode[];
+    parent?: VueNode;
+}
+
+/** A renderer for Vue that needs no document, with the element it renders into. */
+export function fakeVueRoot(createRenderer: (typeof import('vue'))['createRenderer']) {
+    const node = (text = ''): VueNode => ({ text, children: [] });
+    const remove = (child: VueNode) => void child.parent?.children.splice(child.parent.children.indexOf(child), 1);
+    const { render } = createRenderer<VueNode, VueNode>({
+        createElement: () => node(),
+        createText: node,
+        createComment: () => node(),
+        setText: (target, text) => void (target.text = text),
+        setElementText: (target, text) => void (target.text = text),
+        patchProp: () => {},
+        insert(child, parent, anchor) {
+            child.parent = parent;
+            parent.children.splice(anchor ? parent.children.indexOf(anchor) : parent.children.length, 0, child);
+        },
+        remove,
+        parentNode: ({ parent }) => parent ?? null,
+        nextSibling: (child) => child.parent?.children[child.parent.children.indexOf(child) + 1] ?? null,
+    });
+    const root = node();
+    const text = (from: VueNode): string => from.text + from.children.map(text).join('');
+
+    return { render, root, text: () => text(root) };
+}

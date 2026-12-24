@@ -69,12 +69,13 @@ export function WebOnly({ children }: { children?: ReactNode }): ReactNode {
  */
 export function NativeHeader({ actions, menu, children }: HeaderItems & { children?: ReactNode }): ReactNode {
     const drawn = useNativeChrome().actions;
+    const { url } = usePage();
     const [header] = useState(headerButtons);
 
     // After every render, because `onClick` is often a new function. The app hears only of changes.
     useEffect(() => {
         if (drawn) {
-            header.show({ actions, menu });
+            header.show({ actions, menu }, url);
         } else {
             header.remove();
         }

@@ -3770,6 +3770,13 @@ function historyPage(): InertiaPage | undefined {
     return page?.props ? (page as InertiaPage) : undefined;
 }
 
+/** Whether Back or Forward loaded this page in full, so Inertia took its page object from the history. */
+function loadedByGoingBack(): boolean {
+    const [load] = window.performance?.getEntriesByType?.('navigation') ?? [];
+
+    return (load as PerformanceNavigationTiming | undefined)?.type === 'back_forward';
+}
+
 /**
  * Settles the owner on a loaded page that got no page object, because the router was connected after
  * Inertia's first page event, or Inertia is slow to start. When the page objects at hand don't agree
@@ -6472,7 +6479,10 @@ interface FormFile {
 /** The most that the files of one native form may hold: 10 MB. Larger ones would stall the page. */
 const LARGEST_FORM_FILES = 10 * 1024 * 1024;
 
-/** The options native screens use for a visit. Inertia 3 has them all, and Inertia 2 ignores those it lacks. */
+/**
+ * The options native screens use for a visit. Inertia 3 has them all, and Inertia 2 ignores those it
+ * lacks. `screenRouter()` calls `onHttpException` and `onNetworkError` for it.
+ */
 interface InertiaVisitOptions {
     method?: FormMethod;
     data?: Record<string, FormValue | File>;
@@ -6486,12 +6496,15 @@ interface InertiaVisitOptions {
     headers?: Record<string, string>;
     forceFormData?: boolean;
     onCancelToken?: (token: { cancel(): void }) => void;
-    onStart?: () => void;
+    onStart?: (visit: InertiaVisit) => void;
     onProgress?: (progress?: { percentage?: number }) => void;
     onSuccess?: () => void;
     onError?: () => void;
     onFinish?: () => void;
-    /** For each answer of 400 or more, also an Inertia page. `false` leaves the page as it is. */
+    /**
+     * For each answer of 400 or more. `false` leaves the page as it is. Inertia 2 opens an answer that
+     * is an Inertia page, whatever its status, so there it isn't called for one.
+     */
     onHttpException?: (response: InertiaResponse) => false | void;
     /** When no answer came. `false` stops Inertia's own `networkError` event. */
     onNetworkError?: (error: Error) => false | void;
@@ -6501,6 +6514,14 @@ interface InertiaVisitOptions {
 interface InertiaResponse {
     status: number;
     headers: Record<string, string>;
+    /** Only in Inertia 2, which sends its requests with Axios. */
+    config?: SentRequest;
+}
+
+/** The parts of an Axios request that tell which visit sent it. */
+interface SentRequest {
+    method?: string;
+    url?: string;
 }
 
 /** The parts of Inertia's router that the app's tab bar, sheets, and native screens use. */
@@ -6511,7 +6532,9 @@ interface InertiaRouter {
     on(event: 'start' | 'finish', callback: (event: CustomEvent<{ visit: InertiaVisit }>) => void): unknown;
     on(event: 'clientVisit', callback: () => void): unknown;
     on(event: 'networkError', callback: (event: CustomEvent<{ error: unknown }>) => void): unknown;
-    on(event: 'exception', callback: (event: CustomEvent<{ exception: unknown }>) => void): unknown;
+    on(event: 'exception', callback: (event: CustomEvent<{ exception: Error & { config?: SentRequest } }>) => void): unknown;
+    on(event: 'invalid', callback: (event: CustomEvent<{ response: InertiaResponse }>) => void): unknown;
+    on(event: 'beforeUpdate', callback: (event: CustomEvent<{ page: InertiaPage }>) => void): unknown;
     on(event: 'navigate', callback: (event: CustomEvent<{ page: InertiaPage; type?: string }>) => void): unknown;
     on(event: 'success', callback: (event: CustomEvent<{ page: InertiaPage; visitId?: string }>) => void): unknown;
     on(event: 'error', callback: (event: CustomEvent<{ errors: Record<string, unknown>; page?: InertiaPage; visitId?: string }>) => void): unknown;
@@ -6540,6 +6563,7 @@ interface PendingVisit {
 interface InertiaVisit {
     /** Older Inertia versions have none. */
     id?: string;
+    url: URL;
     method: string;
     only?: string[];
     except?: string[];
@@ -6562,6 +6586,8 @@ interface RouterWindow {
 
 /** The items of one mounted `<NativeHeader>`, with the ID that each keeps while its label stays. */
 interface MountedHeader extends Required<HeaderItems> {
+    /** The URL of the page it was rendered for, when it's known. */
+    page?: string;
     ids: Map<string, string>;
 }
 
@@ -6608,14 +6634,14 @@ function sendHeaderItems(again = false): void {
 
 /**
  * The part of `<NativeHeader>` that React and Vue share: `show` puts the page's items in the app's
- * native header, and `remove` takes them out.
+ * native header, and `remove` takes them out. `page` is the URL of the page they were rendered for.
  */
-export function headerButtons(): { show(items: HeaderItems): void; remove(): void } {
+export function headerButtons(): { show(items: HeaderItems, page?: string): void; remove(): void } {
     const header: MountedHeader = { actions: [], menu: [], ids: new Map() };
 
     return {
-        show({ actions = [], menu = [] }) {
-            Object.assign(header, { actions, menu });
+        show({ actions = [], menu = [] }, page) {
+            Object.assign(header, { actions, menu, page });
 
             if (!headers.includes(header)) {
                 headers.push(header);
@@ -6656,6 +6682,52 @@ function tellFailure(visit: string, status: number, reason?: 'expired'): void {
     }
 
     tellApp('plugin:lairport|visit_failed', { status, ...(reason && { reason }) });
+}
+
+/**
+ * Inertia's router for the visits of native screens. Inertia 2 has no `onHttpException` and
+ * `onNetworkError`, only an event for every visit of the page, so this finds the visit that sent
+ * the request. Inertia 3 calls both itself and fires neither event.
+ */
+function screenRouter(router: InertiaRouter): Pick<InertiaRouter, 'visit' | 'reload'> {
+    const running = new Map<InertiaVisit, InertiaVisitOptions>();
+    const tracked = (options: InertiaVisitOptions): InertiaVisitOptions => {
+        let started: InertiaVisit | undefined;
+
+        return {
+            ...options,
+            onStart: (visit) => {
+                started = visit;
+                running.set(visit, options);
+                options.onStart?.(visit);
+            },
+            onFinish: () => {
+                running.delete(started!);
+                options.onFinish?.();
+            },
+        };
+    };
+    const optionsOf = (request?: SentRequest) =>
+        [...running].find(([{ method, url }]) => request?.method === method && request.url === url.href.split('#')[0])?.[1];
+    router.on('invalid', (event) => {
+        const { response } = event.detail;
+
+        if (optionsOf(response.config)?.onHttpException?.(response) === false) {
+            event.preventDefault();
+        }
+    });
+    router.on('exception', (event) => {
+        const { exception } = event.detail;
+
+        if (optionsOf(exception?.config)?.onNetworkError?.(exception) === false) {
+            event.preventDefault();
+        }
+    });
+
+    return {
+        visit: (url, options = {}) => router.visit(url, tracked(options)),
+        reload: (options = {}) => router.reload(tracked(options)),
+    };
 }
 
 /** Keeps the native screen, and what was typed into it, when `visit` fails. */
@@ -6701,7 +6773,7 @@ function formFile({ name, type, data }: FormFile): File {
 }
 
 /** Sends the forms of native screens, one at a time. */
-function formSender(router: InertiaRouter): NonNullable<RouterWindow['__lairportPost']> {
+function formSender(router: InertiaRouter, screen: Pick<InertiaRouter, 'visit' | 'reload'>): NonNullable<RouterWindow['__lairportPost']> {
     let running = false;
     // The last form until a page arrives. Sent again after a lost connection, it keeps its key, so
     // `lairport::idempotent` can tell that it's the same one.
@@ -6740,7 +6812,7 @@ function formSender(router: InertiaRouter): NonNullable<RouterWindow['__lairport
             tellProgress('form', false);
         };
 
-        router.visit(url, {
+        screen.visit(url, {
             // The server reads files only from a POST, and looks for `_method` in its first field.
             ...(uploads.length > 0
                 ? { method: 'post', data: { ...(method !== 'post' && { _method: method }), ...data, ...Object.fromEntries(uploads) }, forceFormData: true }
@@ -6783,7 +6855,7 @@ function formSender(router: InertiaRouter): NonNullable<RouterWindow['__lairport
                     finish();
                     tellFailure(visit, status, 'expired');
                 };
-                router.reload({
+                screen.reload({
                     onStart: () => {
                         reloading = true;
                     },
@@ -6811,6 +6883,9 @@ function formSender(router: InertiaRouter): NonNullable<RouterWindow['__lairport
  * its visits and forms through the router, so the session, redirects, and validation errors work
  * as they do for the page. `@lairport/core/react` and `@lairport/core/vue` call it; without it, a
  * tab tap loads the page in full.
+ *
+ * It works with Inertia 2 and 3. Inertia 2 opens every Inertia page the server answers with, so there
+ * your app's own error page takes the place of a native screen whose form or reload failed.
  */
 export function connectRouter(router: InertiaRouter): void {
     if (typeof window === 'undefined') {
@@ -6819,6 +6894,7 @@ export function connectRouter(router: InertiaRouter): void {
 
     routerConnected = true;
     const shell = window as unknown as RouterWindow;
+    const screen = screenRouter(router);
     // Native screens and the tab bar of a web page both visit through here. A web page has Inertia's
     // own progress bar and error dialog, so the app hears only about the visits of a screen.
     // The tab bar gives no options, and a tab switch is no step forward, so it doesn't move the page.
@@ -6826,7 +6902,7 @@ export function connectRouter(router: InertiaRouter): void {
     shell.__lairportVisit = (url, options) => {
         let told = false;
         switchingTab = options === undefined;
-        router.visit(url, {
+        screen.visit(url, {
             ...options,
             onStart: () => {
                 told = screenShown();
@@ -6851,13 +6927,13 @@ export function connectRouter(router: InertiaRouter): void {
         });
         switchingTab = false;
     };
-    shell.__lairportPost = formSender(router);
+    shell.__lairportPost = formSender(router, screen);
     // A native screen's pull to refresh asks for the page's props again, keeping its state. A list
     // starts again from its first page, which Inertia would otherwise add to the rows it has.
     shell.__lairportReload = (only = []) => {
         const { scrollProps = {} } = (shell.__lairportPage ?? {}) as Partial<InertiaPage>;
         const reset = only.filter((prop) => prop in scrollProps);
-        router.reload({ ...(only.length > 0 && { only }), ...(reset.length > 0 && { reset }), ...keepScreen('The reload of the page') });
+        screen.reload({ ...(only.length > 0 && { only }), ...(reset.length > 0 && { reset }), ...keepScreen('The reload of the page') });
     };
     // Adds the next page of a list to its rows, as Inertia's `<InfiniteScroll>` does.
     let loadingMore: { prop: string; nextPage: unknown; cancel(): void } | undefined;
@@ -6868,7 +6944,7 @@ export function connectRouter(router: InertiaRouter): void {
             return;
         }
 
-        router.reload({
+        screen.reload({
             data: { [scroll.pageName]: scroll.nextPage },
             only: [prop],
             preserveUrl: true,
@@ -6915,8 +6991,8 @@ export function connectRouter(router: InertiaRouter): void {
     // The page object before the one in `__lairportPage`.
     let pageBefore: InertiaPage | undefined;
     // `navigate` is each new page, `success` also a form that comes back to the same URL, and
-    // `error` a form that comes back with validation errors, which only Inertia 3 sends with the
-    // page. The app reads the page object itself only for a native screen.
+    // `error` a form that comes back with validation errors, which Inertia 2 sends without the page.
+    // The app reads the page object itself only for a native screen.
     // A page whose shared `auth.user` is empty, such as after logging out, also has the app
     // forget the native pages it kept for offline, which show the last user's data. Guests see such
     // pages all the time, so `userChanged` says once that a user left or another took over.
@@ -6936,17 +7012,23 @@ export function connectRouter(router: InertiaRouter): void {
         }
 
         tellApp('plugin:lairport|page', { signedOut: sharedUser(page) === null, userChanged });
-        // `navigate` is not fired for a visit with `replace`.
-        sendHeaderItems();
+        // `navigate` is not fired for a visit with `replace`. Before 2.2.19, Inertia for React fires it
+        // while the last page still shows, and then the items go out when the new one has rendered.
+        const rendered = headers.at(-1)?.page;
+
+        if (rendered === undefined || rendered.split('#')[0] === page.url.split('#')[0]) {
+            sendHeaderItems();
+        }
     };
-    // The visits that run now, for the props they ask for.
-    const visits = new Map<string | undefined, InertiaVisit>();
+    // The visits that run now, by their ID. Inertia 2 gives them none, and doesn't say which one an
+    // answer belongs to.
+    const visits = new Map<string | InertiaVisit, InertiaVisit>();
     // Reads the user from an answer, unless it's a partial one that left the user out. Inertia fills
     // such a page up with the props it had, which after going back can name a user who has left.
     const readAnswer = (page: InertiaPage, visitId?: string) => {
-        const { only = [], except = [] } = visits.get(visitId) ?? {};
         const names = (props: string[]) => props.some((prop) => ['auth', 'auth.user', 'auth.user.id'].includes(prop));
-        const asked = only.length > 0 ? names(only) && !names(except) : !names(except);
+        const asksUser = ({ only = [], except = [] }: InertiaVisit) => (only.length === 0 || names(only)) && !names(except);
+        const asked = [...visits].every(([key, visit]) => (visitId !== undefined && key !== visitId) || asksUser(visit));
 
         // The server can still send the user, such as with the login page after the session ended.
         const last = page === shell.__lairportPage ? pageBefore : (shell.__lairportPage as InertiaPage | undefined);
@@ -6955,7 +7037,9 @@ export function connectRouter(router: InertiaRouter): void {
         return (asked || sent) && readPageUser(sharedUser(page));
     };
     router.on('navigate', (event) => {
-        const { page, type } = event.detail;
+        const { page } = event.detail;
+        // Inertia 2 gives no type.
+        const { type = loadedByGoingBack() ? 'history' : undefined } = event.detail;
         let userChanged = false;
 
         // Going back shows an old page object, which can name a user who has left. So only the first
@@ -6976,19 +7060,34 @@ export function connectRouter(router: InertiaRouter): void {
             sendHeaderItems(true);
         }
     });
-    // The forms that no page object has answered yet. Older Inertia versions don't name the visit.
-    const unanswered = new Set<string | undefined>();
-    const answered = (visitId?: string) => (visitId === undefined ? unanswered.clear() : unanswered.delete(visitId));
+    // The page of the answer that is about to show, which the `error` event of Inertia 2 lacks.
+    let arriving: InertiaPage | undefined;
+    router.on('beforeUpdate', (event) => {
+        arriving = event.detail.page;
+    });
+    // The forms that no page object has answered yet. When Inertia 2 answers one of several visits, a
+    // form still counts as unanswered, so offline requests wait for one more page.
+    const unanswered = new Set<string | InertiaVisit>();
+    const answered = (visitId?: string) => {
+        arriving = undefined;
+
+        if (visitId !== undefined) {
+            unanswered.delete(visitId);
+        } else if (visits.size <= 1) {
+            unanswered.clear();
+        }
+    };
     router.on('success', (event) => {
         const { page, visitId } = event.detail;
         answered(visitId);
         changed(page, readAnswer(page, visitId));
     });
     router.on('error', (event) => {
+        const answer = event.detail.page ?? arriving;
         answered(event.detail.visitId);
-        const userChanged = event.detail.page !== undefined && readAnswer(event.detail.page, event.detail.visitId);
+        const userChanged = answer !== undefined && readAnswer(answer, event.detail.visitId);
         const last = shell.__lairportPage as InertiaPage | undefined;
-        const page = event.detail.page ?? (last && { ...last, props: { ...last.props, errors: event.detail.errors } });
+        const page = answer ?? (last && { ...last, props: { ...last.props, errors: event.detail.errors } });
         if (page) {
             changed(page, userChanged);
         }
@@ -6997,26 +7096,27 @@ export function connectRouter(router: InertiaRouter): void {
     // requests wait for it. After a form that brought no page object, such as one that was cut off
     // or answered with `Inertia::location`, only the next page says who is signed in.
     router.on('start', (event) => {
-        const { id, method } = event.detail.visit;
-        visits.set(id, event.detail.visit);
+        const { visit } = event.detail;
+        visits.set(visit.id ?? visit, visit);
 
-        if (method !== 'get') {
+        if (visit.method !== 'get') {
             loginsRunning++;
-            unanswered.add(id);
+            unanswered.add(visit.id ?? visit);
         }
     });
     router.on('networkError', (event) => noteLostVisit(event.detail.error));
     // The name of the same event in Inertia 2.
     router.on('exception', (event) => noteLostVisit(event.detail.exception));
     router.on('finish', (event) => {
-        const { id, method, cancelled, interrupted } = event.detail.visit;
+        const { visit } = event.detail;
+        const { method, cancelled, interrupted } = visit;
         const lost = visitLost;
         visitLost = false;
-        visits.delete(id);
+        visits.delete(visit.id ?? visit);
 
         if (method !== 'get') {
             loginsRunning = Math.max(0, loginsRunning - 1);
-            const noPage = unanswered.delete(id) && !lost;
+            const noPage = unanswered.delete(visit.id ?? visit) && !lost;
             awaitingUser ||= noPage || Boolean(cancelled || interrupted);
             resumeSync();
         }
