@@ -124,10 +124,11 @@ class KeyboardPlugin: Plugin {
   // WKWebView asks its text view for the bar of arrows and Done above the keyboard. To hide it,
   // the text view becomes a subclass whose inputAccessoryView is nil; to show it, its class again.
   private func showAccessoryBar(_ visible: Bool) {
+    // By its class or one made from it, since a hidden bar leaves the text view in the subclass.
     guard
-      let content = webView?.scrollView.subviews.first(where: {
-        String(describing: type(of: $0)).hasPrefix("WKContent")
-      }), let current = object_getClass(content)
+      let contentView = NSClassFromString("WKContentView"),
+      let content = webView?.scrollView.subviews.first(where: { $0.isKind(of: contentView) }),
+      let current = object_getClass(content)
     else { return }
     let name = "LairportNoAccessoryBar"
 
