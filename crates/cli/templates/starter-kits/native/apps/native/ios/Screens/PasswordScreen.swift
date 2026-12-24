@@ -1,10 +1,10 @@
 import SwiftUI
 
-/// The password settings page, drawn natively. It sends PUT through `_method`, wrong passwords
-/// come back as `props["errors"]`, and the fields clear once the server says "Password updated.".
+/// The password settings page, drawn natively. It sends PUT through `_method`, a wrong password
+/// shows under its field, and the fields clear once the server says "Password updated.".
 struct PasswordScreen: View {
-    let props: [String: Any]
-    let navigator: NativeNavigator
+    let props: StatusProps
+    @ObservedObject var navigator: NativeNavigator
 
     @State private var current = ""
     @State private var password = ""
@@ -12,36 +12,25 @@ struct PasswordScreen: View {
 
     var body: some View {
         Form {
-            if let status = props.text("status") {
-                Section {
-                    Label(status, systemImage: "checkmark.circle").foregroundStyle(.green)
-                }
-            }
+            StatusMessage(status: props.status)
 
             Section {
-                SecureField("Current password", text: $current)
-                    .textContentType(.password)
-                FieldError(props, "current_password")
+                FormField(navigator, "current_password", "Current password", $current, .password)
+                FormField(navigator, "password", "New password", $password, .newPassword)
+                FormField(navigator, "password_confirmation", "Confirm password", $confirmation, .newPassword)
 
-                SecureField("New password", text: $password)
-                    .textContentType(.newPassword)
-                FieldError(props, "password")
-
-                SecureField("Confirm password", text: $confirmation)
-                    .textContentType(.newPassword)
-
-                Button("Save password") {
+                SubmitButton(navigator, "Save password", enabled: !current.isEmpty && !password.isEmpty) {
                     navigator.post("/settings/password", [
                         "_method": "put", "current_password": current, "password": password, "password_confirmation": confirmation,
                     ])
                 }
-                .disabled(current.isEmpty || password.isEmpty)
+                FormErrors(navigator, shown: ["current_password", "password", "password_confirmation"])
             } header: {
                 Text("Update password")
             }
         }
         // The same screen gets the page again after the form, so it reacts to the new props.
-        .onChange(of: props.text("status")) { status in
+        .onChange(of: props.status) { status in
             if status != nil {
                 current = ""
                 password = ""

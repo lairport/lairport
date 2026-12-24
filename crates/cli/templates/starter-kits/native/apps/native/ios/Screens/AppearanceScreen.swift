@@ -3,12 +3,12 @@ import SwiftUI
 /// The appearance settings page, drawn natively. The setting lives in the app rather than on the
 /// server, so the screen reads and changes it through the navigator, and the web pages follow it.
 struct AppearanceScreen: View {
-    let props: [String: Any]
-    let navigator: NativeNavigator
+    let props: StatusProps
+    @ObservedObject var navigator: NativeNavigator
 
     @State private var theme: String
 
-    init(props: [String: Any], navigator: NativeNavigator) {
+    init(props: StatusProps, navigator: NativeNavigator) {
         self.props = props
         self.navigator = navigator
         _theme = State(initialValue: navigator.theme())
@@ -16,6 +16,8 @@ struct AppearanceScreen: View {
 
     var body: some View {
         Form {
+            StatusMessage(status: props.status)
+
             Section {
                 Picker("Appearance", selection: $theme) {
                     Text("Light").tag("light")

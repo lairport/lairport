@@ -1,10 +1,10 @@
 import SwiftUI
 
 /// The register page, drawn natively. It posts to `/register` like the web form, so a taken email
-/// comes back as `props["errors"]`, and the redirect opens the dashboard.
+/// shows under its field, and the redirect opens the dashboard.
 struct RegisterScreen: View {
-    let props: [String: Any]
-    let navigator: NativeNavigator
+    let props: StatusProps
+    @ObservedObject var navigator: NativeNavigator
 
     @State private var name = ""
     @State private var email = ""
@@ -13,35 +13,24 @@ struct RegisterScreen: View {
 
     var body: some View {
         Form {
+            StatusMessage(status: props.status)
+
             Section {
-                TextField("Name", text: $name)
-                    .textContentType(.name)
-                FieldError(props, "name")
-
-                TextField("Email address", text: $email)
-                    .textContentType(.username)
-                    .keyboardType(.emailAddress)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                FieldError(props, "email")
-
-                SecureField("Password", text: $password)
-                    .textContentType(.newPassword)
-                FieldError(props, "password")
-
-                SecureField("Confirm password", text: $confirmation)
-                    .textContentType(.newPassword)
+                FormField(navigator, "name", "Name", $name, .name)
+                FormField(navigator, "email", "Email address", $email, .username)
+                FormField(navigator, "password", "Password", $password, .newPassword)
+                FormField(navigator, "password_confirmation", "Confirm password", $confirmation, .newPassword)
             } header: {
                 Text("Create an account")
             }
 
             Section {
-                Button("Create account") {
+                SubmitButton(navigator, "Create account", enabled: !name.isEmpty && !email.isEmpty && !password.isEmpty) {
                     navigator.post("/register", [
                         "name": name, "email": email, "password": password, "password_confirmation": confirmation,
                     ])
                 }
-                .disabled(name.isEmpty || email.isEmpty || password.isEmpty)
+                FormErrors(navigator, shown: ["name", "email", "password", "password_confirmation"])
             }
 
             Section {

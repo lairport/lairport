@@ -4,55 +4,42 @@ import SwiftUI
 /// `auth.user` prop, the save sends PATCH through `_method`, and the server's "Profile saved."
 /// comes back as the `status` prop.
 struct ProfileScreen: View {
-    let props: [String: Any]
-    let navigator: NativeNavigator
+    let props: AccountProps
+    @ObservedObject var navigator: NativeNavigator
 
     @State private var name: String
     @State private var email: String
     @State private var password = ""
     @State private var confirmingDelete = false
 
-    init(props: [String: Any], navigator: NativeNavigator) {
+    init(props: AccountProps, navigator: NativeNavigator) {
         self.props = props
         self.navigator = navigator
-        _name = State(initialValue: props.text("auth", "user", "name") ?? "")
-        _email = State(initialValue: props.text("auth", "user", "email") ?? "")
+        _name = State(initialValue: props.auth.user.name)
+        _email = State(initialValue: props.auth.user.email)
     }
 
     var body: some View {
         Form {
-            if let status = props.text("status") {
-                Section {
-                    Label(status, systemImage: "checkmark.circle").foregroundStyle(.green)
-                }
-            }
+            StatusMessage(status: props.status)
 
             Section {
-                TextField("Name", text: $name)
-                    .textContentType(.name)
-                FieldError(props, "name")
-
-                TextField("Email address", text: $email)
-                    .textContentType(.username)
-                    .keyboardType(.emailAddress)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                FieldError(props, "email")
-
-                Button("Save") {
+                FormField(navigator, "name", "Name", $name, .name)
+                FormField(navigator, "email", "Email address", $email, .username)
+                SubmitButton(navigator, "Save") {
                     navigator.post("/settings/profile", ["_method": "patch", "name": name, "email": email])
                 }
+                FormErrors(navigator, shown: ["name", "email", "password"])
             } header: {
                 Text("Profile")
-            } footer: {
-                if props.text("auth", "user", "email_verified_at") == nil {
-                    Text("Your email address is unverified.")
-                }
             }
 
-            if props.text("auth", "user", "email_verified_at") == nil {
+            if props.auth.user.email_verified_at == nil {
                 Section {
-                    Button("Resend the verification email") { navigator.post("/verify-email", [:]) }
+                    Button("Resend the verification email") { navigator.post("/verify-email") }
+                        .disabled(navigator.processing)
+                } footer: {
+                    Text("Your email address is unverified.")
                 }
             }
 
@@ -62,12 +49,9 @@ struct ProfileScreen: View {
             }
 
             Section {
-                SecureField("Password", text: $password)
-                    .textContentType(.password)
-                FieldError(props, "password")
-
+                FormField(navigator, "password", "Password", $password, .password)
                 Button("Delete account", role: .destructive) { confirmingDelete = true }
-                    .disabled(password.isEmpty)
+                    .disabled(password.isEmpty || navigator.processing)
             } header: {
                 Text("Delete account")
             } footer: {
