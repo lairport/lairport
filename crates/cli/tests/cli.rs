@@ -6,6 +6,7 @@ use std::sync::LazyLock;
 use assert_cmd::Command;
 use predicates::prelude::*;
 use tempfile::TempDir;
+use yaml_rust2::YamlLoader;
 
 /// A minimal Laravel Rust app: the files the CLI reads from a real skeleton.
 fn laravel_app() -> TempDir {
@@ -150,6 +151,7 @@ fn init_scaffolds_the_workspace_and_generates_native_files() {
         ".agents/skills/building-native-apps/SKILL.md",
         ".claude/skills/building-native-apps/SKILL.md",
         ".github/workflows/lairport.yml",
+        ".github/workflows/lairport-android.yml",
         "apps/native/ios/LairportPlugin.swift",
     ] {
         assert!(root.join(file).exists(), "{file} was not created");
@@ -165,6 +167,64 @@ fn init_scaffolds_the_workspace_and_generates_native_files() {
         .assert()
         .code(1)
         .stderr(predicate::str::contains("already has lairport.toml"));
+}
+
+#[test]
+fn init_workflows_give_the_token_to_one_step() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    for (file, job, last) in [
+        ("lairport.yml", "native", "cd apps/native && cargo check"),
+        ("lairport-android.yml", "build", "lairport build ${{ matrix.build }}"),
+    ] {
+        let text = std::fs::read_to_string(root.join(".github/workflows").join(file)).unwrap();
+        let workflow = &YamlLoader::load_from_str(&text).unwrap()[0];
+        let steps = workflow["jobs"][job]["steps"].as_vec().unwrap();
+        assert_eq!(steps.last().unwrap()["run"].as_str(), Some(last), "{file}");
+
+        assert_eq!(text.matches("LAIRPORT_CLOUD_TOKEN:").count(), 1, "{file}");
+        let download = steps.iter().find(|step| step["name"].as_str() == Some("Download crates")).unwrap();
+        assert!(!download["env"]["LAIRPORT_CLOUD_TOKEN"].is_badvalue(), "{file}");
+    }
+
+    // The developer's own version stays.
+    let android = root.join(".github/workflows/lairport-android.yml");
+    std::fs::write(&android, "name: Mine\n").unwrap();
+    init_with(root, &["--force"]).success();
+    assert_eq!(std::fs::read_to_string(&android).unwrap(), "name: Mine\n");
+}
+
+#[test]
+fn init_refuses_a_package_named_native_before_it_writes() {
+    let app = laravel_app();
+    let root = app.path();
+    let cargo = std::fs::read_to_string(root.join("Cargo.toml")).unwrap();
+    let named = cargo.replacen("name = \"acme-app\"", "name = \"native\"", 1);
+    assert_ne!(named, cargo);
+    std::fs::write(root.join("Cargo.toml"), named).unwrap();
+    let before = snapshot(root, &["."]);
+    init_with(root, &[])
+        .code(1)
+        .stderr(predicate::str::contains("init::package_named_native"))
+        .stderr(predicate::str::contains("rename it in Cargo.toml, such as to `name = \"native-app\"`"));
+    assert!(snapshot(root, &["."]) == before);
+}
+
+#[test]
+fn init_warns_about_a_new_id_that_ends_in_app() {
+    let warning = "`com.acme.app` ends in `.app`, as macOS apps do";
+    let app = laravel_app();
+    let root = app.path();
+    init_with(root, &["--id", "com.acme.app"])
+        .success()
+        .stderr(predicate::str::contains(warning))
+        .stderr(predicate::str::contains("such as to `com.acme.mobile`"));
+    // The app may be in a store with the ID it has.
+    init_with(root, &["--force"]).success().stderr(predicate::str::contains(warning).not());
+    init_with(root, &["--force", "--id", "com.acme.receipts"])
+        .success()
+        .stderr(predicate::str::contains("ends in `.app`").not());
 }
 
 #[test]
@@ -318,6 +378,9 @@ fn init_rejects_an_invalid_flag_value_with_the_fix() {
         .assert()
         .code(1)
         .stderr(predicate::str::contains("try `com.example.endobaddie`"));
+    cli(app.path()).args(["init", "--yes", "--no-install", "--id", "com.new.app"]).assert().code(1).stderr(
+        predicate::str::contains("`new` is a Java keyword, which Android rejects in app IDs; try `com.newapp.app`"),
+    );
     assert!(!app.path().join("lairport.toml").exists());
 }
 
@@ -9387,6 +9450,8 @@ fn init_keeps_an_existing_shared_crate() {
         .stderr(predicate::str::contains("`crates/shared` is already in this project. Lairport keeps it."));
     assert!(snapshot(root, &["crates"]) == before);
     assert!(std::fs::read_to_string(root.join("Cargo.toml")).unwrap().contains("\"crates/shared\""));
+    let workflow = std::fs::read_to_string(root.join(".github/workflows/lairport.yml")).unwrap();
+    assert!(workflow.contains("run: cargo test -p acme-shared\n"), "{workflow}");
 
     init_with(root, &["--force"]).success();
     assert!(snapshot(root, &["crates"]) == before, "--force keeps it too");

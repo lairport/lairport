@@ -694,7 +694,7 @@ pub struct InitArgs {
     #[arg(long)]
     pub name: Option<String>,
 
-    /// The bundle ID and Android application ID, such as com.acme.app.
+    /// The bundle ID and Android application ID, such as com.acme.receipts.
     #[arg(long)]
     pub id: Option<String>,
 

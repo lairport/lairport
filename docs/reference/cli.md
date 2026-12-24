@@ -132,7 +132,7 @@ Writes lairport.toml, the Tauri v2 shell in apps/native, and the crates/shared c
 ###### **Options:**
 
 * `--name <NAME>` — The app's name, shown under its icon
-* `--id <ID>` — The bundle ID and Android application ID, such as com.acme.app
+* `--id <ID>` — The bundle ID and Android application ID, such as com.acme.receipts
 * `--url <URL>` — The production URL the app loads, such as https://acme.com
 * `-y`, `--yes` — Accept the defaults instead of prompting
 * `--force` — Replace lairport.toml and the starter files in apps/native if they exist.

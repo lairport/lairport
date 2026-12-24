@@ -57,3 +57,4 @@ lairport-config = { path = "../config" }
 mockito = "1.7.2"
 predicates = "3.1.4"
 serde_json = "1.0.154"
+yaml-rust2 = { version = "0.13.2", default-features = false }

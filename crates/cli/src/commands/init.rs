@@ -4,7 +4,7 @@
 use std::io::ErrorKind;
 use std::path::Path;
 
-use lairport_config::{Config, FILE_NAME};
+use lairport_config::{Config, FILE_NAME, app_id_problem};
 use miette::{Report, Result, miette};
 use toml_edit::{Array, DocumentMut, Item, Table, value};
 
@@ -20,9 +20,12 @@ use crate::{paid, skill, ui};
 const LAIRPORT_TOML: &str = include_str!("../../templates/lairport.toml");
 const ICON: &[u8] = include_bytes!("../../templates/icon.png");
 const ICON_PATH: &str = lairport_config::DEFAULT_ICON;
-/// The CI that checks the native apps, next to the one a `laravel new --rust` app ships with.
-const WORKFLOW: &str = include_str!("../../templates/workflow.yml");
-const WORKFLOW_PATH: &str = ".github/workflows/lairport.yml";
+/// The CI that checks the native apps and builds the Android one, next to the CI a
+/// `laravel new --rust` app ships with.
+const WORKFLOWS: [(&str, &str); 2] = [
+    (".github/workflows/lairport.yml", include_str!("../../templates/workflow.yml")),
+    (".github/workflows/lairport-android.yml", include_str!("../../templates/workflow-android.yml")),
+];
 
 /// The two crates' manifests, which tell a crate from a folder of the same name.
 const NATIVE_MANIFEST: &str = "apps/native/Cargo.toml";
@@ -128,6 +131,18 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
         }
     }
 
+    // Cargo allows each name once in a workspace, and the developer's code can use apps/native's.
+    if project.package_name == "native" {
+        return Err(miette!(
+            code = "init::package_named_native",
+            help = format!(
+                "rename it in {}, such as to `name = \"native-app\"`, then run `lairport init` again",
+                project.server_path("Cargo.toml")
+            ),
+            "this app's Cargo package is named `native`, and so is the one Lairport adds in {NATIVE_DIR}"
+        ));
+    }
+
     // Before the prompts and the first write, as --force would replace a newer CLI's files.
     if !args.dry_run {
         project.require_current_cli()?;
@@ -192,9 +207,19 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
         files.push((ICON_PATH.into(), ICON.to_vec()));
     }
     // Only for an app that already runs GitHub Actions, as a new Laravel Rust app does.
-    if project.path(".github/workflows").is_dir() && !project.path(WORKFLOW_PATH).exists() {
-        let workflow = WORKFLOW.replace("{{CLI_VERSION}}", env!("CARGO_PKG_VERSION"));
-        files.push((WORKFLOW_PATH.into(), workflow.into_bytes()));
+    if project.path(".github/workflows").is_dir() {
+        // A crates/shared that was here first can have another name.
+        let shared = std::fs::read_to_string(project.path(SHARED_MANIFEST))
+            .ok()
+            .and_then(|text| text.parse::<DocumentMut>().ok())
+            .and_then(|doc| Some(doc.get("package")?.get("name")?.as_str()?.to_owned()))
+            .unwrap_or_else(|| "shared".to_owned());
+        for (path, workflow) in WORKFLOWS {
+            if !project.path(path).exists() {
+                let workflow = workflow.replace("cargo test -p shared", &format!("cargo test -p {shared}"));
+                files.push((path.into(), workflow.into_bytes()));
+            }
+        }
     }
     // Last, because it says that the app is set up.
     files.push((FILE_NAME.into(), answers.render().into_bytes()));
@@ -725,6 +750,14 @@ fn ask(project: &Project, args: &InitArgs) -> Result<(Answers, Vec<Feature>, Opt
             problems.join("\n")
         ));
     }
+    // Not for the ID an app has already, which may be in a store.
+    if let Some(start) = answers.id.strip_suffix(".app").filter(|_| setting("app", "id").as_ref() != Some(&answers.id))
+    {
+        ui::warn(format!(
+            "`{}` ends in `.app`, as macOS apps do, so Tauri warns about it. An ID can't change after the first store release. To use another, set `app.id` in {FILE_NAME}, such as to `{start}.mobile`.",
+            answers.id
+        ));
+    }
     Ok((answers, features, starter_kit))
 }
 
@@ -768,7 +801,8 @@ fn title_case(package: &str) -> String {
 
 /// The bundle ID the app's domain suggests, reversed as the stores expect: `https://acme.com`
 /// and `my-app` suggest `com.acme.myapp`. Local and shared hosting addresses aren't the
-/// developer's own domain, so they fall back to `com.example`.
+/// developer's own domain, so they fall back to `com.example`. A package named `app` gives
+/// `com.acme.mobile`, because Tauri warns about an ID that ends in `.app`.
 fn suggested_id(url: &str, package: &str) -> String {
     let host = host(url);
     let labels: Vec<&str> = host.split('.').filter(|label| !label.is_empty() && *label != "www").collect();
@@ -781,7 +815,13 @@ fn suggested_id(url: &str, package: &str) -> String {
     } else {
         labels.iter().rev().map(|label| id_segment(label)).collect::<Vec<_>>().join(".")
     };
-    format!("{domain}.{}", id_segment(package))
+    let name = match id_segment(package) {
+        name if name == "app" => "mobile".to_owned(),
+        name => name,
+    };
+    let id = format!("{domain}.{name}");
+    // Each segment is fine by now, but Tauri also refuses an ID that ends in `java` or `kotlin`.
+    if app_id_problem(&id).is_some() { format!("{id}app") } else { id }
 }
 
 /// The host of `url`, such as `acme.com` for `https://acme.com:8443/home`.
@@ -789,12 +829,14 @@ fn host(url: &str) -> &str {
     url.split("://").nth(1).unwrap_or(url).split(['/', ':', '?', '#']).next().unwrap_or("")
 }
 
-/// `my-app` → `my_app`, a valid app ID segment.
+/// `my-app` → `myapp`, a valid app ID segment. A Java keyword, which Android rejects, gets `app`
+/// at its end: `new` → `newapp`.
 fn id_segment(package: &str) -> String {
     // Only letters and digits: Android rejects `-` and Tauri rejects `_`.
     let segment: String = package.chars().filter(char::is_ascii_alphanumeric).map(|c| c.to_ascii_lowercase()).collect();
     match segment.chars().next() {
-        Some(first) if first.is_ascii_alphabetic() => segment,
+        Some(_) if app_id_problem(&format!("com.{segment}.id")).is_none() => segment,
+        Some(first) if first.is_ascii_alphabetic() => format!("{segment}app"),
         Some(_) => format!("app{segment}"),
         None => "app".to_owned(),
     }
@@ -1050,6 +1092,7 @@ mod tests {
         assert_eq!(id_segment("endo-baddie"), "endobaddie");
         assert_eq!(id_segment("my_app"), "myapp");
         assert_eq!(id_segment("3d-shop"), "app3dshop");
+        assert_eq!(id_segment("new"), "newapp");
     }
 
     #[test]
@@ -1057,6 +1100,13 @@ mod tests {
         assert_eq!(suggested_id("https://acme.com", "my-app"), "com.acme.myapp");
         assert_eq!(suggested_id("https://www.shop.acme-corp.co.uk/", "shop"), "uk.co.acmecorp.shop.shop");
         assert_eq!(suggested_id("https://acme.com:8443/app", "my-app"), "com.acme.myapp");
+        // Tauri warns about an ID that ends in `.app`.
+        for package in ["app", "--"] {
+            assert_eq!(suggested_id("https://acme.com", package), "com.acme.mobile");
+        }
+        // Android rejects Java's keywords, and Tauri an ID that ends in `java` or `kotlin`.
+        assert_eq!(suggested_id("https://new.acme.com", "native"), "com.acme.newapp.nativeapp");
+        assert_eq!(suggested_id("https://java.com", "learn-kotlin"), "com.java.learnkotlinapp");
         // Not the developer's own domain, so the placeholder stays.
         for url in [
             "http://localhost:8000",
