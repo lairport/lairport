@@ -97,7 +97,10 @@ jobs:
           profile: pixel_7
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          # A busy emulator's "isn't responding" dialog would take the Back that closes a sheet, as
+          # tests/visual/run.mjs knows.
           script: |
+            adb shell settings put global hide_error_dialogs 1
             plugins/tests/app/check-android "$RUNNER_TEMP/apks/packages.apk"
             plugins/keyboard/tests/check-android "$RUNNER_TEMP/apks/keyboard.apk"
             plugins/keyboard/tests/check-android "$RUNNER_TEMP/apks/keyboard-covered.apk" covered
