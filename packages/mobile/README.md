@@ -52,7 +52,23 @@ Give each item a `label`, and an `href` to visit or an `onClick` to run. `icon`,
 | `native.supports(feature)` | Whether the installed app has a plugin such as `'camera'`, a method such as `'gallery.save'`, or one of your own commands. `false` in an app built before Lairport 0.14. | `false` |
 | `native.app.info()` | `{ platform, version, lairport, plugins }`. What an older app doesn't say is `null`. | `null` |
 | `native.app.atLeast(version)` | Whether the installed app is this version or newer, such as `'1.4.0'`. | `false` |
+| `native.app.onPause(callback)`, `.onResume(callback)` | Calls `callback` each time the app leaves the screen or comes back to it. Each returns a function that stops it. | Follows whether the page is visible, as in the desktop app. |
+| `native.app.onBack(handler)` | Calls `handler` when the user presses Back, on Android or in the header. Return `true` to stay on the page, such as to close a menu. Returns a function that removes it, for when the page leaves. | Never calls back. |
+| `native.setTheme(theme)` | Makes the header, tab bar, and status bar follow your app's own setting: `'light'`, `'dark'`, or `'system'`. Call it when the setting changes, and as each page loads. Nothing in the desktop app. | Nothing. |
+| `native.screen.lock(orientation)`, `.unlock()` | Keeps the app `'portrait'` or `'landscape'`, within `orientation` under `[app]`, until `unlock` or a restart. Nothing in the desktop app. | Nothing. |
 | `native.screen.keepAwake()`, `.allowSleep()` | Keeps the screen on, such as while a ticket shows, and lets it sleep again. Call `keepAwake` when the page mounts, as a full page load ends it. | The same, where the browser can. |
+| `native.toast(message, options?)` | Shows a short message: a Snackbar on Android, and a banner at the top on iOS. `options.duration` is `'short'` (default) or `'long'`. | Shows it at the bottom of the page, as in the desktop app. |
+| `native.dialog.alert(message, options?)`, `.confirm(message, options?)` | The system's own dialogs. `confirm` answers `true` when the user presses OK. `options` takes `title`, and `kind` for the icon on desktops, and for `confirm` also `okLabel` and `cancelLabel`. | `window.alert` and `window.confirm`. |
+| `native.dialog.actionSheet(options)` | Offers `options.actions`, each a label or `{ label, destructive }`, and answers the chosen label, or `null` when the user cancels. `title`, `message`, and `cancelLabel` are optional. | A dialog in the page, as in the desktop app. |
+| `native.opener.open(url)` | Opens an `http`, `https`, `mailto:`, or `tel:` link in the browser, mail, or phone app, outside your app. | Opens web pages in a new tab, and the others in their app. |
+| `native.os.version()`, `.arch()` | The system's version, such as `'18.2.0'`, and the processor, such as `'aarch64'`. | `null` |
+| `native.os.locale()` | The user's language and region, such as `'en-US'`, or `null`. | The browser's language. |
+| `native.device.installId()` | A random ID for this install of the app, the same on every launch. A reinstall gets a new one. Needs `device = true`. Alpha. | An ID kept in `localStorage`. |
+| `native.device.model()` | `{ manufacturer, model, simulator }`, such as `'Google'` and `'Pixel 8'`. `null` in the desktop app. Needs `device = true`. Alpha. | `null` |
+| `native.device.battery()` | `{ level, charging }`, with a `level` from 0 to 1, or `null` when the device can't say. Needs `device = true`. Alpha. | The browser's battery, or `null`. |
+| `native.device.flashlight(on)`, `.openSettings()` | Turns the flashlight on or off, and answers whether the phone has one. Opens the app's page in the phone's Settings, where the user can allow what they refused. Needs `device = true`. Alpha. | `false`, and nothing. |
+| `native.keyboard.hide()`, `.onChange(callback)`, `.accessoryBar(visible)` | Closes the keyboard, calls `callback` with `{ open, height }` as it opens, closes, or changes height, and shows or hides the bar above it on iOS. `onChange` returns a function that stops it. Needs `keyboard = true`. Alpha. | `hide` takes the focus off the field, and the others do nothing. |
+| `native.review.request()` | Asks the App Store or Google Play for its review prompt. The store decides whether it shows, and doesn't say. Call it after a good moment, not from a button. Needs `review = true`. Alpha. | Nothing. |
 | `native.haptics.impact(style?)`, `.success()`, `.warning()`, `.error()`, `.selection()`, `.vibrate(ms)` | Haptic feedback. Needs `haptics = true`. | Nothing. |
 | `native.biometrics.method()` | `'face'`, `'fingerprint'`, `'iris'`, or `'passcode'`, or `null` when there is none. On phones and macOS, where it is Touch ID. Windows and Linux apps answer as a browser does. Needs `biometric = true`. | `null` |
 | `native.biometrics.available()` | Whether `authenticate` can check it's the user. Needs `biometric = true`. | `false` |
@@ -81,12 +97,14 @@ Give each item a `label`, and an `href` to visit or an `onClick` to run. `icon`,
 | `native.microphone.start()`, `.pause()`, `.resume()`, `.stop()` | Records sound. `stop` answers `{ path, name, type, duration, size, file() }`. A refusal throws a `MicrophoneError`. Needs `microphone = true` and `permissions.microphone`. Alpha. | Records in the browser, with `path` as `null`. |
 | `native.microphone.recordings()`, `.delete(path)` | The recordings the phone still has, newest first, with one that was running when the app closed. Delete each one once it is uploaded, as the phone doesn't clear them. | `[]`, and nothing. |
 | `native.microphone.onLevel(callback)`, `.onInterrupt(callback)` | Calls `callback` with the sound's level from 0 to 1, or when a phone call or another app pauses the recording. Each returns a function that stops it. | The same. |
+| `native.media.play(item)`, `.pause()`, `.resume()`, `.seek(seconds)`, `.stop()` | Plays audio that goes on in the background, with controls on the lock screen. `item` is `{ url, title, artist, album, artwork }`, of which `url` and `title` are required. The phone sends no session cookie, so use a signed URL for private audio. A refusal throws a `MediaError`. Needs `media = true`. Alpha. | Plays in the page, once the user has tapped it. |
+| `native.media.state()`, `.onChange(callback)` | `{ playing, position, duration, url }`, and a listener that also gets the `event`, such as `'paused'`, `'ended'`, or `'position'` about once a second. `onChange` returns a function that stops it. Needs `media = true`. Alpha. | The same. |
 | `native.invoke(command, args?)` | Calls your own Tauri command in `apps/native/src/lib.rs`. | Throws. |
 | `native.secureStorage.get(key, fallback?)`, `.put(key, value)`, `.has(key)`, `.forget(key)` | Secrets in the Keychain or Keystore. Every script on your pages can read them. On Android, `get` and `put` can reject with the code `keystore_unavailable`; the secret is kept, so try again. Paid: needs `secure-storage = true`. | The fallback, and `put` stores nothing. |
 | `native.biometricLogin.available()`, `.enabled()`, `.enable(reason, options?)`, `.login(reason, options?)`, `.disable()` | Log in behind biometrics. `login` with `{ verify: '/dashboard' }` checks the login with your server, and forgets it on a `401`. Paid: needs `biometric-login = true` and `permissions.biometrics`. | `false` |
 | `native.biometricLogin.enableResult(reason, options?)`, `.loginResult(reason, options?)` | The same as `enable` and `login`, answering `{ ok, reason, message }`. The reason is `'cancelled'`, `'notEnabled'`, `'notAvailable'`, `'lockedOut'`, `'rejected'`, or `'failed'`. | The reason `'notAvailable'`. |
 | `native.biometricLogin.account()` | The `account` you gave `enable`, such as an email address, to show whose login it is. | `null` |
-| `native.privacyScreen.enable()`, `.disable()`, `.lockAfter(seconds)`, `.status()`, `.unlock(reason?)`, `.onLock(callback)`, `.onUnlock(callback)` | Hide and lock the app. A lock also hides it in the app switcher, and needs a PIN or passcode on the phone. Paid: needs `privacy-screen = true` and `permissions.biometrics`. | Does nothing. |
+| `native.privacyScreen.enable()`, `.disable()`, `.lockAfter(seconds)`, `.lockAfterIdle(seconds)`, `.status()`, `.unlock(reason?)`, `.onLock(callback)`, `.onUnlock(callback)` | Hide and lock the app. `lockAfter` counts the time away from the app, and `lockAfterIdle` the time without a touch or a keystroke. `null` turns either off. A lock also hides it in the app switcher, and needs a PIN or passcode on the phone. Paid: needs `privacy-screen = true` and `permissions.biometrics`. | Does nothing. |
 | `native.oauth.redirectUri(options?)`, `.signIn(provider)`, `.refresh(provider, refreshToken)` | Sign in with an OAuth provider. Your server must verify the ID token. `{ https: true }` gives an https address to come back to, and needs a host without a wildcard in `deep_links.hosts`. Paid: needs `oauth = true` and `deep_links.schemes`. | `null` |
 | `native.oauth.pendingResult()` | The tokens of a sign-in that finished after Android restarted the app, once, or `null`. Call it when your login page mounts. Paid: needs `oauth = true`. | `null` |
 | `native.oauth.signOut(options)` | Revokes the refresh token, opens the provider's logout page, or both. `false` when the user closes the sheet. Paid: needs `oauth = true` and `deep_links.schemes`. | `false` |
@@ -100,8 +118,8 @@ Give each item a `label`, and an `href` to visit or an `onClick` to run. `icon`,
 | `native.files.upload(url, file, options?)` | Posts a `File` as a form with the session, or sends one of the app's files, by its path or a bare name, as the body. Answers the server's text, and throws a `TransferError` with its `status` and `body` when it refuses. `options` takes `method`, `headers`, `onProgress`, and `signal`, and `field` and `data` for a `File`. Needs `transfer = true` for a path. | Posts a `File`. Throws for a path. |
 | `native.files.move(from, to, options?)`, `.copy(from, to, options?)`, `.delete(path)`, `.list(folder?)` | Works on the app's own files. On a phone, a bare name such as `'report.pdf'` is in the documents folder. | Throws, and `list` is `[]`. |
 | `native.files.read(path)`, `.readText(path)`, `.write(path, bytes)`, `.writeText(path, text)`, `.exists(path)`, `.makeFolder(path)` | Reads and writes the app's own files. A bare name such as `'notes.txt'` is in the app's own `lairport-files` folder. `write` and `writeText` answer the file's full path, which `upload`, `move`, `copy`, and `delete` take. Every script on your pages can read them. Needs `fs = true`. | Throws. |
-| `native.dialog.pickFile(options?)`, `.pickFiles(options?)` | The path of the file the user picks on the desktop, or `null`, and a list of paths, or `[]`. `options.filters` limits the choice, as in `[{ name: 'Images', extensions: ['png', 'jpg'] }]`. Throws on phones, where you use `<input type="file">`. Needs `dialog = true`, and `fs = true` to read the file. | Throws. |
-| `native.dialog.saveFile(options?)` | The path where the user wants to save a file on the desktop, or `null`. `options.name` suggests a name. Write the file with `native.files.write`. Throws on phones. Needs `dialog = true`, and `fs = true` to write the file. | Throws. |
+| `native.dialog.pickFile(options?)`, `.pickFiles(options?)` | The path of the file the user picks on the desktop, or `null`, and a list of paths, or `[]`. `options.filters` limits the choice, as in `[{ name: 'Images', extensions: ['png', 'jpg'] }]`. Throws on phones, where you use `<input type="file">`. Needs `fs = true` to read the file. | Throws. |
+| `native.dialog.saveFile(options?)` | The path where the user wants to save a file on the desktop, or `null`. `options.name` suggests a name. Write the file with `native.files.write`. Throws on phones. Needs `fs = true` to write the file. | Throws. |
 | `native.log.info(message)`, `.trace()`, `.debug()`, `.warn()`, `.error()` | Writes to the app's log on the device. Never rejects. Needs `log = true`, and writes to the console without it. | The console. |
 | `native.nfc.available()` | Whether this phone can read NFC tags now. Needs `nfc = true` and `permissions.nfc`. | `false` |
 | `native.nfc.scan(options?)` | Waits for a tag, and answers `{ id, kind, records }`. Each record has `text` or `url`, and its `bytes`. `options.message` is what the sheet on iOS says. Android shows nothing, so your page has to ask for the tag. Throws on the desktop. Needs `nfc = true` and `permissions.nfc`. | Throws. |
@@ -117,6 +135,35 @@ Give each item a `label`, and an `href` to visit or an `onClick` to run. `icon`,
 | `native.offline.post()`, `.put()`, `.patch()`, `.delete()`, `.queued()`, `.sync()`, `.onSync(callback)`, `.retry(id)`, `.forget(id)`, `.clear()` | JSON requests that wait on the phone when they can't be sent, and go out by themselves later, as the user who made them. Paid: needs `offline = true`. | Sent right away, never queued. |
 | `native.offline.as(user)` | Sets whose requests are queued and sent, for pages that don't share `auth.user`: the user's ID, or `null` for nobody. | Nothing. |
 
+### Errors
+
+A native call that fails rejects with a `NativeError`. Its `code` is the plugin's own, such as `'busy'`, or `'denied'` when the app doesn't answer pages at this address, or `'failed'`. `plugin` is the plugin's key, and `cause` is what the app answered. `ShareError`, `CameraError`, `TransferError`, and the others in the table are `NativeError`s too.
+
+Your pages change with each deploy, but an installed app keeps the plugins it was built with. A call that the app lacks rejects with an `UnsupportedError`, whose `code` is `'unsupported'` and whose `feature` names what is missing:
+
+```ts
+import { native, UnsupportedError } from '@lairport/core';
+
+try {
+    await native.gallery.save(photo);
+} catch (error) {
+    if (!(error instanceof UnsupportedError)) {
+        throw error;
+    }
+
+    await native.toast('Update the app to save photos.');
+}
+```
+
+Some calls don't throw in an app without them:
+
+- `native.haptics`, `native.screen`, `native.setTheme()`, `native.navigation.reset()`, and `native.forgetPages()` do nothing.
+- `native.toast()` and `native.dialog.actionSheet()` show in the page.
+- `native.log` writes to the console.
+- `native.browser.close()`, `native.camera.restored()`, `native.microphone.recordings()`, `native.nfc.available()`, and `native.oauth.pendingResult()` answer as in a browser.
+
+### Downloads in the desktop app
+
 The desktop app also sends the window event `lairport:download` when a download of the page ends. `path` is `null` when it failed:
 
 ```ts
@@ -126,6 +173,13 @@ window.addEventListener('lairport:download', (event) => {
 ```
 
 The [JavaScript Adapter](https://docs.lairport.app/js-adapter/) guide gives each call's full signature, what it does in every place it runs, and the setting or paid plugin it needs.
+
+## Inertia versions
+
+The package works with Inertia 2 and 3, and its tests run on 2.3 and 3. In Inertia 2:
+
+- When a form or reload of a native screen fails and your server answers with your app's own Inertia error page, that page opens in place of the screen. Inertia 3 keeps the screen.
+- Before 2.2, when a form comes back with errors and another user is signed in, the app sees the new user on the next page.
 
 ## License
 

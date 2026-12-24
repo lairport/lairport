@@ -1387,9 +1387,8 @@ async function showDialog(message: string, options: ConfirmOptions, buttons: unk
 }
 
 /**
- * The system's own alert and confirm dialogs, and the desktop's file pickers. Needs
- * `dialog = true` under [plugins]. In a browser the first two are `window.alert` and
- * `window.confirm`.
+ * The system's own alert and confirm dialogs, and the desktop's file pickers. Every app has them.
+ * In a browser the first two are `window.alert` and `window.confirm`.
  */
 const dialog = {
     /** Shows `message` with an OK button, resolving once the user closes it. */
@@ -1873,8 +1872,7 @@ function osInternals(): OsInternals | undefined {
 }
 
 /**
- * The device's operating system. Needs `os = true` under [plugins]; `native.platform()` needs
- * nothing. Outside the app, `version` and `arch` are `null`.
+ * The device's operating system. Every app has it. Outside the app, `version` and `arch` are `null`.
  */
 const os = {
     /** The operating system's version in three parts, such as `'18.2.0'` on iOS or `'14.0.0'` on Android. */
