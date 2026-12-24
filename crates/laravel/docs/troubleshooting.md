@@ -352,7 +352,7 @@ The `build` command recognizes this error and runs the build once more, which pa
 
 ## App Styles Appear a Moment Late With SSR
 
-If your controls show their web sizes for a moment before the `app:` styles apply, such as `app:h-11` touch targets, your app sets `data-app` from JavaScript while Inertia's server-side rendering is on. With `INERTIA_SSR=true`, the server's HTML paints before `resources/js/app.tsx` runs, so the attribute arrives a moment after the page appears.
+If your controls show their web sizes for a moment before the `app:` styles apply, such as `app:min-h-11` touch targets, your app sets `data-app` from JavaScript while Inertia's server-side rendering is on. With `INERTIA_SSR=true`, the server's HTML paints before `resources/js/app.tsx` runs, so the attribute arrives a moment after the page appears.
 
 To fix it, let the root view set the attribute. Remove the `dataset.app` line from `resources/js/app.tsx`, then add `data-app` to the `<html>` tag in `resources/views/app.html` when the `native` prop says the page runs on a phone:
 

@@ -162,7 +162,7 @@ Then add a variant to `resources/css/app.css` that styles that attribute:
 @custom-variant app (&:where([data-app], [data-app] *));
 ```
 
-With this variant in place, a class such as `app:h-11` gives a control a 44-point touch target on a phone and leaves it alone on the web.
+With this variant in place, a class such as `app:min-h-11` beside `min-h-9` gives a control a 44-point touch target on a phone and leaves it alone on the web. Use a minimum height, because a fixed height clips large text.
 
 Second, let one layout choose the navigation. In your main layout, such as `resources/js/layouts/app/app-sidebar-layout.tsx`, test the platform in the `native` prop. On a phone, the layout leaves out the sidebar. When `useNativeChrome()` says that the native shell draws a header on this page, the layout leaves out its own header too:
 
