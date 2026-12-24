@@ -1,7 +1,9 @@
 ---
 name: releasing-to-the-stores
-description: Takes this app from nothing to builds on Google Play and TestFlight with lairport: store accounts, the Android upload key, the app record and package ownership, the Play service account, App Store Connect keys, and `lairport build android --cloud --submit`. Use when someone asks to publish, release, ship, or submit the app, set up Google Play or the App Store, or fix a failed upload.
+description: Takes this app from nothing to builds on Google Play and TestFlight with lairport, including store accounts, the Android upload key, the app record and package ownership, the Play service account, App Store Connect keys, and `lairport build android --cloud --submit`. Use when someone asks to publish, release, ship, or submit the app, set up Google Play or the App Store, or fix a failed upload.
 ---
+
+`lairport sync` rewrites this file, in both `.agents/skills` and `.claude/skills`. Put your team's rules in a skill of your own.
 
 # Releasing to the stores
 

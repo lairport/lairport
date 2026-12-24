@@ -19,7 +19,13 @@ const SKILLS: [Skill; 2] = [
     Skill {
         name: "building-native-apps",
         text: include_str!("../templates/skill.md"),
-        references: &[],
+        references: &[
+            ("cloud-builds.md", include_str!("../templates/skill/references/cloud-builds.md")),
+            ("device-apis.md", include_str!("../templates/skill/references/device-apis.md")),
+            ("mobile-review.md", include_str!("../templates/skill/references/mobile-review.md")),
+            ("paid-plugins.md", include_str!("../templates/skill/references/paid-plugins.md")),
+            ("verify.md", include_str!("../templates/skill/references/verify.md")),
+        ],
         line: "- `building-native-apps` — The iOS, Android, and desktop apps: `lairport.toml`, native pages, plugins and permissions, `apps/native`, `crates/shared`, and `lairport` commands.",
     },
     Skill {
