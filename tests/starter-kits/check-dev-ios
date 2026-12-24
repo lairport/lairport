@@ -76,8 +76,9 @@ id="$(sed -n 's/^id = "\(.*\)"/\1/p' lairport.toml | head -1)"
 # An earlier check may have left the app open.
 "$xcrun" simctl terminate "$udid" "$id" > /dev/null 2>&1 || true
 
-# Not 8000, which belongs to tests/visual/run.mjs.
-"$lairport" dev ios --port 8010 < /dev/null > "$log" 2>&1 &
+# Not 8000, which belongs to tests/visual/run.mjs. Laravel's Vite plugin refuses to serve when CI is
+# set, as on GitHub's runners, and a developer's machine has no CI.
+LARAVEL_BYPASS_ENV_CHECK=1 "$lairport" dev ios --port 8010 < /dev/null > "$log" 2>&1 &
 dev=$!
 deadline=$((SECONDS + ${DEV_LIMIT:-1800}))
 # Waits until the command after the first argument succeeds. The first says what it waits for.
