@@ -893,3 +893,9 @@ Every attempt of a request carries the same `Idempotency-Key` header. The key be
 When the built-in plugins don't cover what you need, you may add a Rust command, a community plugin, or a plugin of your own in Swift and Kotlin. [Writing Your Own Plugins](/custom-plugins/) shows each of them.
 
 In-app purchases, Sign in with Apple, and Google's own sign-in have no key yet. [Purchases](/purchases/) and [Social Sign-In](/social-sign-in/) add them with community plugins, and check them on your server.
+
+## Next Steps
+
+- [JavaScript Adapter](/js-adapter/) lists what each `native` method does in the app and in a browser.
+- [App Store Readiness](/app-store-readiness/) names what each plugin adds to your store listing.
+- [Configuration](/configuration/) lists every key under `[plugins]` and `[permissions]`.

@@ -38,7 +38,7 @@ These guides match the version of `lairport` this application depends on.
 - [Troubleshooting](troubleshooting.md): Fixes for the problems you're most likely to hit while running and building your app, from unreachable dev servers to failed Android builds.
 - [Push Notifications](push-notifications.md): Send push notifications to your app's phones from Laravel, through Firebase Cloud Messaging on Android and the Apple Push Notification service on iOS.
 - [CLI Reference](cli-reference.md): Every lairport command, argument and option, generated from the CLI's own help.
-- [Example App](example-app.md): Read the Receipts reference app, a Laravel Rust app with sign-in, camera photos, shared validation, biometrics, and notifications, and run it on your own machine.
+- [Example App](example-app.md): See how the Receipts reference app uses sign-in, camera photos, shared validation, biometrics, and push notifications, and build the same features into your own app.
 - [Licensing](licensing.md): Which license covers each part of Lairport, what you may do with its source code, and how Lairport relates to Laravel.
 - [Crash Reporting](crash-reporting.md): See the errors in your pages, your server, and the native app, with Sentry, Google Play Console, and Xcode, each with the platform and app version it happened on.
 - [Desktop Apps](desktop-apps.md): Run your app in a window on macOS, Windows, or Linux, and package it as a desktop installer with the lairport CLI.
