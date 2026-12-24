@@ -916,9 +916,9 @@ function tellApp(command: string, args?: Record<string, unknown>): void {
     });
 }
 
-/** Runs `own`, a command of the app's own, on iOS. Runs `plugin` elsewhere, and in an iOS app without that command. */
-async function onIos<T>(own: () => Promise<T>, plugin: () => Promise<T>): Promise<T> {
-    if (native.platform() !== 'ios') {
+/** Runs `own`, a command of the app's own, where `has` is true. Runs `plugin` elsewhere, and in an app without that command. */
+async function ownOrPlugin<T>(has: boolean, own: () => Promise<T>, plugin: () => Promise<T>): Promise<T> {
+    if (!has) {
         return plugin();
     }
 
@@ -941,7 +941,8 @@ async function onIos<T>(own: () => Promise<T>, plugin: () => Promise<T>): Promis
  * plugin makes its generators on the main thread.
  */
 async function playHaptic(own: { kind: string; style?: string }, command: string, args?: Record<string, unknown>): Promise<void> {
-    await onIos<unknown>(
+    await ownOrPlugin<unknown>(
+        native.platform() === 'ios',
         () => call('plugin:lairport|haptic', own),
         () => callExtra(command, args),
     );
@@ -1371,16 +1372,17 @@ async function openPicker<T>(method: string, command: string, options: Record<st
 const USE_FILE_INPUT = 'On a phone and in a browser, use `<input type="file">`, which gives your page a `File`.';
 
 /**
- * Shows a dialog, resolving whether the user pressed OK. On iOS it's the app's own, as the plugin's
- * may never show there. The plugin answers with the pressed button, `ok` for OK.
+ * Shows a dialog, resolving whether the user pressed OK. On a phone it's the app's own, whose OK and
+ * Cancel the app's `lang` files can translate. On iOS the plugin's may also never show. The plugin
+ * answers with the pressed button, `ok` for OK.
  *
- * Upstream: https://github.com/tauri-apps/plugins-workspace/issues/3237. Remove when the dialog
- * plugin answers without a view controller.
+ * Upstream: https://github.com/tauri-apps/plugins-workspace/issues/3237, for iOS.
  */
 async function showDialog(message: string, options: ConfirmOptions, buttons: unknown, ok: string): Promise<boolean> {
     const { title, kind, okLabel, cancelLabel } = options;
 
-    return onIos(
+    return ownOrPlugin(
+        native.isMobile(),
         async () => (await call<{ ok: boolean }>('plugin:lairport|message_dialog', { title, message, okLabel, cancelLabel }))?.ok ?? false,
         async () => (await call<string>('plugin:dialog|message', { message, title, kind, buttons })) === ok,
     );

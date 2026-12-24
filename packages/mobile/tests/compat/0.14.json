@@ -1542,12 +1542,12 @@
             "ios": ["plugin:lairport|action_sheet"]
         },
         "dialog.alert": {
-            "android": ["plugin:dialog|message"],
+            "android": ["plugin:lairport|message_dialog"],
             "ios": ["plugin:lairport|message_dialog"],
             "macos": ["plugin:dialog|message"]
         },
         "dialog.confirm": {
-            "android": ["plugin:dialog|message"],
+            "android": ["plugin:lairport|message_dialog"],
             "ios": ["plugin:lairport|message_dialog"],
             "macos": ["plugin:dialog|message"]
         },

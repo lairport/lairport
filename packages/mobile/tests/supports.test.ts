@@ -150,7 +150,7 @@ describe('the table behind supports()', () => {
 
     const mac = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 15_0) AppleWebKit/605.1.15';
 
-    /** Where the methods run that do nothing on Android. */
+    /** Where the methods run that do nothing on Android, or that call no plugin there. */
     const agents: Record<string, string> = {
         'keyboard.accessoryBar': 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)',
         'updates.check': mac,
@@ -163,6 +163,8 @@ describe('the table behind supports()', () => {
         'cli.matches': mac,
         'shell.run': mac,
         'shortcuts.register': mac,
+        'dialog.alert': mac,
+        'dialog.confirm': mac,
         'dialog.pickFile': mac,
         'dialog.pickFiles': mac,
         'dialog.saveFile': mac,

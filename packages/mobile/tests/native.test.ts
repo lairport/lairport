@@ -5,6 +5,12 @@ import { useNative as useReactNative } from '../src/react';
 import { useNative as useVueNative } from '../src/vue';
 import { fakePage, globals, inApp, notInApp } from './helpers';
 
+const MAC = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 15_0) AppleWebKit/605.1.15';
+const PHONES = [
+    ['iOS', 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)'],
+    ['Android', 'Mozilla/5.0 (Linux; Android 14)'],
+];
+
 afterEach(() => {
     delete globals.window;
     delete globals.navigator;
@@ -610,9 +616,9 @@ describe('inside the app', () => {
         expect(android).not.toHaveBeenCalled();
     });
 
-    it('shows the system alert and confirm, reading custom labels back as OK or not', async () => {
+    it("shows the plugin's alert and confirm on the desktop, reading custom labels back as OK or not", async () => {
         const answers = ['Ok', 'Cancel', 'Delete', 'Keep'];
-        const invoke = inApp('Mozilla/5.0 (Linux; Android 14)', (command) => (command === 'plugin:dialog|message' ? answers.shift() : undefined));
+        const invoke = inApp(MAC, (command) => (command === 'plugin:dialog|message' ? answers.shift() : undefined));
 
         await native.dialog.alert('Saved.', { title: 'Receipts' });
         expect(invoke).toHaveBeenLastCalledWith('plugin:dialog|message', { message: 'Saved.', title: 'Receipts', kind: undefined, buttons: 'Ok' });
@@ -629,6 +635,7 @@ describe('inside the app', () => {
             buttons: { OkCancelCustom: ['Delete', 'Keep'] },
         });
         expect(await native.dialog.confirm('Delete receipt 43?', { okLabel: 'Delete', cancelLabel: 'Keep' })).toBe(false);
+        expect(invoke.mock.calls.every(([command]) => command === 'plugin:dialog|message')).toBe(true);
     });
 
     it.each([
@@ -638,7 +645,7 @@ describe('inside the app', () => {
         [{ cancelLabel: 'Ok' }, ['OK', 'Ok']],
     ])('confirms with %o only when the user presses the first button', async (options, labels) => {
         let pressed = labels[0];
-        const invoke = inApp('Mozilla/5.0 (Linux; Android 14)', () => pressed);
+        const invoke = inApp(MAC, () => pressed);
 
         expect(await native.dialog.confirm('Send now?', options)).toBe(true);
         expect(invoke.mock.lastCall?.[1]).toMatchObject({ buttons: { OkCancelCustom: labels } });
@@ -647,9 +654,9 @@ describe('inside the app', () => {
         expect(await native.dialog.confirm('Send now?', options)).toBe(false);
     });
 
-    it("shows the app's own dialog on iOS", async () => {
+    it.each(PHONES)("shows the app's own dialog on %s", async (_, userAgent) => {
         let ok = true;
-        const invoke = inApp(undefined, () => ({ ok }));
+        const invoke = inApp(userAgent, () => ({ ok }));
 
         await native.dialog.alert('Saved.', { title: 'Receipts', kind: 'warning' });
         expect(await native.dialog.confirm('Sign out?')).toBe(true);
@@ -664,8 +671,8 @@ describe('inside the app', () => {
         ]);
     });
 
-    it("shows the plugin's dialog in an iOS app without its own", async () => {
-        const invoke = inApp(undefined, (command) => {
+    it.each(PHONES)("shows the plugin's dialog in an app on %s without its own", async (_, userAgent) => {
+        const invoke = inApp(userAgent, (command) => {
             if (command.startsWith('plugin:lairport|')) {
                 throw 'lairport.message_dialog not allowed. Command not found';
             }
@@ -683,8 +690,8 @@ describe('inside the app', () => {
         ]);
     });
 
-    it('shows no second dialog on iOS when the first one fails', async () => {
-        const invoke = inApp(undefined, () => {
+    it.each(PHONES)('shows no second dialog on %s when the first one fails', async (_, userAgent) => {
+        const invoke = inApp(userAgent, () => {
             throw 'The app has no window to show the dialog in.';
         });
 
@@ -753,6 +760,7 @@ describe('inside the app', () => {
         vi.resetModules();
         const { native } = await import('../src/index');
         const invoke = inApp('Mozilla/5.0 (Linux; Android 14)');
+        invoke.mockRejectedValueOnce('lairport.message_dialog not allowed. Command not found');
         invoke.mockRejectedValueOnce('Command plugin:dialog|message not allowed by ACL');
         await expect(native.dialog.confirm('Sure?')).rejects.toThrow('`dialog = true` under [plugins] in lairport.toml');
 
