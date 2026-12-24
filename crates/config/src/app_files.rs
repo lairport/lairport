@@ -766,7 +766,9 @@ mod tests {
         }
         let cookies = device.write("data/app_webview/Default/Cookies", "secret");
         let around = shown(&device.0.join("documents/../data/app_webview/Default/Cookies"));
-        for path in ["/etc/passwd", &cookies, &around] {
+        // A path without a drive isn't a full path on Windows.
+        let system = if cfg!(windows) { r"C:\Windows\win.ini" } else { "/etc/passwd" };
+        for path in [system, &cookies, &around] {
             assert_eq!(
                 phone.upload(path).unwrap_err(),
                 format!("{path} is outside the app's own folders, so the app can't reach it.")

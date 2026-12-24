@@ -47,9 +47,26 @@ void createInertiaApp({
     }
 });
 
-// After a deploy, an open page can ask for a script that is gone. Reload once for the new ones, and
-// show the error screen when that didn't help.
+// After a deploy, an open page can ask for a script that is gone. Load the page once for the new
+// ones, and show the error screen when that didn't help.
 let reloading = false;
+// The page a visit opens. Inertia changes the address only once that page's script has loaded.
+let opening: string | null = null;
+
+router.on('before', (event) => {
+    const { visit } = event.detail;
+
+    if (!visit.async) {
+        opening = visit.method === 'get' ? visit.url.href : null;
+    }
+});
+router.on('finish', () => (opening = null));
+// The page is loading already, so the app's own page script mustn't load it a second time.
+router.on('networkError', (event) => {
+    if (reloading) {
+        event.preventDefault();
+    }
+});
 
 function reloadOnce(): boolean {
     try {
@@ -62,7 +79,11 @@ function reloadOnce(): boolean {
         return false;
     }
 
-    location.reload();
+    if (opening) {
+        location.assign(opening);
+    } else {
+        location.reload();
+    }
 
     return true;
 }

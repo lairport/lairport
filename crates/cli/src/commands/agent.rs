@@ -281,7 +281,7 @@ impl Changes {
             let ours = read_if_there(&root.join(&*path));
             let base = at_commit(root, started, path);
             match (ours, base) {
-                (Ok(ours), base) if ours == base || ours.as_ref() == Some(theirs) => {}
+                (Ok(ours), base) if unchanged(&ours, &base) || ours.as_ref() == Some(theirs) => {}
                 (Ok(Some(ours)), Some(base)) => match merge_file(root, &ours, &base, theirs)? {
                     Some(both) => {
                         *theirs = both;
@@ -295,7 +295,7 @@ impl Changes {
         for path in &self.deleted {
             match read_if_there(&root.join(path)) {
                 Ok(None) => {}
-                Ok(ours) if ours == at_commit(root, started, path) => {}
+                Ok(ours) if unchanged(&ours, &at_commit(root, started, path)) => {}
                 _ => conflicts.push(path.clone()),
             }
         }
@@ -338,6 +338,15 @@ fn at_commit(root: &Path, commit: &str, path: &Path) -> Option<Vec<u8>> {
     let object = format!("{commit}:./{}", path.display());
     let out = Command::new("git").args(["cat-file", "--filters", &object]).current_dir(root).output().ok()?;
     out.status.success().then_some(out.stdout)
+}
+
+/// Whether the file is as it was at the commit. An editor on Windows can save a file that Git checks
+/// out with CRLF endings with LF ones, and Git still calls it unchanged.
+fn unchanged(ours: &Option<Vec<u8>>, base: &Option<Vec<u8>>) -> bool {
+    match (ours, base) {
+        (Some(ours), Some(base)) => *ours == with_endings_of(ours, base),
+        _ => ours == base,
+    }
 }
 
 /// The text with the line endings of `ours`, since GitHub, Windows and this checkout can each have

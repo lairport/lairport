@@ -25,7 +25,9 @@ export function parseDump(xml) {
             description: values['content-desc'] ?? '',
             selected: values.selected === 'true',
             password: values.password === 'true',
-            enabled: values.enabled !== 'false' && (parent?.enabled ?? true),
+            // Android passes no layout's state on, such as the pull to refresh that is off under a
+            // native screen.
+            enabled: values.enabled !== 'false' && (parent?.tappable ? parent.enabled : true),
             tappable: values.clickable === 'true' || (parent?.tappable ?? false),
             web: values.class === 'android.webkit.WebView' || (parent?.web ?? false),
             bounds: { left, top, right, bottom },
@@ -231,10 +233,11 @@ export function iosDriver({ axe, sleep, log }) {
 
     return {
         // The tab the tab bar shows as selected, in a list that is empty without a tab bar, or null
-        // when the screen can't be read. A selected tab has the value 1.
+        // when the screen can't be read. A selected tab has the value 1: the string '1' on iPhone,
+        // the number 1 on iPad, where the tab bar is a row of radio buttons.
         async selected() {
             const shown = nodes();
-            return shown.length ? shown.filter((node) => node.AXValue === '1' && node.AXLabel).map((node) => node.AXLabel) : null;
+            return shown.length ? shown.filter((node) => String(node.AXValue) === '1' && node.AXLabel).map((node) => node.AXLabel) : null;
         },
         async names() {
             const shown = nodes();
