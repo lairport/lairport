@@ -10,8 +10,9 @@ const script = readFileSync(new URL('../../src/queue.js', import.meta.url), 'utf
 const to = 'https://acme.test/notes?tag=a';
 const uuid = '[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}';
 
-async function send(url, data, user, outbox = () => Promise.resolve()) {
-    const calls = [];
+// An offline page, whose `send` gives what one form did.
+function open(outbox = () => Promise.resolve()) {
+    let calls = [];
     const invoke = (command, args) => {
         calls.push([command, structuredClone(args)]);
         return command === 'plugin:lairport-offline|queue' ? outbox() : Promise.resolve();
@@ -20,10 +21,15 @@ async function send(url, data, user, outbox = () => Promise.resolve()) {
     const location = { search: `?to=${encodeURIComponent(to)}&reason=offline` };
     const quiet = { error() {} };
     runInContext(script, createContext({ window, location, crypto, console: quiet, URL, URLSearchParams, TextEncoder }));
-    const taken = window.__lairportQueue(url, data, user);
-    await new Promise((resolve) => setImmediate(resolve));
-    return { taken, calls, entry: calls[0]?.[1].entry };
+    return async (url, data, user) => {
+        calls = [];
+        const taken = window.__lairportQueue(url, data, user);
+        await new Promise((resolve) => setImmediate(resolve));
+        return { taken, calls, entry: calls[0]?.[1].entry };
+    };
 }
+
+const send = (url, data, user, outbox) => open(outbox)(url, data, user);
 
 test('a form waits in the outbox under its user', async () => {
     const { taken, calls, entry } = await send('/notes', { title: 'Lunch', tags: ['food'] }, 7);
@@ -69,4 +75,37 @@ test('the app hears when the outbox fails', async () => {
     const { taken, calls } = await send('/notes', {}, 7, () => Promise.reject('The outbox is unavailable.'));
     assert.equal(taken, true);
     assert.deepEqual(calls[1], ['plugin:lairport|form_queued', { saved: false }]);
+});
+
+test('the same form again is saved once', async () => {
+    const send = open();
+    const form = { _method: 'patch', title: 'Lunch', tags: ['food'] };
+    assert.equal((await send('/notes/1', form, 7)).calls.length, 2);
+    for (let tap = 0; tap < 2; tap++) {
+        const { taken, calls } = await send('/notes/1', form, 7);
+        assert.deepEqual([taken, calls], [true, [['plugin:lairport|form_queued', { saved: true }]]]);
+    }
+});
+
+test('a changed form is saved too', async () => {
+    const send = open();
+    const forms = [
+        ['/notes/1', { title: 'Lunch' }, 7],
+        ['/notes/1', { title: 'Dinner' }, 7],
+        ['/notes/2', { title: 'Dinner' }, 7],
+        ['/notes/2', { _method: 'patch', title: 'Dinner' }, 7],
+        ['/notes/2', { _method: 'patch', title: 'Dinner' }, 8],
+    ];
+    const ids = [];
+    for (const form of forms) ids.push((await send(...form)).entry.id);
+    assert.equal(new Set(ids).size, forms.length);
+});
+
+test('a form that could not be saved can be saved again', async () => {
+    let tries = 0;
+    const send = open(() => (++tries === 1 ? Promise.reject('The outbox is unavailable.') : Promise.resolve()));
+    assert.deepEqual((await send('/notes', { title: 'Lunch' }, 7)).calls[1][1], { saved: false });
+    const { calls, entry } = await send('/notes', { title: 'Lunch' }, 7);
+    assert.equal(entry.data.title, 'Lunch');
+    assert.deepEqual(calls[1][1], { saved: true });
 });

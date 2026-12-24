@@ -1549,7 +1549,7 @@ const BUILT_IN_PROFILES: [&str; 4] = ["production", "development", "staging", "p
 
 /// The most patterns that `paths` or `ignore_paths` of an automation takes, and their characters
 /// together: `MAX_PATHS` and `MAX_CHARACTERS` in Lairport Cloud's `paths.ts`.
-const MOST_PATTERNS: usize = 100;
+pub(crate) const MOST_PATTERNS: usize = 100;
 const MOST_PATTERN_CHARACTERS: usize = 10_000;
 
 fn validate_cloud(config: &Config, dropped: &[KeyPath], invalid: &mut Report<'_>) {

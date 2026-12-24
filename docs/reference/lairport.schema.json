@@ -1802,7 +1802,8 @@
             "type": "string",
             "pattern": "^[^/]"
           },
-          "description": "The files whose changes start a build, such as `apps/native/**`: `*` matches inside one\nfolder, and `**` matches any depth. A push that changes none of them starts nothing.\nDefaults to every push. The trigger URL always builds.",
+          "description": "The files whose changes start a build, such as `apps/native/**`: `*` matches inside one\nfolder, and `**` matches any depth. A push that changes none of them starts nothing.\nDefaults to every push. The trigger URL always builds. Up to 100 patterns, with 10,000\ncharacters together.",
+          "maxItems": 100,
           "examples": [
             [
               "apps/native/**",
@@ -1819,7 +1820,8 @@
             "type": "string",
             "pattern": "^[^/]"
           },
-          "description": "Files that never start a build, written like `paths`, such as `**/*.md`. Defaults to none.",
+          "description": "Files that never start a build, written like `paths`, such as `**/*.md`. Defaults to none.\nUp to 100 patterns, with 10,000 characters together.",
+          "maxItems": 100,
           "examples": [
             [
               "**/*.md"

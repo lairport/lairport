@@ -6060,7 +6060,8 @@ fn the_navigator_is_generated() {
         "class NativeNavigator internal constructor(",
         "fun error(field: String): String?",
         "fun visit(url: String, replace: Boolean = false, keepState: Boolean = false)",
-        "fun post(url: String, data: Map<String, Any?> = emptyMap(), files: Map<String, NativeFile> = emptyMap())",
+        "fun post(url: String, data: Map<String, Any?> = emptyMap(), files: Map<String, NativeFile> = emptyMap(), replace: Boolean = false)",
+        "fun clearErrors()",
         "fun reload(only: List<String> = emptyList())",
         "fun hasMore(prop: String): Boolean",
         "fun loadMore(prop: String)",
@@ -6087,7 +6088,8 @@ fn the_navigator_is_generated() {
         "@MainActor\nfinal class NativeNavigator: ObservableObject {",
         "func error(_ field: String) -> String?",
         "func visit(_ url: String, replace: Bool = false, keepState: Bool = false)",
-        "func post(_ url: String, _ data: [String: Any] = [:], files: [String: NativeFile] = [:])",
+        "func post(_ url: String, _ data: [String: Any] = [:], files: [String: NativeFile] = [:], replace: Bool = false)",
+        "func clearErrors()",
         "func reload(only: [String] = [])",
         "func hasMore(_ prop: String) -> Bool",
         "func loadMore(_ prop: String)",
@@ -6100,7 +6102,10 @@ fn the_navigator_is_generated() {
         assert!(swift.contains(item), "{item} is not in {swift}");
     }
     let checked = swift.find("JSONSerialization.isValidJSONObject(data)").unwrap();
-    assert!(checked < swift.find("JSONSerialization.data(withJSONObject: data)").unwrap(), "a date can't end the app");
+    assert!(
+        checked < swift.find("JSONSerialization.data(withJSONObject: data, options: .sortedKeys)").unwrap(),
+        "a date can't end the app"
+    );
 
     // A page whose props don't fit its screen opens as a web page.
     let host = config.android_screens();
@@ -6493,6 +6498,44 @@ fn a_native_screen_replaces_a_page_and_loads_more() {
     for navigator in [config.android_navigator(), config.ios_screens()] {
         assert!(navigator.contains(r#"page["scrollProps"]"#) && navigator.contains(r#""nextPage""#), "{navigator}");
     }
+}
+
+/// Back from a new note opened its form again.
+#[test]
+fn a_native_form_can_give_its_place_in_the_history_to_the_next_page() {
+    let config = with_screens("com.acme.app");
+    let (android, ios) = (config.android_plugin(), config.ios_plugin());
+    assert!(config.android_navigator().contains("JsonArray(uploads).toString(), replace)"));
+    assert!(config.ios_screens().contains("String(decoding: sent, as: UTF8.self), replace)"));
+    let form = between(&android, "    private fun sendForm(", "\n    }\n");
+    assert!(form.contains("window.__lairportPost(${quote(url)}, $data, $files, { replace: $replace })"), "{form}");
+    let form = between(&ios, "        post: { [weak self]", "\n        },\n");
+    assert!(
+        form.contains(r"window.__lairportPost(\(quoted)[0], \(data), \(files), { replace: \(replace) })"),
+        "{form}"
+    );
+}
+
+/// A delete dialog that was closed after a wrong password showed the error when it opened again.
+#[test]
+fn a_native_screen_clears_the_errors_of_its_form() {
+    let config = with_screens("com.acme.app");
+    let (kotlin, swift) = (config.android_navigator(), config.ios_screens());
+    // The page still has them as it draws again, such as for Back. The next form can get the same ones.
+    let clear = between(&kotlin, "    fun clearErrors() {", "\n    }\n");
+    assert!(clear.contains("cleared = errors\n        errors = emptyMap()"), "{clear}");
+    assert!(
+        between(&kotlin, "    internal fun show(", "\n    }\n")
+            .contains("errors = if (sent == cleared) emptyMap() else sent")
+    );
+    assert!(between(&kotlin, "    fun post(", "\n    }\n").contains("cleared = emptyMap()"));
+
+    let clear = between(&swift, "    func clearErrors() {", "\n    }\n");
+    assert!(clear.contains("cleared = errors\n        errors = [:]"), "{clear}");
+    assert!(
+        between(&swift, "    fileprivate func show(", "\n    }\n").contains("errors = sent == cleared ? [:] : sent")
+    );
+    assert!(between(&swift, "    func post(", "\n    }\n").contains("cleared = [:]"));
 }
 
 /// A form error for a field that this version of the app doesn't draw left the user stuck.
@@ -7124,7 +7167,9 @@ fn an_automation_takes_as_many_paths_as_lairport_cloud() {
         )
     };
     let help = Some("use a pattern for a whole folder, such as `apps/native/**`".to_owned());
+    let schema = lairport_config::json_schema();
     for key in ["paths", "ignore_paths"] {
+        assert_eq!(schema["$defs"]["Automation"]["properties"][key]["maxItems"], 100, "{key}");
         let refused = |patterns: &[String], message: &str| {
             let error = errors(&automation(key, patterns));
             let at = format!("cloud.automations[0].{key}");

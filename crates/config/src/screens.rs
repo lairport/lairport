@@ -164,10 +164,19 @@ class NativeNavigator internal constructor(private val actions: ScreenActions) {
     var errors by mutableStateOf<Map<String, String>>(emptyMap())
         private set
 
+    // The errors that the screen cleared. The page still has them as it draws again, such as for Back.
+    private var cleared = emptyMap<String, String>()
     private var more by mutableStateOf<Set<String>>(emptySet())
 
     /** The validation error of one field, such as `navigator.error("email")`. */
     fun error(field: String): String? = errors[field]
+
+    /** Empties [errors], such as when the user closes a dialog with a form. */
+    fun clearErrors() {
+        if (errors.isEmpty()) return
+        cleared = errors
+        errors = emptyMap()
+    }
 
     /**
      * Opens a page. With `replace`, Back skips this one, and with `keepState`, the page keeps its
@@ -179,9 +188,10 @@ class NativeNavigator internal constructor(private val actions: ScreenActions) {
      * Sends the form like an Inertia form: validation errors come back in [errors], and a redirect
      * opens its page. For a route that takes PATCH, PUT, or DELETE, add `"_method" to "patch"`, as
      * a Laravel form does. The files can have 10 MB together. While a form is on its way,
-     * [processing] is true, and another one isn't sent.
+     * [processing] is true, and another one isn't sent. With `replace`, Back skips this page, such
+     * as the empty form after a new note is saved.
      */
-    fun post(url: String, data: Map<String, Any?> = emptyMap(), files: Map<String, NativeFile> = emptyMap()) {
+    fun post(url: String, data: Map<String, Any?> = emptyMap(), files: Map<String, NativeFile> = emptyMap(), replace: Boolean = false) {
         if (processing) return
         val form = data.mapValues { (key, value) ->
             json(value) ?: run {
@@ -195,11 +205,12 @@ class NativeNavigator internal constructor(private val actions: ScreenActions) {
         }
         // At once, because a second tap can come before the page answers.
         processing = true
+        cleared = emptyMap()
         val uploads = files.map { (field, file) ->
             val content = Base64.encodeToString(file.bytes, Base64.NO_WRAP)
             JsonObject(mapOf("field" to field, "name" to file.name, "type" to file.type, "data" to content).mapValues { JsonPrimitive(it.value) })
         }
-        actions.post(url, JsonObject(form).toString(), JsonArray(uploads).toString())
+        actions.post(url, JsonObject(form).toString(), JsonArray(uploads).toString(), replace)
     }
 
     /** Loads the page's props again, or only the ones you name. */
@@ -227,10 +238,11 @@ class NativeNavigator internal constructor(private val actions: ScreenActions) {
 
     internal fun show(page: JsonObject) {
         val props = page["props"] as? JsonObject
-        errors = (props?.get("errors") as? JsonObject).orEmpty().mapNotNull { (field, value) ->
+        val sent = (props?.get("errors") as? JsonObject).orEmpty().mapNotNull { (field, value) ->
             val message = if (value is JsonArray) value.firstOrNull() else value
             (message as? JsonPrimitive)?.contentOrNull?.let { field to it }
         }.toMap()
+        errors = if (sent == cleared) emptyMap() else sent
         more = (page["scrollProps"] as? JsonObject).orEmpty()
             .filterValues { ((it as? JsonObject)?.get("nextPage") ?: JsonNull) != JsonNull }.keys
     }
@@ -568,6 +580,8 @@ final class NativeNavigator: ObservableObject {
     /// The validation errors of the last form sent, by field.
     @Published private(set) var errors: [String: String] = [:]
 
+    // The errors that the screen cleared. The page still has them as it draws again, such as for Back.
+    private var cleared: [String: String] = [:]
     @Published private var more: Set<String> = []
     private let actions: LairportScreenActions
 
@@ -580,6 +594,13 @@ final class NativeNavigator: ObservableObject {
         errors[field]
     }
 
+    /// Empties `errors`, such as when the user closes a dialog with a form.
+    func clearErrors() {
+        if errors.isEmpty { return }
+        cleared = errors
+        errors = [:]
+    }
+
     /// Opens a page. With `replace`, Back skips this one, and with `keepState`, the page keeps its
     /// state, such as for a search that visits the same page as the user types.
     func visit(_ url: String, replace: Bool = false, keepState: Bool = false) {
@@ -589,8 +610,9 @@ final class NativeNavigator: ObservableObject {
     /// Sends the form like an Inertia form: validation errors come back in `errors`, and a redirect
     /// opens its page. For a route that takes PATCH, PUT, or DELETE, add `"_method": "patch"`, as a
     /// Laravel form does. The files can have 10 MB together. While a form is on its way, `processing`
-    /// is true, and another one isn't sent.
-    func post(_ url: String, _ data: [String: Any] = [:], files: [String: NativeFile] = [:]) {
+    /// is true, and another one isn't sent. With `replace`, Back skips this page, such as the empty
+    /// form after a new note is saved.
+    func post(_ url: String, _ data: [String: Any] = [:], files: [String: NativeFile] = [:], replace: Bool = false) {
         if processing { return }
         // A date or NaN would end the app in `data(withJSONObject:)`, which throws no Swift error.
         guard JSONSerialization.isValidJSONObject(data) else {
@@ -604,11 +626,13 @@ final class NativeNavigator: ObservableObject {
         let uploads = files.map { field, file in
             ["field": field, "name": file.name, "type": file.type, "data": file.data.base64EncodedString()]
         }
-        guard let form = try? JSONSerialization.data(withJSONObject: data),
+        // A dictionary has no order of its own, and the page compares the form with the last one.
+        guard let form = try? JSONSerialization.data(withJSONObject: data, options: .sortedKeys),
             let sent = try? JSONSerialization.data(withJSONObject: uploads) else { return }
         // At once, because a second tap can come before the page answers.
         processing = true
-        actions.post(url, String(decoding: form, as: UTF8.self), String(decoding: sent, as: UTF8.self))
+        cleared = [:]
+        actions.post(url, String(decoding: form, as: UTF8.self), String(decoding: sent, as: UTF8.self), replace)
     }
 
     /// Loads the page's props again, or only the ones you name.
@@ -652,9 +676,10 @@ final class NativeNavigator: ObservableObject {
 
     fileprivate func show(_ page: [String: Any]) {
         let props = page["props"] as? [String: Any]
-        errors = (props?["errors"] as? [String: Any] ?? [:]).compactMapValues { value in
+        let sent = (props?["errors"] as? [String: Any] ?? [:]).compactMapValues { value in
             value as? String ?? (value as? [String])?.first
         }
+        errors = sent == cleared ? [:] : sent
         let scrolls = page["scrollProps"] as? [String: [String: Any]] ?? [:]
         more = Set(scrolls.filter { !(($0.value["nextPage"] ?? NSNull()) is NSNull) }.keys)
     }

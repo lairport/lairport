@@ -528,8 +528,9 @@ struct LairportScreenActions {
     /// The page's address, whether it replaces this one in the history, and whether it keeps the
     /// page's state.
     let visit: (String, Bool, Bool) -> Void
-    /// The form's address, and its data and files as JSON.
-    let post: (String, String, String) -> Void
+    /// The form's address, its data and files as JSON, and whether the page that answers replaces
+    /// this one in the history.
+    let post: (String, String, String, Bool) -> Void
     let back: () -> Void
     /// Loads these props again, or all of them when the list is empty, as pull to refresh does.
     let reload: ([String]) -> Void
@@ -2121,7 +2122,7 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
                 options: "{ replace: \(replace), preserveState: \(keepState), preserveScroll: \(keepState) }")
             self.keepsState = keepState
         },
-        post: { [weak self] url, data, files in
+        post: { [weak self] url, data, files, replace in
             guard let self = self else { return }
             self.keepsState = false
             if self.offlinePage() != nil { return self.queueForm(url, data, files) }
@@ -2135,7 +2136,7 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
             // takes `/\evil.com` for another host.
             let quoted = String(data: try! JSONSerialization.data(withJSONObject: [url, server.absoluteString]), encoding: .utf8)!
             self.webview?.evaluateJavaScript(
-                "location.origin === \(quoted)[1] && new URL(\(quoted)[0], location.href).origin === location.origin && window.__lairportPost && window.__lairportPost(\(quoted)[0], \(data), \(files))"
+                "location.origin === \(quoted)[1] && new URL(\(quoted)[0], location.href).origin === location.origin && window.__lairportPost && window.__lairportPost(\(quoted)[0], \(data), \(files), { replace: \(replace) })"
             ) { [weak self] started, _ in
                 // Without the page's hook, or when it refuses the form, nothing says that it ended.
                 if started as? Bool != true { self?.endVisit() }
@@ -3007,7 +3008,8 @@ fun parseRules(text: String): List<Rule>? {
 /// What a native screen asks of the app: open a page, send a form, or go back. Each goes through
 /// the WebView, as the page's own links and forms do.
 /// `visit` takes the page's address, whether it replaces this one in the history, and whether it
-/// keeps the page's state. `post` takes the form's address, and its data and files as JSON.
+/// keeps the page's state. `post` takes the form's address, its data and files as JSON, and whether
+/// the page that answers replaces this one in the history.
 /// `reload` loads these props again, or all of them when the list is empty, as pull to refresh does,
 /// and `loadMore` adds the next page of an `inertia::scroll` prop to its rows. `showWebPage` shows
 /// this page as a web page until the user leaves it, and `forgetPages` deletes the pages kept for
@@ -3015,7 +3017,7 @@ fun parseRules(text: String): List<Rule>? {
 /// and `setTheme` read and change the app's Appearance setting, `light`, `dark`, or `system`.
 class ScreenActions(
     val visit: (String, Boolean, Boolean) -> Unit,
-    val post: (String, String, String) -> Unit,
+    val post: (String, String, String, Boolean) -> Unit,
     val back: () -> Unit,
     val reload: (List<String>) -> Unit,
     val loadMore: (String) -> Unit,
@@ -4322,7 +4324,7 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
             webView?.let { visit(it, serverUrl(it, url), false, options) }
             keepsState = keepState
         },
-        post = { url, data, files -> sendForm(url, data, files) },
+        post = { url, data, files, replace -> sendForm(url, data, files, replace) },
         back = { goBack() },
         reload = { only -> reloadPage(only) },
         loadMore = { prop ->
@@ -4341,7 +4343,7 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
         title = { webView?.title.orEmpty().ifEmpty { activity.title.toString() } },
     )
 
-    private fun sendForm(url: String, data: String, files: String) {
+    private fun sendForm(url: String, data: String, files: String, replace: Boolean) {
         val webView = webView ?: return
         keepsState = false
         if (offlinePage(webView) != null) return queueForm(webView, url, data, files)
@@ -4357,7 +4359,7 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
         // takes `/\evil.com` for another host.
         val quote = org.json.JSONObject::quote
         webView.evaluateJavascript(
-            "location.origin === ${quote(server)} && new URL(${quote(url)}, location.href).origin === location.origin && window.__lairportPost && window.__lairportPost(${quote(url)}, $data, $files)"
+            "location.origin === ${quote(server)} && new URL(${quote(url)}, location.href).origin === location.origin && window.__lairportPost && window.__lairportPost(${quote(url)}, $data, $files, { replace: $replace })"
         ) { started ->
             // Without the page's hook, or when it refuses the form, nothing says that it ended.
             if (started != "true") endVisit()

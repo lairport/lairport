@@ -8,9 +8,9 @@ use crate::plugins::{Os, PHONES};
 use crate::validate::{
     APP_ID_PATTERN, APP_STORE_ID_PATTERN, CLI_ARG_PATTERN, CLI_SHORT_PATTERN, COLOR_PATTERN, CRATE_PATTERN,
     FEATURE_PATTERN, HOST_PATTERN, LOWEST_COMPILE_SDK, LOWEST_MIN_SDK, LOWEST_WINDOW_HEIGHT, LOWEST_WINDOW_WIDTH,
-    MAJOR_MINOR_PATTERN, NETWORK_HOST_PATTERN, PERMISSION_PATTERN, PLUGIN_NAME_PATTERN, PROFILE_NAME_PATTERN,
-    REPO_PATH_PATTERN, REPO_PATTERN, SCHEME_PATTERN, SEMVER_PATTERN, SPDX_EXPRESSION_PATTERN, TEAM_ID_PATTERN,
-    VARIABLE_PATTERN,
+    MAJOR_MINOR_PATTERN, MOST_PATTERNS, NETWORK_HOST_PATTERN, PERMISSION_PATTERN, PLUGIN_NAME_PATTERN,
+    PROFILE_NAME_PATTERN, REPO_PATH_PATTERN, REPO_PATTERN, SCHEME_PATTERN, SEMVER_PATTERN, SPDX_EXPRESSION_PATTERN,
+    TEAM_ID_PATTERN, VARIABLE_PATTERN,
 };
 
 /// The configuration of a Laravel Rust app's iOS, Android, and desktop apps, read from
@@ -1277,14 +1277,16 @@ pub struct Automation {
     pub environment: Option<String>,
     /// The files whose changes start a build, such as `apps/native/**`: `*` matches inside one
     /// folder, and `**` matches any depth. A push that changes none of them starts nothing.
-    /// Defaults to every push. The trigger URL always builds.
+    /// Defaults to every push. The trigger URL always builds. Up to 100 patterns, with 10,000
+    /// characters together.
     // Not a plain list, because `paths = []` clears the dashboard's paths and no key keeps them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(extend("items" = { "type": "string", "pattern": REPO_PATH_PATTERN }, "examples" = [["apps/native/**", "lairport.toml"]]))]
+    #[schemars(extend("items" = { "type": "string", "pattern": REPO_PATH_PATTERN }, "maxItems" = MOST_PATTERNS, "examples" = [["apps/native/**", "lairport.toml"]]))]
     pub paths: Option<Vec<String>>,
     /// Files that never start a build, written like `paths`, such as `**/*.md`. Defaults to none.
+    /// Up to 100 patterns, with 10,000 characters together.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(extend("items" = { "type": "string", "pattern": REPO_PATH_PATTERN }, "examples" = [["**/*.md"]]))]
+    #[schemars(extend("items" = { "type": "string", "pattern": REPO_PATH_PATTERN }, "maxItems" = MOST_PATTERNS, "examples" = [["**/*.md"]]))]
     pub ignore_paths: Option<Vec<String>>,
 }
 
