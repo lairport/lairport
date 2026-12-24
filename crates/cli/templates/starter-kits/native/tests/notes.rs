@@ -40,7 +40,7 @@ async fn users_can_write_change_and_delete_a_note(app: Application) -> laravel::
         .assert_ok()
         .assert_inertia()
         .equals("note.body", "Milk and eggs");
-    app.get(&format!("{url}/edit"))
+    app.get(format!("{url}/edit"))
         .acting_as(&user)
         .await
         .assert_ok()
@@ -84,7 +84,7 @@ async fn nobody_opens_changes_or_deletes_someone_elses_note(app: Application) ->
     let url = format!("/notes/{}", note.id);
 
     app.get(&url).acting_as(&other).await.assert_forbidden();
-    app.get(&format!("{url}/edit"))
+    app.get(format!("{url}/edit"))
         .acting_as(&other)
         .await
         .assert_forbidden();
@@ -126,7 +126,7 @@ async fn search_finds_only_your_own_notes(app: Application) -> laravel::Result<(
         ("nothing", vec![]),
         ("", vec!["snake_case", "Loan", "Sale", "Shopping", "Milk"]),
     ] {
-        app.get(&format!("/notes?search={search}"))
+        app.get(format!("/notes?search={search}"))
             .acting_as(&user)
             .await
             .assert_ok()
