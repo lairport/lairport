@@ -86,7 +86,7 @@ sleep 1
 screenshot done
 adb shell am force-stop "$app"
 
-# Run 3: the app is closed during a recording.
+# Run 3: the app is closed during a recording. Its page reports done too, right after close now.
 echo '{ "close": true }' > "$here/page/expect.json"
 launch
 wait_for '^PASS close now' 1
@@ -97,7 +97,7 @@ adb shell am force-stop "$app"
 # Run 4: the recording is still there.
 echo "{ \"found\": true, \"sound\": $sound }" > "$here/page/expect.json"
 launch
-wait_for '^PASS done' 3
+wait_for '^PASS done' 4
 sleep 1
 screenshot found
 adb shell am force-stop "$app"
@@ -107,4 +107,4 @@ for file in form raw found; do
     [[ -s "$out/$file.m4a" ]] && command -v ffprobe > /dev/null \
         && echo "$file.m4a: $(ffprobe -v error -show_entries format=format_name,duration -of csv=p=0 "$out/$file.m4a")"
 done
-! grep -q '^FAIL' "$log" && [[ "$(grep -c '^PASS done 0 failed' "$log")" == 3 ]]
+! grep -q '^FAIL' "$log" && [[ "$(grep -c '^PASS done 0 failed' "$log")" == 4 ]]

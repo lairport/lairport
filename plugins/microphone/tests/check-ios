@@ -67,6 +67,7 @@ sleep 1
 screenshot done
 xcrun simctl terminate "$device" "$app_id" || true
 
+# The page of this run reports done too, right after close now.
 echo '{ "close": true }' > "$here/page/expect.json"
 xcrun simctl launch "$device" "$app_id" > /dev/null
 wait_for '^PASS close now' 1 || exit 1
@@ -74,7 +75,7 @@ xcrun simctl terminate "$device" "$app_id"
 
 echo '{ "found": true, "sound": false }' > "$here/page/expect.json"
 xcrun simctl launch "$device" "$app_id" > /dev/null
-wait_for '^PASS done' 3 || exit 1
+wait_for '^PASS done' 4 || exit 1
 sleep 1
 screenshot found
 xcrun simctl terminate "$device" "$app_id" || true
@@ -83,4 +84,4 @@ cat "$log"
 for file in form raw found; do
     [[ -s "$out/$file.m4a" ]] && echo "$file.m4a: $(afinfo "$out/$file.m4a" | grep -E 'File type|duration' | tr '\n' ' ')"
 done
-! grep -q '^FAIL' "$log" && [[ "$(grep -c '^PASS done 0 failed' "$log")" == 3 ]]
+! grep -q '^FAIL' "$log" && [[ "$(grep -c '^PASS done 0 failed' "$log")" == 4 ]]

@@ -2,7 +2,8 @@
 # The media check on the iOS simulator: builds the check app and runs the first launch of the page,
 # which plays, pauses, seeks, is refused, and then plays and records in both orders, since iOS has
 # one audio session for the two plugins. The simulator records from the Mac's audio input. Without
-# one it records silence, so the recording then needs no sound. Writes server.log and a screenshot
+# one, or with only a virtual one such as BlackHole on a CI Mac, it records silence, so the
+# recording then needs no sound. Writes server.log and a screenshot
 # to out/, and exits non-zero unless every check passes. Runs on macOS with Xcode and ffmpeg.
 #
 #   plugins/media/tests/check-ios
@@ -30,7 +31,8 @@ xcrun simctl uninstall "$device" "$app_id" 2> /dev/null || true
 xcrun simctl install "$device" "$app"
 
 sound=false
-system_profiler SPAudioDataType 2>/dev/null | grep 'Input Channels' > /dev/null && sound=true
+system_profiler -json SPAudioDataType 2>/dev/null | jq -e '[.SPAudioDataType[]._items[]?
+    | select(.coreaudio_device_input and .coreaudio_device_transport != "coreaudio_device_type_virtual")] | length > 0' > /dev/null && sound=true
 echo "{ \"sound\": $sound }" > "$here/page/expect.json"
 
 python3 -u "$here/server.py" > "$log" 2>&1 &
@@ -49,5 +51,5 @@ xcrun simctl io "$device" screenshot "$out/done.png" > /dev/null 2>&1
 xcrun simctl terminate "$device" "$app_id" 2> /dev/null || true
 
 cat "$log"
-$sound || echo 'Not checked: the sound of the recording, since this Mac has no audio input.'
+$sound || echo 'Not checked: the sound of the recording, since this Mac has no audio input but a virtual one.'
 ! grep -q '^FAIL' "$log" && grep -q '^PASS done 0 failed' "$log"

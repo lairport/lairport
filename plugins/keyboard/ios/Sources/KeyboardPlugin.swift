@@ -81,9 +81,21 @@ class KeyboardPlugin: Plugin {
     trigger("change", data: ["open": open, "height": height])
   }
 
+  /// `covers` counts from the WebView's bottom, and a page without viewport-fit=cover ends above the
+  /// home indicator and starts below the status bar, so the page works out how much of it that is.
   private func setInset() {
-    webView?.evaluateJavaScript(
-      "document.documentElement.style.setProperty('--keyboard-inset', '\(covers)px')", completionHandler: nil)
+    guard let webView = webView else { return }
+    let height = Int(webView.bounds.height)
+    let top = Int(webView.safeAreaInsets.top)
+    let script = """
+      (() => {
+        const root = document.documentElement;
+        const top = root.clientHeight >= \(height) - 1 ? 0 : \(top);
+        const covers = Math.max(0, top + root.clientHeight - (\(height) - \(covers)));
+        root.style.setProperty('--keyboard-inset', covers + 'px');
+      })()
+      """
+    webView.evaluateJavaScript(script, completionHandler: nil)
   }
 
   /// A new document starts without --keyboard-inset. Only the plugin's Rust calls this.
@@ -112,10 +124,11 @@ class KeyboardPlugin: Plugin {
   // WKWebView asks its text view for the bar of arrows and Done above the keyboard. To hide it,
   // the text view becomes a subclass whose inputAccessoryView is nil; to show it, its class again.
   private func showAccessoryBar(_ visible: Bool) {
+    // By its class or one made from it, since a hidden bar leaves the text view in the subclass.
     guard
-      let content = webView?.scrollView.subviews.first(where: {
-        String(describing: type(of: $0)).hasPrefix("WKContent")
-      }), let current = object_getClass(content)
+      let contentView = NSClassFromString("WKContentView"),
+      let content = webView?.scrollView.subviews.first(where: { $0.isKind(of: contentView) }),
+      let current = object_getClass(content)
     else { return }
     let name = "LairportNoAccessoryBar"
 
