@@ -185,9 +185,9 @@ blocked_commands = ["reset_cache"]
 
 ## Access Control
 
-Your server decides who may do what, as it does for your website. These two checks help your pages, but they are not access control:
+Your server decides who may do what, as it does for your website. These checks help your pages, but they are not access control:
 
-- **`lairport::native`** serves a route only to the app. It reads the user agent, which anyone can send from any program.
+- **`lairport::native`** serves a route only to the app, and **`lairport::phone`** only to the app on a phone. They read the user agent, which anyone can send from any program, so they are [not authorization](/laravel-server/#limiting-a-route-to-the-app).
 - **`native.biometrics.authenticate()`** asks for a face or a fingerprint, and answers in the page. A script can skip the question, and your server can't check the answer.
 
 Put `auth` middleware and your policies on every route that needs them, also on the routes that only the app uses. To keep a login itself behind a face or a fingerprint, use [biometric login](/native-plugins/#biometric-login).

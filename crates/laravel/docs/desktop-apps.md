@@ -327,7 +327,7 @@ On a Mac, `native.biometrics` asks for Touch ID, or for the Mac's password when 
 
 The [JavaScript adapter](/js-adapter/) lists what each method does in a browser.
 
-The desktop app names itself in its user agent, so on your server `request.native_platform()` returns its system and `request.is_phone_app()` returns `false`. Your pages get the sidebar a browser gets, and the native tab bar doesn't appear. Links to other hosts open in the browser, and `deep_links.schemes` open the app.
+The desktop app names itself in its user agent, such as `Lairport/1.2.0 (macos; none; lairport/0.14.0)`, or with `windows` or `linux`. So on your server `request.is_native_app()` returns `true`, `request.native_platform()` returns its system, and `request.is_phone_app()` returns `false`. The app draws no native header or tab bar, so `chrome.header` and `chrome.tabs` are `false`, and your pages get the sidebar a browser gets. [Telling the App from a Browser](/laravel-server/#telling-the-app-from-a-browser) lists every method. Links to other hosts open in the browser, and `deep_links.schemes` open the app.
 
 ## Checking Your Computer
 

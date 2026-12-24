@@ -128,7 +128,7 @@ Either way, add a `camera` entry to the `permissions` section. On iOS, its text 
 
 ## The Native Tab Bar
 
-Every app has a native tab bar on iOS and Android, which you define with `[[tabs]]` in your `lairport.toml` file. The tab bar shows only on pages under a tab's path, so it stays hidden on pages such as the login page. Tapping the current tab reloads it, and on Android it hides while the keyboard is open.
+Your app shows a native tab bar on iOS and Android once you define `[[tabs]]` in your `lairport.toml` file. The tab bar shows only on pages under a tab's path, so it stays hidden on pages such as the login page. Tapping the current tab reloads it, and on Android it hides while the keyboard is open.
 
 To start with a tab bar, run `lairport install tabs`. It adds a Home tab at `/dashboard` and a Settings tab at `/settings`, and you point each tab's `path` at a page your app has.
 

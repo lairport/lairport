@@ -2,7 +2,7 @@
 
 ## Introduction
 
-The `lairport-laravel` crate, which your code imports as `lairport`, is the server side of your mobile app. The `init` command adds it, so you don't write any of this yourself. It registers the `lairport:*` commands, serves the files that the app and the phone's operating system fetch from your server, and gives your pages a way to tell the app from a browser.
+The `lairport-laravel` crate, which your code imports as `lairport`, is the server side of your mobile app. The `init` command adds it, so you don't write any of this yourself. It registers the `lairport:*` commands, serves the files that the app and the phone's operating system fetch from your server, and gives your pages a way to tell the app from a browser. It also has middleware that keeps a route to the app, asks people to update an old app, and runs a retried request once.
 
 This guide describes the crate as it is in the latest release.
 
@@ -19,23 +19,58 @@ Application::configure()
     })
 ```
 
-Without a `lairport.toml` file, the provider still registers the commands, but it serves no routes, because there is no app yet. If `lairport.toml` exists but is invalid, the application stops at boot, and the error names `lairport config check`, which shows the line to fix.
+### When `lairport.toml` Has a Problem
+
+The provider reads `lairport.toml` when your server starts, so deploy the file with your server. In production, a problem in the file never takes your website down:
+
+- **A key your server doesn't know**, such as one from a newer version of Lairport, is left out, with a warning in the log. So is a value it can't use, such as an unknown tab icon. The rest of the file works as usual.
+- **A file it can't read or use** is logged as an error in production. Your website runs, but the server doesn't serve the app's links and rules, and `minimum_version` is off. In every other environment the application stops at boot, and the error lists each problem with its line, so you find it before you deploy.
+- **No file at all** means there is no app yet. The provider still registers the commands, but it serves no routes. In production, the log has a warning that names the folder the server looked in.
+
+To check the file yourself, run `lairport config check`.
+
+### Choosing a Profile
+
+Without any setting, your server reads `lairport.toml` as it is, which describes your production app. A staging server answers for another app, so name its `[profiles]` table in the server's `.env` file:
+
+```ini title=".env"
+LAIRPORT_PROFILE=staging
+```
+
+A name without a table counts as a file the server can't use, except `production` and `development`, which then mean the file as it is. [Setting Up the Staging Server](/building/#setting-up-the-staging-server) shows what the profile needs.
 
 ## Running the Lairport Commands
 
-The provider registers six commands: `lairport:init`, `lairport:doctor`, `lairport:dev`, `lairport:sync`, `lairport:build`, and `lairport:submit`. Each one runs the `lairport` command of the same name in your application's folder, and passes along the arguments you give it. So `lairport:dev android` does what `lairport dev android` does.
+The provider registers these commands. Each one runs the `lairport` command of the same name in your application's folder, and passes along the arguments you give it. So `lairport:dev android` does what `lairport dev android` does.
 
-If the `lairport` CLI isn't installed, the command says so and tells you to install it with `cargo install lairport --locked`. The [CLI reference](/cli-reference/) lists every option that each command accepts.
+| Command | What it does |
+| --- | --- |
+| `lairport:init` | Adds the iOS, Android, and desktop apps to your application. |
+| `lairport:install` | Adds optional features to the app, such as tabs or a plugin. |
+| `lairport:doctor` | Checks your computer and `lairport.toml` for building the app. |
+| `lairport:dev` | Runs your application with the app on a phone, simulator, emulator, or the desktop. |
+| `lairport:sync` | Writes the native files in `apps/native` again from `lairport.toml`. |
+| `lairport:config` | Checks `lairport.toml`, and prints its schema or the generated config. |
+| `lairport:build` | Builds the app for a simulator, a device, the desktop, or the stores. |
+| `lairport:credentials` | Creates and checks the keys the app stores need. |
+| `lairport:submit` | Uploads the newest store build to App Store Connect or Google Play. |
+| `lairport:upgrade` | Moves an app from an earlier release to this version of Lairport. |
+| `lairport:login` | Signs in to your Lairport account on this computer. |
+| `lairport:logout` | Signs out of your Lairport account on this computer. |
+
+The CLI has more commands, such as `lairport diff`, which you run with `lairport` itself. If the CLI isn't installed, the command says so and tells you to install it with `cargo install lairport --locked`. The [CLI reference](/cli-reference/) lists every command and its options.
 
 ## Serving the App's Files
 
-The provider serves three files from your application's base path. You don't configure these routes. Each one is served only when the settings it needs are present:
+The provider serves these routes for the app and the phone's operating system. You don't add them yourself. Each one is served only when the settings it needs are present:
 
 | Route | Served when |
 | --- | --- |
 | `/.well-known/lairport/path-configuration.json` | `lairport.toml` is valid. The app reads your `[[rules]]` from it each time it starts, as the [navigation](/navigation/#where-the-navigation-comes-from) guide explains. It answers for the app version in the request's user agent, so a rule with a newer `minimum_version` is left out. The response has the headers `Vary: User-Agent`, `Cache-Control: private, no-cache`, and `Access-Control-Allow-Origin: *`, so don't let a CDN cache it. |
+| `/.well-known/lairport/update` | `lairport.toml` is valid. This page asks the user to update the app, with a link to its store. The `lairport::minimum_version` middleware sends old apps there, and your own pages may link to it. |
 | `/.well-known/assetlinks.json` | `deep_links.hosts` and `deep_links.android_fingerprints` are both set. Android checks it before opening your links in the app, and before your pages sign in with your site's passkeys. |
 | `/.well-known/apple-app-site-association` | `deep_links.hosts` and `ios.team_id` are both set. iOS checks it before opening your links in the app. |
+| `/lairport/oauth` | `oauth = true` is set under `[plugins]`. An OAuth provider sends people back to this address after they sign in, when you use an `https` redirect. The app takes the address itself. If a browser opens it instead, the page has a link that opens your app. See [OAuth Sign-In](/native-plugins/#oauth-sign-in). |
 
 The [configuration reference](/configuration/) describes the `deep_links` keys.
 
@@ -49,29 +84,61 @@ props! {
 }
 ```
 
-The prop has four fields. The `is_app` field tells you whether the request came from the app, `platform` is `ios` or `android` for an app request, `version` is the app's `app.version`, and `chrome` says which parts of the navigation the app draws. The [navigation](/navigation/#reading-the-chrome-in-your-pages) guide describes `chrome` in full.
+The prop has these fields:
 
-To branch on a request in your handlers, use the `NativeRequest` trait. It adds three methods to the request:
+| Field | What it holds |
+| --- | --- |
+| `is_app` | Whether the request came from the app, on a phone or a desktop. |
+| `platform` | `ios`, `android`, `macos`, `windows`, or `linux`. It is `null` for a browser. |
+| `version` | The app's `app.version`, such as `1.2.0`. |
+| `chrome` | Which parts of the current page's navigation the app draws: `header`, `tabs`, and `actions`, the buttons a page puts in the header. It is `null` for a browser. The [navigation](/navigation/#reading-the-chrome-in-your-pages) guide describes it in full. |
+| `lairport_version` | The Lairport version that made the app, such as `0.14.0`. It is `null` for an app built before 0.14. |
 
-```rust
+The desktop app is an app too. It sends a marker such as `Lairport/1.2.0 (macos; none; lairport/0.14.0)`, with `windows` or `linux` on those systems. So `is_app` is `true` there, while every field of `chrome` is `false`, because the desktop app draws no header or tab bar. Use `chrome` to decide whether your layout draws a header, and the platform for what only a phone can do.
+
+To branch on a request in your handlers, use the `NativeRequest` trait. This handler opens a camera page on a phone, and an ordinary form in a browser and in the desktop app:
+
+```rust title="src/http/handlers/receipts.rs"
 use lairport::NativeRequest as _;
 
-if request.is_native_app() {
-    return Ok(inertia::render("Receipts/Camera", ()));
+pub async fn create(request: Request) -> Page {
+    if request.is_phone_app() {
+        return inertia::render("Receipts/Camera", ());
+    }
+
+    inertia::render("Receipts/Create", ())
 }
 ```
 
-The `native_platform()` method returns the app's `Platform`, or `None` for a browser. The `native_app_version()` method returns the app's version as a string, or `None` for a browser. Use these methods rather than reading the user agent yourself.
+The trait adds these methods to the request:
+
+| Method | What it returns |
+| --- | --- |
+| `is_native_app()` | `true` for the app on a phone or a desktop. |
+| `is_phone_app()` | `true` for the app on iOS or Android only. |
+| `native_platform()` | The app's `Platform`, or `None` for a browser. Its `is_desktop()` method is `true` for macOS, Windows, and Linux. |
+| `native_app_version()` | The app's version as a string, or `None` for a browser. |
+| `native_app_at_least("1.4.0")` | `true` when the installed app is that version or newer. `false` for a browser. |
+
+Use these methods rather than reading the user agent yourself. An app that people installed months ago may lack what your newest page needs, and [Updating Installed Apps](/updating-installed-apps/#checking-for-a-feature) shows how to check for it.
 
 ## Limiting a Route to the App
 
-The `lairport::native` middleware serves a route only to the app. A browser gets a `404`, as if the route did not exist. Attach it to a route with `middleware`:
+The `lairport::phone` middleware serves a route only to the app on iOS and Android. A browser and the desktop app get a `404`, as if the route did not exist. Use it for a page that only makes sense on a phone, such as one that scans with the camera:
 
-```rust
-route.get("/scan", receipts::scan).middleware(lairport::native);
+```rust title="src/routes/web.rs"
+use laravel::auth::Authenticate;
+
+route.get("/scan", receipts::scan).middleware(Authenticate).middleware(lairport::phone);
 ```
 
-Use it for pages that only make sense on a phone, such as a camera screen.
+If the page works in the desktop app too, use `lairport::native` instead. It turns away only browsers.
+
+Both read the user agent, which anyone can send from any program. They shape your interface and are not authorization. So keep `Authenticate` beside them, as above, and check your policies in the handler as you do for any other page.
+
+## Turning Away Old Versions
+
+The `lairport::minimum_version` middleware asks people to update when their app is older than `app.minimum_version` in `lairport.toml`. Browsers always pass, and so does every app while the key isn't set. [Requiring a Minimum Version](/updating-installed-apps/#requiring-a-minimum-version) shows when to use it, and which routes to leave out.
 
 ## Running Retried Requests Once
 
@@ -87,13 +154,35 @@ The app can resend a request after the connection drops, so a request can reach 
 
 The middleware acts only on `POST`, `PUT`, `PATCH`, and `DELETE` requests that send the header. Other requests run as usual. The key must be 16 to 255 letters, digits, dashes, or underscores, and any other key gets a `400`. A request body larger than 16 MiB gets a `413`.
 
-A key belongs to the session that sent it. A request without a session belongs to its `Authorization` header instead, so one user never receives another user's saved response. A request with neither runs as usual.
+The first successful (`2xx`) response is saved in your default cache store for 24 hours, or for 7 days when the request came from `native.offline`. The saved response keeps its status and headers, except `Set-Cookie`, and keeps its body when the body is at most 1 MiB and valid UTF-8. A retry with the same key, method, path, and query string gets the saved response back, with an `Idempotent-Replayed: true` header, and your handler does not run again. Error responses are not saved, so a retry runs your handler again.
 
-The first successful (`2xx`) response is saved for 24 hours, in your default cache store. The saved response keeps its status and headers, except `Set-Cookie`, and keeps its body when the body is at most 1 MiB and valid UTF-8. A retry with the same key, method, path, and query string gets the saved response back, with an `Idempotent-Replayed: true` header, and your handler does not run again.
+A retry with the same key but a different request body gets a `422`, so generate a new key for each new request. A form that sends the same files again counts as the same body.
 
-A retry with the same key but a different request body gets a `422`, so generate a new key for each new request. A retry that arrives while the first attempt is still running gets a `409` with a `Retry-After: 1` header, and the running marker expires after one minute. The redirect of an Inertia form is saved too, unless the form had validation errors or your sessions use the `cookie` driver. Other redirects and error responses are not saved, so a retry runs your handler again.
+### Who a Key Belongs To
 
-The offline plugin sends this header on the requests it queues, and native screens send it with their forms. For a form on a web page, [Saving a Form Once](/one-repository/#saving-a-form-once) shows how to send it. The [status](/status/) page lists the stage of the offline plugin.
+A key belongs to the logged-in user, so a retry still gets the saved response after they log out and in again. A guest's key belongs to the session, and the key of a request without a session belongs to its `Authorization` header. One user never receives another user's saved response. A request with none of these runs as usual.
+
+### Redirects
+
+What happens to a redirect depends on who sent the request:
+
+- **An Inertia form** has its redirect saved and sent again unchanged. When the form had validation errors that no page has shown yet, a retry runs your handler again, so your user sees them. The `cookie` session driver can't keep those errors, so with that driver no redirect is saved, and a retry runs again. Set `SESSION_DRIVER` to `database`, `file`, or `redis` to run each form once.
+- **An offline request** from a logged-in user gets a `204` in place of the redirect, because a page can't read one. The target is in an `X-Lairport-Redirect` header. The response is saved, and the request counts as sent.
+- **Any other redirect** is not saved, so a retry runs your handler again. This includes a guest's offline request.
+
+An offline request counts as sent even when its redirect reports a failure. So a handler that redirects `with_errors`, and middleware of yours that redirects a logged-in user, must answer an offline request with JSON instead. [Answering Offline Requests](/native-plugins/#answering-offline-requests) shows how.
+
+### Retries While the First Attempt Runs
+
+A retry that arrives while your handler is still running gets a `409` with a `Retry-After: 1` header. Your handler runs to its end even when the phone disconnects, and its response is saved for the retry. If your server crashes, the key is free again within a minute.
+
+There is one exception. When the phone disconnects before the handler of an Inertia form ends, its redirect is not saved, and a retry runs the handler again. Where a second run would do harm, such as a payment, protect the data itself too, for example with a unique index.
+
+SQLite lets one connection write at a time. With your cache or sessions in the same SQLite file as your data, a retry during a long transaction can get a `500` instead of a `409`, and after 20 seconds it can run your handler again. Redis, PostgreSQL, and MySQL don't have this limit.
+
+### Sending the Header
+
+The offline plugin sends the `Idempotency-Key` header with every request, and native screens send it with their forms. For a form on a web page, [Saving a Form Once](/one-repository/#saving-a-form-once) shows how to send it. The [status](/status/) page lists the stage of the offline plugin.
 
 ## Showing an Error Page
 

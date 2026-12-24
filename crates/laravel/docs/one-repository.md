@@ -415,11 +415,15 @@ Every screen falls into one of four levels. The further down the list you go, th
 
 Keep one page whenever the information on it is the same on every platform, such as a form, a list, or a settings page. Use `useNativeChrome()`, the `app:` variant, and the `@lairport/core` calls, which fall back to web APIs in a browser.
 
-Split a screen into a second Inertia page only when its layout is fundamentally different on a phone, such as a dense web table that becomes a card list on a phone. Both pages still share the same handler, validation, models, and TypeScript components. In your handler, choose the page with `request.is_native_app()`:
+Split a screen into a second Inertia page only when its layout is fundamentally different on a phone, such as a dense web table that becomes a card list on a phone. Both pages still share the same handler, validation, models, and TypeScript components. In your handler, choose the page with `request.is_phone_app()`, from the `lairport::NativeRequest` trait:
 
 ```rust
-inertia::render(if request.is_native_app() { "Mobile/Feed" } else { "Feed" }, props)
+use lairport::NativeRequest as _;
+
+inertia::render(if request.is_phone_app() { "Mobile/Feed" } else { "Feed" }, props)
 ```
+
+The desktop app gets the web page here, because its window has room for it. The `is_native_app()` method is `true` in the desktop app too, so use it only for what every app shares.
 
 Add a native Rust command only when you need an operating-system feature that `@lairport/core` doesn't cover, or code that should run offline. Register the command with `tauri::generate_handler!` in `apps/native/src/lib.rs`. `lairport sync` finds it and lets your pages call it with `native.invoke`. Any script on your pages can call it too, so check each argument as you check a request. To keep a command from your pages, list it under [`server.blocked_commands`](/auth-and-security/#limiting-your-own-commands). Put any Rust that the server also needs in `crates/shared`, so that both sides agree.
 
