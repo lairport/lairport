@@ -36,6 +36,8 @@ The player sends no session cookie, so a route behind a login refuses it. Play a
 
 On Android, only your app chooses what plays. The system's own controls, Bluetooth, and apps the user gave access to notifications, such as a watch's app, can pause and seek. Any other app is refused.
 
+On Android, the audio ends when the user swipes your app away from the recent apps.
+
 Recording with the microphone plugin while audio plays pauses the player, and your page hears an `interrupted` change. Once the recording stops, Android carries on by itself. On iOS, call `resume()`.
 
 Playing during a recording differs too. iOS refuses `play()` and `resume()` with the code `unavailable` until the recording stops, even while it is paused. Android plays, and pauses the recording. To do the same on both, stop the recording before you play.

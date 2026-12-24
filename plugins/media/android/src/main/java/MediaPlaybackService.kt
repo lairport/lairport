@@ -70,12 +70,13 @@ class MediaPlaybackService : MediaSessionService() {
         return super.onStartCommand(intent.takeIf { ours }, flags, startId)
     }
 
-    /** Swiping the app away keeps the audio playing, as podcast apps do, and ends a paused player. */
+    /**
+     * Swiping the app away ends its audio. The app's process ends with its last screen, so nothing
+     * could play on, and Android would only start this service again without a player.
+     */
     override fun onTaskRemoved(rootIntent: Intent?) {
-        val player = session?.player
-        if (player == null || !player.playWhenReady || player.mediaItemCount == 0) {
-            stopSelf()
-        }
+        session?.player?.stop()
+        stopSelf()
     }
 
     override fun onDestroy() {

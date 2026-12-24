@@ -2,8 +2,8 @@
 # Runs the media check page on a running Android phone or emulator. The first launch plays, pauses,
 # seeks, and records. Then a second app asks for control and must be refused, the audio plays on
 # for 30 seconds with the screen off, and the pause and play buttons work. The script removes the
-# app from the recent apps, as a swipe does, and opens it again: the page finds the audio still
-# playing, starts a second track with the screen off, and stops. Screenshots, `dumpsys
+# app from the recent apps, as a swipe does, which ends its audio. It opens the app again, and the
+# page plays a second track with the screen off, and stops. Screenshots, `dumpsys
 # media_session`, and logs go into out/; it exits non-zero unless every check passes.
 #
 # The phone needs no screen lock. Only an emulator can take a phone call here, so a phone skips
@@ -143,7 +143,7 @@ task="$(adb shell am stack list | tr -d '\r' | awk -v app=" $app/" '
 adb shell am stack remove "$task"
 sleep 5
 session swiped-away
-check 'it plays after the app is swiped away' is_playing swiped-away
+check 'the audio ends with the swiped app' is_silent swiped-away
 
 # Run 2: the app opens again.
 launch
