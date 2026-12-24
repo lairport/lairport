@@ -59,8 +59,8 @@ describe('transfers, and moving files', () => {
 
     it('downloads into the documents folder, reporting progress as the older plugin sends it', async () => {
         const app = inOlderApp(android, (command, args) => {
-            if (command === 'plugin:lairport-files|destination') {
-                return `/data/user/0/app.acme/files/Documents/${args?.name}`;
+            if (command === 'plugin:path|resolve_directory') {
+                return `/data/user/0/app.acme/files/Documents/${args?.path}`;
             }
             if (command === 'plugin:upload|download') {
                 app.send({ progress: 6, progressTotal: 10, total: 10, transferSpeed: 0 });
@@ -75,10 +75,10 @@ describe('transfers, and moving files', () => {
 
         expect(app.invoke.mock.calls.map(([command]) => command)).toEqual([
             'plugin:lairport-transfer|download',
-            'plugin:lairport-files|destination',
+            'plugin:path|resolve_directory',
             'plugin:upload|download',
         ]);
-        expect(app.calls('plugin:lairport-files|destination')).toEqual([{ name: 'march 2026.pdf' }]);
+        expect(app.calls('plugin:path|resolve_directory')).toEqual([{ directory: 6, path: 'march 2026.pdf' }]);
         expect(app.calls('plugin:upload|download')).toEqual([
             {
                 url: 'https://acme.com/reports/march%202026.pdf?signature=abc',
@@ -101,47 +101,23 @@ describe('transfers, and moving files', () => {
     });
 
     it.each([
-        [mac, '/Users/ada/Downloads/report (1).pdf'],
-        ['Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36', 'C:\\Users\\ada\\Downloads\\report (1).pdf'],
-    ])('gives the free name an app without the new plugin chose, in %s', async (userAgent, path) => {
-        const app = inOlderApp(userAgent, (command) => (command === 'plugin:lairport-files|destination' ? path : undefined));
+        ['a phone', android, 6, '/docs/a.txt'],
+        ['a Mac', mac, 7, '/Users/ada/Downloads/a.txt'],
+        ['Windows', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36', 7, 'C:\\Users\\ada\\Downloads\\a.txt'],
+    ])('finds the folder itself in an app from before 0.14 on %s', async (_, userAgent, directory, path) => {
+        const app = inOlderApp(userAgent, (command) => (command === 'plugin:path|resolve_directory' ? path : undefined));
 
-        expect(await native.files.download('https://acme.com/report.pdf')).toMatchObject({ path, name: 'report (1).pdf' });
-        expect(app.calls('plugin:upload|download')).toEqual([expect.objectContaining({ filePath: path })]);
-    });
-
-    it.each([
-        ['a phone', android, 6, 'Command plugin:lairport-files|destination not allowed by ACL'],
-        ['a phone, in a debug build', android, 6, 'lairport-files.destination not allowed. Command not found'],
-        ['the desktop', mac, 7, 'plugin lairport-files not found'],
-    ])('finds the folder itself in an app from before 0.14 on %s', async (_, userAgent, directory, refusal) => {
-        const app = inOlderApp(userAgent, (command, args) => {
-            if (command === 'plugin:lairport-files|destination') {
-                throw refusal;
-            }
-
-            return command === 'plugin:path|resolve_directory' ? `/docs/${args?.path}` : undefined;
-        });
-
-        expect(await native.files.download('https://acme.com/a.txt')).toMatchObject({ path: '/docs/a.txt', name: 'a.txt' });
-        expect(app.calls('plugin:path|resolve_directory')).toEqual([{ directory, path: 'a.txt' }]);
-        expect(app.calls('plugin:upload|download')).toEqual([expect.objectContaining({ filePath: '/docs/a.txt' })]);
-    });
-
-    it('passes on why the older app refused the place, without another call', async () => {
-        const refusal = "report.pdf already exists in Downloads, and this app didn't save it. Choose another name.";
-        const app = inOlderApp(mac, () => {
-            throw refusal;
-        });
-
-        await expect(native.files.download('https://acme.com/report.pdf')).rejects.toThrow(refusal);
-        expect(app.invoke.mock.calls.slice(1)).toEqual([['plugin:lairport-files|destination', { name: 'report.pdf' }]]);
+        expect(await native.files.download('https://acme.com/a.txt')).toMatchObject({ path, name: 'a.txt' });
+        expect(app.invoke.mock.calls.slice(1)).toEqual([
+            ['plugin:path|resolve_directory', { directory, path: 'a.txt' }],
+            ['plugin:upload|download', expect.objectContaining({ filePath: path })],
+        ]);
     });
 
     it('passes on why the older app refused the download', async () => {
         const refusal = "/etc/a.txt is outside the app's own folders, so the app can't reach it.";
         inOlderApp(mac, (command) => {
-            if (command === 'plugin:lairport-files|destination') {
+            if (command === 'plugin:path|resolve_directory') {
                 return '/etc/a.txt';
             }
             throw refusal;
@@ -152,7 +128,7 @@ describe('transfers, and moving files', () => {
 
     it('turns a refused transfer of the older plugin into a TransferError with the status and answer', async () => {
         inOlderApp(android, (command) => {
-            if (command === 'plugin:lairport-files|destination') {
+            if (command === 'plugin:path|resolve_directory') {
                 return '/docs/a.txt';
             }
             throw 'request failed with status code 403: {"message":"Invalid signature."}';
@@ -166,9 +142,16 @@ describe('transfers, and moving files', () => {
     it('says how to turn transfers on in an app with neither plugin', async () => {
         inTransferApp(android, notInApp);
 
+        const refused = { feature: 'transfer', message: expect.stringContaining('`transfer = true` under [plugins]') };
+
         const error = await rejection(native.files.upload('https://acme.com/up', '/docs/a.txt'));
         expect(error).toBeInstanceOf(UnsupportedError);
-        expect(error).toMatchObject({ feature: 'transfer', message: expect.stringContaining('`transfer = true` under [plugins]') });
+        expect(error).toMatchObject(refused);
+
+        // An app from 0.14 on finds the folder, but has nothing to download with.
+        const app = inTransferApp(mac, (command) => (command === 'plugin:path|resolve_directory' ? '/docs/a.txt' : notInApp(command)));
+        expect(await rejection(native.files.download('https://acme.com/a.txt'))).toMatchObject(refused);
+        expect(app.invoke.mock.calls.filter(([command]) => command.startsWith('plugin:lairport-files|'))).toEqual([]);
     });
 
     it('moves, copies, lists, and deletes the app’s own files, refusing to replace one unless asked', async () => {
@@ -498,7 +481,7 @@ describe('cancelling a transfer', () => {
 
     it('rejects at once in an older app, which goes on', async () => {
         const app = inOlderApp(android, (command) =>
-            command === 'plugin:lairport-files|destination' ? '/docs/a.pdf' : new Promise(() => {}),
+            command === 'plugin:path|resolve_directory' ? '/docs/a.pdf' : new Promise(() => {}),
         );
         const controller = new AbortController();
         const progress: unknown[] = [];

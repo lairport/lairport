@@ -309,6 +309,56 @@ it('gives the photos that were saved, and tells onFailed of the others', async (
     expect(await native.gallery.pick()).toHaveLength(1);
 });
 
+describe('a picked file that the page cannot read', () => {
+    const refusal = { message: 'The file could not be read: No such file.', code: 'unreadable' };
+    const picked = ['1', '2', '3'].map((id) => ({ id, name: `${id}.jpg`, type: 'image/jpeg' }));
+
+    /** An app that picks three files, and one it could not save, and refuses to read or keep those in `broken`. */
+    const picking = (broken: string[], list: object[] = [...picked, { name: '4.jpg', error: '"4.jpg" could not be saved.' }]) =>
+        appOf('0.14.0', (command, args) => {
+            if (command.endsWith('|pick')) {
+                return list;
+            }
+            if (broken.includes(args?.id as string)) {
+                throw refusal;
+            }
+
+            return command.endsWith('|keep') ? { name: `${args?.id}.jpg` } : new Uint8Array(3).buffer;
+        });
+
+    it.each(['file', 'path'] as const)('gives the others, and tells onFailed once, as a %s', async (as) => {
+        const invoke = picking(['2']);
+        const onFailed = vi.fn();
+        const files: { name: string }[] = await (as === 'path'
+            ? native.gallery.pick({ as, onFailed })
+            : native.gallery.pick({ as, onFailed }));
+
+        expect(files.map((file) => file.name)).toEqual(['1.jpg', '3.jpg']);
+        expect(onFailed.mock.calls).toEqual([
+            [
+                [
+                    { name: '4.jpg', message: '"4.jpg" could not be saved.' },
+                    { name: '2.jpg', message: `"2.jpg" could not be opened. ${refusal.message}` },
+                ],
+            ],
+        ]);
+        expect(sent(invoke)).toHaveLength(4);
+    });
+
+    it('throws when none can be read, without onFailed', async () => {
+        picking(['1', '2', '3']);
+        const onFailed = vi.fn();
+
+        const error = await rejection(native.gallery.pick({ onFailed }));
+        expect(error).toBeInstanceOf(CameraError);
+        expect(error).toMatchObject(refusal);
+        expect(onFailed).not.toHaveBeenCalled();
+
+        picking(['1'], picked.slice(0, 1));
+        expect(await rejection(native.gallery.pickOne())).toMatchObject(refusal);
+    });
+});
+
 it('passes keepLocation on', async () => {
     const invoke = appOf('0.14.0', () => []);
 

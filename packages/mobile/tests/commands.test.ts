@@ -240,7 +240,7 @@ describe('the native commands in the source', () => {
                 'camera|read',
                 'event|listen',
                 'keyboard|remove_listener',
-                'lairport-files|destination',
+                'lairport-files|move_file',
                 'media|play',
                 'microphone|start',
                 'privacy-screen|register_listener',

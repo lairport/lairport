@@ -4558,13 +4558,14 @@ export interface PickOptions {
      */
     keepLocation?: boolean;
     /**
-     * Called with the photos and videos that could not be saved, when others were. When none could
-     * be saved, `pick` throws a `CameraError` with the code `unreadable` instead.
+     * Called once, before `pick` resolves, with the photos and videos that could not be saved or
+     * read, when others could. When none could, `pick` throws a `CameraError` with the code
+     * `unreadable` instead.
      */
     onFailed?: (failed: FailedFile[]) => void;
 }
 
-/** A photo or video the user picked that could not be saved. */
+/** A photo or video the user picked that could not be saved or read. */
 export interface FailedFile {
     name: string;
     /** Why, as a sentence that names the file. */
@@ -4682,16 +4683,18 @@ async function media(
     }
 
     const list = (await callCamera<(SavedMedia | FailedMedia)[]>(command, { options: { ...options, failures: true } })) ?? [];
-    const failed = list.filter((item) => 'error' in item);
-
-    if (failed.length > 0) {
-        onFailed?.(failed.map(({ name, error }) => ({ name, message: error })));
-    }
-
-    return savedMedia(
+    const failed = list.filter((item) => 'error' in item).map(({ name, error }) => ({ name, message: error }));
+    const files = await savedMedia(
         list.filter((item) => 'id' in item),
         as,
+        failed,
     );
+
+    if (failed.length > 0) {
+        onFailed?.(failed);
+    }
+
+    return files;
 }
 
 /**
@@ -4712,20 +4715,35 @@ function needsPaths(): void {
     }
 }
 
-/** The files the plugin saved, as `File`s, or by their paths. */
-async function savedMedia(saved: SavedMedia[], as?: 'file' | 'path'): Promise<(File | MediaFile)[]> {
-    const files = [];
+/**
+ * The files the plugin saved, as `File`s, or by their paths. Adds those that can't be read to
+ * `failed`, and throws only when none can.
+ */
+async function savedMedia(saved: SavedMedia[], as?: 'file' | 'path', failed: FailedFile[] = []): Promise<(File | MediaFile)[]> {
+    const files: (File | MediaFile)[] = [];
+    const errors: unknown[] = [];
 
     // One at a time, so memory holds a second copy of one file only.
     for (const { id, name, type } of saved) {
-        if (as === 'path') {
-            files.push((await callCamera<MediaFile>('plugin:camera|keep', { id }))!);
-        } else {
-            // An ArrayBuffer, or a list of numbers where the WebView can't send raw bytes.
-            const bytes = await callCamera<ArrayBuffer | number[]>('plugin:camera|read', { id });
+        try {
+            if (as === 'path') {
+                files.push((await callCamera<MediaFile>('plugin:camera|keep', { id }))!);
+            } else {
+                // An ArrayBuffer, or a list of numbers where the WebView can't send raw bytes.
+                const bytes = await callCamera<ArrayBuffer | number[]>('plugin:camera|read', { id });
 
-            files.push(new File([new Uint8Array(bytes ?? [])], name, { type }));
+                files.push(new File([new Uint8Array(bytes ?? [])], name, { type }));
+            }
+        } catch (error) {
+            const reason = error instanceof Error ? error.message : String(error);
+
+            errors.push(error);
+            failed.push({ name, message: `"${name}" could not be opened. ${reason}` });
         }
+    }
+
+    if (errors.length > 0 && files.length === 0) {
+        throw errors[0];
     }
 
     return files;
@@ -5114,20 +5132,6 @@ function downloadName(url: string, name?: string): string {
     return safe === '' || safe === '.' || safe === '..' ? 'download' : safe;
 }
 
-/** Where the app saves a download called `name`, as a full path. */
-async function downloadPath(name: string): Promise<string> {
-    try {
-        return await callFiles<string>('destination', { name });
-    } catch (error) {
-        if (!(error instanceof UnsupportedError)) {
-            throw error;
-        }
-
-        // An app from before 0.14 doesn't choose the place, so the page does.
-        return resolvePath(native.isDesktop() ? DOWNLOAD_DIRECTORY : DOCUMENT_DIRECTORY, name);
-    }
-}
-
 /** A channel on which a plugin sends the page messages, to pass as an argument. */
 function channel(hear: (message: unknown) => void): string {
     const tauri = internals() as TauriInternals & { transformCallback(callback: (raw: unknown) => void): number };
@@ -5358,7 +5362,7 @@ async function downloadInBrowser(url: string, name: string, options: DownloadOpt
 
 /** Downloads with the upload plugin of an app from before 0.14, which reports no size of its own. */
 async function downloadInOlderApp(url: string, name: string, options: DownloadOptions, report: ProgressReport): Promise<DownloadedFile> {
-    const path = await downloadPath(name);
+    const path = await resolvePath(native.isDesktop() ? DOWNLOAD_DIRECTORY : DOCUMENT_DIRECTORY, name);
     throwIfAborted(options.signal);
 
     try {
