@@ -6,10 +6,12 @@ use std::process::ExitStatus;
 
 use lairport_config::Config;
 use miette::{Report, Result, miette};
+use yaml_rust2::{Yaml, YamlLoader};
 
 use crate::app_store::{ApiKey, AppStore};
 use crate::artifact::{self, BuildRecord, Ipa};
 use crate::commands::profiles::confirm_production;
+use crate::commands::upgrade::{repository_root, workflows};
 use crate::play::{Play, Release, ServiceAccount};
 use crate::process::Process;
 use crate::project::{PRODUCTION, Project, cannot_read, cannot_write, local_url};
@@ -106,6 +108,7 @@ pub fn run(cwd: &Path, args: SubmitArgs) -> Result<u8> {
         }
         _ => None,
     };
+    let tag = if args.tag { Some(ReleaseTag::plan(&project, record.as_ref())?) } else { None };
     let mut about = vec![format!("app ID {}", config.app.id)];
     if let Some(record) = &record {
         about.push(format!("profile {}", record.profile));
@@ -142,6 +145,7 @@ pub fn run(cwd: &Path, args: SubmitArgs) -> Result<u8> {
                 steps.extend(about);
                 steps.extend(release_steps(&release));
                 steps.push(format!("signed in as {} from {}", account.client_email, key.display()));
+                steps.extend(tag.as_ref().map(ReleaseTag::step));
                 ui::plan("lairport submit android would:", &steps);
                 return Ok(0);
             }
@@ -172,6 +176,9 @@ pub fn run(cwd: &Path, args: SubmitArgs) -> Result<u8> {
                 "Uploaded {} version code {} to the {track} track on Google Play{reach}.",
                 config.app.name, upload.version_code
             ));
+            if let Some(tag) = &tag {
+                tag.make(&project.root);
+            }
             if !upload.sent_for_review {
                 ui::warn(
                     "Google Play would not send this change for review on its own. Send it from Play Console \
@@ -227,6 +234,7 @@ pub fn run(cwd: &Path, args: SubmitArgs) -> Result<u8> {
                 if !groups.is_empty() && !args.no_wait {
                     steps.push(format!("add build {} to {} on TestFlight", ipa.build, groups.join(", ")));
                 }
+                steps.extend(tag.as_ref().map(ReleaseTag::step));
                 ui::plan("lairport submit ios would:", &steps);
                 return Ok(0);
             }
@@ -264,6 +272,9 @@ pub fn run(cwd: &Path, args: SubmitArgs) -> Result<u8> {
             ui::success(format!(
                 "Uploaded {shown} to App Store Connect. It reaches TestFlight once Apple finishes processing it, usually within 30 minutes."
             ));
+            if let Some(tag) = &tag {
+                tag.make(&project.root);
+            }
             if groups.is_empty() {
                 return Ok(0);
             }
@@ -283,6 +294,113 @@ pub fn run(cwd: &Path, args: SubmitArgs) -> Result<u8> {
         }
         Platform::Desktop => unreachable!("desktop is refused above"),
     }
+}
+
+/// The Git tag `submit --tag` gives the commit a build is from, which `lairport diff` compares with.
+struct ReleaseTag {
+    /// `app-v<version>+<build>`.
+    name: String,
+    commit: String,
+    /// Whether the commit has it already, as when the build's other store came first.
+    exists: bool,
+}
+
+impl ReleaseTag {
+    /// Finds everything that would stop the tag, so nothing is uploaded first.
+    fn plan(project: &Project, record: Option<&BuildRecord>) -> Result<Self> {
+        let cannot_tag = |help: String, problem: String| miette!(code = "submit::cannot_tag", help = help, "{problem}");
+        let Some((record, built)) = record.and_then(|record| Some((record, record.commit.as_ref()?))) else {
+            return Err(cannot_tag(
+                "submit without `--tag`, or tag by hand: `git tag app-v<version>+<build> <commit>`".into(),
+                "this build has no recorded commit to tag".into(),
+            ));
+        };
+        let name = format!("app-v{}+{}", record.version, record.build);
+        let commit_of = |revision: &str| {
+            let id = format!("{revision}^{{commit}}");
+            let found = crate::cloud::git_output(&project.root, &["rev-parse", "--verify", "--quiet", &id]).ok()?;
+            Some(String::from_utf8_lossy(&found).trim().to_owned()).filter(|id| !id.is_empty())
+        };
+        let Some(commit) = commit_of(built) else {
+            return Err(cannot_tag(
+                "run `git fetch`, or submit without `--tag`".into(),
+                format!("this build is from commit {}, which this checkout doesn't have", short(built)),
+            ));
+        };
+        let tagged = commit_of(&format!("refs/tags/{name}"));
+        if let Some(other) = tagged.as_ref().filter(|tagged| **tagged != commit) {
+            return Err(cannot_tag(
+                format!("submit without `--tag`, or delete the old tag first: `git tag --delete {name}`"),
+                format!(
+                    "the tag {name} already names another commit, {}, and this build is from {}",
+                    short(other),
+                    short(&commit)
+                ),
+            ));
+        }
+        let root = repository_root(project);
+        if let Some((path, _)) = workflows(project).iter().find(|(_, text)| starts_on_tag(text, &name)) {
+            return Err(cannot_tag(
+                format!(
+                    "submit without `--tag`, or push the tag instead: `git tag {name} {commit} && git push origin {name}`"
+                ),
+                format!(
+                    "`{}` starts on `app-v*` tags, so pushing {name} could upload the app again",
+                    ui::relative(path, root)
+                ),
+            ));
+        }
+        Ok(Self { name, commit, exists: tagged.is_some() })
+    }
+
+    /// What a dry run says about it.
+    fn step(&self) -> String {
+        let Self { name, commit, exists } = self;
+        if *exists {
+            format!("keep the tag {name} on commit {commit}")
+        } else {
+            format!("tag commit {commit} as {name}")
+        }
+    }
+
+    /// Tags the commit. The build is uploaded by now, so a failure is a warning, not a reason to
+    /// submit again.
+    fn make(&self, root: &Path) {
+        let Self { name, commit, exists } = self;
+        if *exists {
+            return ui::info(format!("The tag {name} already names commit {}.", short(commit)));
+        }
+        // Neither annotated nor signed, so it is the same tag wherever it is made: the Mac that
+        // submits the iOS app and the machine that submits the Android app can both push it.
+        match crate::cloud::git_output(root, &["tag", "--no-sign", name, commit]) {
+            Ok(_) => {
+                ui::success(format!("Tagged commit {} as {name}.", short(commit)));
+                ui::next_steps(&[(&format!("git push origin {name}"), "share the tag")]);
+            }
+            Err(why) => ui::warn(format!(
+                "The upload worked, but Git did not make the tag: {why}. Tag it by hand: `git tag {name} {commit}`."
+            )),
+        }
+    }
+}
+
+/// Whether pushing `tag` starts this GitHub Actions workflow through its `on.push.tags`. A pattern
+/// counts by the text before its first wildcard, and as on GitHub the last one that fits decides.
+fn starts_on_tag(workflow: &str, tag: &str) -> bool {
+    let Ok(documents) = YamlLoader::load_from_str(workflow) else { return false };
+    let Some(document) = documents.first() else { return false };
+    let tags = &document["on"]["push"]["tags"];
+    let patterns = tags.as_vec().map_or(std::slice::from_ref(tags), Vec::as_slice);
+    patterns.iter().filter_map(Yaml::as_str).fold(false, |starts, pattern| {
+        let (starts_here, pattern) = pattern.strip_prefix('!').map_or((true, pattern), |pattern| (false, pattern));
+        let fixed = pattern.split(['*', '?', '+', '[', '\\']).next().unwrap_or_default();
+        if tag.starts_with(fixed) { starts_here } else { starts }
+    })
+}
+
+/// A commit as people read it.
+fn short(sha: &str) -> &str {
+    sha.get(..7).unwrap_or(sha)
 }
 
 /// Copies the private key to a private folder as `name`. The copy goes when the returned guard is
@@ -457,7 +575,6 @@ fn ipa_warnings(ipa: &Ipa, build: &Path, config: &Config) -> Vec<String> {
 /// Warns when the build may not hold the code that is checked out now.
 fn warn_about_commit(record: &BuildRecord, root: &Path) {
     let Some(built) = &record.commit else { return };
-    let short = |sha: &str| sha.get(..7).unwrap_or(sha).to_owned();
     if let Some(head) = crate::cloud::commit(root)["sha"].as_str().filter(|head| head != built) {
         ui::warn(format!(
             "This build is from commit {}, and your checkout is at {}. Build again to send the newer code.",
@@ -629,6 +746,32 @@ pub(crate) fn play_key(app_id: &str) -> Result<PathBuf> {
 mod tests {
     use super::*;
     use crate::artifact::Profile;
+
+    #[test]
+    fn a_workflow_starts_on_the_tag_only_through_its_tag_patterns() {
+        let starts = |on: &str| starts_on_tag(&format!("name: Release\non:\n  {on}\n"), "app-v1.2.0+42");
+        for on in [
+            "push: { tags: ['app-v*'] }",
+            "push: { tags: 'app-v[0-9]+.*' }",
+            "push: { branches: [main], tags: ['v*', '**'] }",
+            "push:\n    tags:\n      - app-v*",
+            "push: { tags: ['!app-*', 'app-v*'] }",
+        ] {
+            assert!(starts(on), "{on}");
+        }
+        for on in [
+            "push:",
+            "push: { branches: [main] }",
+            "push: { tags: ['v*'] }",
+            "push: { tags: ['*', '!app-v*'] }",
+            "push: { branches: [main] } # tags: ['app-v*']",
+            "workflow_dispatch:",
+        ] {
+            assert!(!starts(on), "{on}");
+        }
+        assert!(!starts_on_tag("on: [push]", "app-v1.2.0+42"));
+        assert!(!starts_on_tag("on: [", "app-v1.2.0+42"));
+    }
 
     /// Runs itself again as the command that gets interrupted, since an interrupt ends the process.
     #[cfg(unix)]

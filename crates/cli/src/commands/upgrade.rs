@@ -270,12 +270,12 @@ fn package_requirement(package_json: &str, package: &str) -> Option<String> {
 }
 
 /// The root of the repository, which can be above the app.
-fn repository_root(project: &Project) -> &Path {
+pub(crate) fn repository_root(project: &Project) -> &Path {
     project.root.ancestors().find(|dir| dir.join(".git").exists()).unwrap_or(&project.root)
 }
 
 /// The workflows at the root of the repository, with their text.
-fn workflows(project: &Project) -> Vec<(PathBuf, String)> {
+pub(crate) fn workflows(project: &Project) -> Vec<(PathBuf, String)> {
     let dir = repository_root(project).join(".github/workflows");
     let mut files: Vec<_> = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).collect();
     files.retain(|path| path.extension().is_some_and(|extension| extension == "yml" || extension == "yaml"));

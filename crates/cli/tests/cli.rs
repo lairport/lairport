@@ -12357,6 +12357,132 @@ fn shared_lock(serde: &str, axum: &str) -> String {
     )
 }
 
+/// `lairport submit android --tag` for the store build 7 of the app's commit, which is returned too,
+/// and a Play that takes `uploads` bundles.
+fn tagged_submission(root: &Path, server: &mut mockito::ServerGuard, uploads: usize) -> (Command, String) {
+    let mut command = play_submission(root, server, b"bundle");
+    git(root, &["init", "--quiet"]);
+    git(root, &["commit", "--quiet", "--allow-empty", "--message", "Release"]);
+    let commit = revision(root, "HEAD");
+    kept_build(root, 7, b"bundle", |record| record["commit"] = commit.clone().into());
+    let api = "/androidpublisher/v3/applications/com.acme.app/edits";
+    play_upload(server, "e");
+    server.mock("PUT", "/session").with_body(r#"{"versionCode":7}"#).expect(uploads).create();
+    server.mock("PUT", format!("{api}/e/tracks/internal").as_str()).with_body("{}").create();
+    server.mock("POST", format!("{api}/e:commit").as_str()).with_body("{}").expect(uploads).create();
+    command.arg("--tag");
+    (command, commit)
+}
+
+/// The full ID of what `name` names in the app's Git repository. A tag with its own message has another
+/// ID than its commit.
+fn revision(root: &Path, name: &str) -> String {
+    let run = std::process::Command::new("git").args(["rev-parse", name]).current_dir(root).output().unwrap();
+    assert!(run.status.success(), "{run:?}");
+    String::from_utf8(run.stdout).unwrap().trim().to_owned()
+}
+
+fn tags(root: &Path) -> String {
+    let run = std::process::Command::new("git").args(["tag", "--list"]).current_dir(root).output().unwrap();
+    String::from_utf8(run.stdout).unwrap()
+}
+
+#[test]
+fn submit_tag_names_the_recorded_commit() {
+    let app = laravel_app();
+    let root = app.path();
+    let mut server = mockito::Server::new();
+    let (mut submit, built) = tagged_submission(root, &mut server, 1);
+    // The checkout moved on after the build.
+    git(root, &["commit", "--quiet", "--allow-empty", "--message", "Later"]);
+
+    submit_dry_run(root, &["--tag"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains(format!("tag commit {built} as app-v1.0.0+7")));
+    assert_eq!(tags(root), "");
+
+    submit
+        .assert()
+        .success()
+        .stderr(predicate::str::contains(format!("Tagged commit {} as app-v1.0.0+7.", &built[..7])))
+        .stderr(predicate::str::contains("git push origin app-v1.0.0+7"));
+    assert_eq!(revision(root, "app-v1.0.0+7"), built);
+}
+
+#[test]
+fn a_second_store_shares_the_tag() {
+    let app = laravel_app();
+    let root = app.path();
+    let mut server = mockito::Server::new();
+    let (mut submit, built) = tagged_submission(root, &mut server, 1);
+    git(root, &["tag", "app-v1.0.0+7"]);
+
+    submit
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("Uploaded Acme version code 7"))
+        .stderr(predicate::str::contains(format!("The tag app-v1.0.0+7 already names commit {}.", &built[..7])));
+    assert_eq!(revision(root, "app-v1.0.0+7"), built);
+
+    // The iOS build of the same version and commit.
+    let ipa = signed_ipa(serde_json::json!({ "Entitlements": {} }));
+    kept_build(root, 8, &ipa, |record| {
+        record["file"] = "Acme.ipa".into();
+        record["platform"] = "ios".into();
+        record["build"] = 7.into();
+        record["commit"] = built.clone().into();
+    });
+    cli(root)
+        .args(["submit", "ios", "--dry-run", "--tag"])
+        .env("APPLE_API_KEY", "KEY1234567")
+        .env("APPLE_API_ISSUER", "issuer-uuid")
+        .assert()
+        .success()
+        .stderr(predicate::str::contains(format!("keep the tag app-v1.0.0+7 on commit {built}")));
+}
+
+#[test]
+fn submit_tag_stops_before_a_double_upload() {
+    let app = laravel_app();
+    let root = app.path();
+    let mut server = mockito::Server::new();
+    let (mut submit, built) = tagged_submission(root, &mut server, 0);
+    let mut stops = |problem: &str, fix: &str| {
+        submit
+            .assert()
+            .code(1)
+            .stderr(predicate::str::contains("submit::cannot_tag"))
+            .stderr(predicate::str::contains(problem))
+            .stderr(predicate::str::contains(fix))
+            .stderr(predicate::str::contains("Uploading").not());
+    };
+
+    let workflow = root.join(".github/workflows/release.yml");
+    std::fs::create_dir_all(workflow.parent().unwrap()).unwrap();
+    std::fs::write(&workflow, "on:\n  push:\n    tags: ['app-v*']\njobs: {}\n").unwrap();
+    stops("`.github/workflows/release.yml` starts on `app-v*` tags", "submit without `--tag`");
+    assert_eq!(tags(root), "");
+    std::fs::write(&workflow, "on:\n  push:\n    branches: [main]\njobs: {}\n").unwrap();
+
+    git(root, &["commit", "--quiet", "--allow-empty", "--message", "Later"]);
+    git(root, &["tag", "app-v1.0.0+7"]);
+    stops("the tag app-v1.0.0+7 already names another commit", "git tag --delete app-v1.0.0+7");
+    git(root, &["tag", "--delete", "app-v1.0.0+7"]);
+
+    kept_build(root, 7, b"bundle", |record| record["commit"] = "0a1b2c3d4e5f".into());
+    stops("this build is from commit 0a1b2c3, which this checkout doesn't have", "git fetch");
+    kept_build(root, 7, b"bundle", |_| {});
+    stops("this build has no recorded commit to tag", "git tag app-v<version>+<build> <commit>");
+
+    cli(root)
+        .args(["submit", "android", "--build", "7", "--tag"])
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains("cannot be used with"));
+    assert_ne!(revision(root, "HEAD"), built);
+}
+
 /// An app released as `app-v1.2.0+42`, with three tabs and a lock file.
 fn released_app() -> TempDir {
     let app = laravel_app();

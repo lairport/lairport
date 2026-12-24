@@ -1113,6 +1113,11 @@ pub struct SubmitArgs {
     #[arg(long)]
     pub no_wait: bool,
 
+    /// After the upload, tag the commit the build is from in Git, such as app-v1.2.0+42, for
+    /// `lairport diff` to compare with. It stops before the upload when it can't.
+    #[arg(long, conflicts_with = "build")]
+    pub tag: bool,
+
     /// Print what would be uploaded, then exit.
     #[arg(long)]
     pub dry_run: bool,

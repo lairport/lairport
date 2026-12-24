@@ -435,6 +435,7 @@ Uploads the newest store build of the profile, production by default, from targe
 * `--notes-file <FILE>` — Read the release notes from this file, such as --notes-file=CHANGELOG-latest.md
 * `--force` — Android only: release to production without asking. Without it, a release to the production track asks first, or stops where nobody can answer, such as in CI
 * `--no-wait` — iOS only: finish after the upload, and leave the build out of release.testflight_groups. Without it, submit waits up to an hour for Apple to process the build, then adds it
+* `--tag` — After the upload, tag the commit the build is from in Git, such as app-v1.2.0+42, for `lairport diff` to compare with. It stops before the upload when it can't
 * `--dry-run` — Print what would be uploaded, then exit
 
 ## `lairport sync`
