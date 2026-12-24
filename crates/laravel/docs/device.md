@@ -117,6 +117,8 @@ In an app built before Lairport 0.14, the camera resolves `null` in both cases. 
 
 Your pages keep working outside the phone. In a browser and the desktop app, `installId` keeps its ID in the browser's storage, `battery` uses the browser's battery information where it has some and resolves `null` where it doesn't, `model` resolves `null`, `flashlight` resolves `false`, and `openSettings` does nothing.
 
+The plugin also works in a Tauri app that doesn't use Lairport. [Its README](https://crates.io/crates/lairport-device) shows how to add it.
+
 ## Next Steps
 
 Read the [Native Plugins](/native-plugins/) guide for the other features you can add to `lairport.toml`, and the [JavaScript Adapter](/js-adapter/) guide for the rest of `@lairport/core`. The [configuration](/configuration/#plugins) reference lists every plugin key.

@@ -37,9 +37,33 @@ export default function Register() {
 }
 ```
 
-The browser opens `http` and `https` pages only. Pages in your own Laravel Rust app belong in the app itself, so link to them with Inertia's `<Link>` instead.
+The browser opens `http` and `https` pages only. A relative address, such as `/terms`, opens on your own server. Your user isn't signed in there, because the phone's browser doesn't have your app's session. So use it for public pages, and link to the other pages of your app with Inertia's `<Link>`.
 
 Use the in-app browser to read, not to sign in: it can't hand a session back to your app. To sign your users in with a provider, read [Choosing How People Sign In](/auth-and-security/#choosing-how-people-sign-in).
+
+### Matching Your App's Colors
+
+To make the browser look like part of your app, pass a `toolbarColor` as a hex color, and a `colorScheme` of `light`, `dark`, or `system`:
+
+```js
+await native.browser.open('https://acme.com/terms', { toolbarColor: '#0f172a', colorScheme: 'dark' });
+```
+
+By default, the toolbar has the phone's own color. With `system`, the browser follows the phone's appearance, even if your app shows a different one. The phone's browser has the last word on both options, so your page shouldn't depend on them. A value it can't read, such as `toolbarColor: 'navy'`, throws a `BrowserError` with the code `notAllowed`.
+
+## Closing the Page
+
+Your user closes the page with Done or Back. On iOS, you may also close it for them with `native.browser.close`, such as when your server tells your page that a payment went through:
+
+```js
+const closed = await native.browser.close();
+```
+
+It resolves `true` when it closed the page, and the promise of `open` then resolves too. It resolves `false` when no page is open.
+
+On Android, only your user can close the page, so `close` always resolves `false` there. Tell them on the web page itself that they may close it.
+
+An app built before Lairport 0.14 ignores the color options, and `close` resolves `false` there.
 
 ## Handling Errors
 
@@ -72,7 +96,7 @@ In an app built before Lairport 0.14, the plugin's own refusals are a `NativeErr
 
 ## Running in a Browser and on the Desktop
 
-Your pages keep working outside the phone. In a browser, `native.browser.open` opens the page in a new tab, and in the desktop app it opens it in your user's default browser. In both, it resolves straight away.
+Your pages keep working outside the phone. In a browser, `native.browser.open` opens the page in a new tab, and in the desktop app it opens it in your user's default browser. In both, it resolves straight away and ignores the color options, and `close` resolves `false`.
 
 ## Next Steps
 

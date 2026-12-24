@@ -36,7 +36,41 @@ await native.media.play({
 });
 ```
 
-The `url` may be an `https://` address, a path on your app's server such as the one above, or a file in your app's own folders, such as a [download](/files/)'s `path` or a [recording](/microphone/)'s `path`. Plain `http://` plays only from `localhost` and your app's own server, so [`lairport dev`](/running/) works over your Wi-Fi.
+The `url` may be an `https://` address, a path on your app's server such as the one above, or [a file on the phone](#playing-a-file-on-the-phone). Plain `http://` plays only from `localhost` and your app's own server, so [`lairport dev`](/running/) works over your Wi-Fi.
+
+The audio goes on when your user locks the phone or opens another app. Don't count on it after they swipe your app away from the recent apps, as the phone may end the audio with the app.
+
+### Playing Private Audio
+
+The phone's own player fetches the audio, not your page, so the request carries no session cookie. A route behind your login refuses it. Hand the page a signed URL instead:
+
+```rust title="src/http/handlers/episodes.rs"
+use laravel::prelude::*;
+use laravel::url;
+
+let audio_url = url::temporary_signed_route(episodes::audio, 12.hours(), episode.id)?;
+```
+
+Then add the `ValidateSignature` middleware to the audio route, so Laravel checks the signature before your handler runs. For files on S3 or Laravel Cloud, `storage::temporary_url` gives a URL that plays straight from your bucket.
+
+Let the URL last longer than the episode and any pauses your user may take. The player asks for more of the file as it plays, so a URL that expires halfway stops the audio there. When your server answers `401` or `403`, the [`error` event](#showing-progress)'s `message` says that the player sends no session cookie.
+
+The player fetches the `artwork` in the same way, so give it a public address or a signed URL too.
+
+### Playing a File on the Phone
+
+To play a file that is already on the phone, pass its full `path`. For a [recording](/microphone/), that is the recording's `path`. For a [download](/files/#downloading-files), find the path by the file's name, since a path is good for one launch only:
+
+```js
+const files = await native.files.list();
+const episode = files.find((file) => file.name === 'episode-42.mp3');
+
+if (episode) {
+    await native.media.play({ url: episode.path, title: 'Episode 42' });
+}
+```
+
+The player reads files only from your app's documents folder, where downloads go, and from the `lairport-files` folders in its data and cache folders, where recordings go. It refuses any other file with the code `notAllowed`. [Which Files Your Pages Can Reach](/files/#which-files-your-pages-can-reach) describes each folder.
 
 ### Pausing, Resuming, and Seeking
 
@@ -88,9 +122,33 @@ The events are these:
 | `paused` | Your page, the lock screen, or the notification paused it. |
 | `position` | About once a second while it plays, and after a seek. |
 | `ended` | It played to the end. |
-| `interrupted` | A phone call, another app, or unplugged headphones paused it. After a short interruption, such as a navigation prompt, it carries on by itself. |
+| `interrupted` | A phone call, another app, or unplugged headphones paused it. After a short interruption, such as a navigation prompt, it carries on by itself. A recording pauses it too, as [Playing and Recording](#playing-and-recording) explains. |
 | `stopped` | Your page called `stop`. |
 | `error` | It couldn't play the address. The change's `message` says why. |
+
+## Playing and Recording
+
+If your app also records with [`native.microphone`](/microphone/), the two share the phone's audio, and each phone has its own rules:
+
+| Your page | Android | iOS |
+| --- | --- | --- |
+| Starts a recording while audio plays | The audio pauses with the `interrupted` event, and carries on once the recording stops. | The audio pauses with the `interrupted` event, and stays paused until you call `resume`. |
+| Plays or resumes audio during a recording | The audio plays. The recording pauses, and your `native.microphone.onInterrupt` callback runs. | `play` and `resume` throw a `MediaError` with the code `unavailable`, even while the recording is paused. |
+
+To do the same on both, stop the recording before you play, and resume the audio yourself:
+
+```js
+const { playing } = await native.media.state();
+
+await native.microphone.start();
+
+// Later, when your user taps Stop...
+const recording = await native.microphone.stop();
+
+if (playing) {
+    await native.media.resume();
+}
+```
 
 ## Handling Errors
 
@@ -112,9 +170,9 @@ The codes are these:
 
 | Code | Meaning |
 | --- | --- |
-| `notAllowed` | The address isn't one the app plays, such as plain `http://` to another server or a file outside the app's folders. In a browser, it also means your user hasn't tapped the page yet. |
+| `notAllowed` | The address isn't one the app plays, such as plain `http://` to another server or a file outside [the folders it plays from](#playing-a-file-on-the-phone). In a browser, it also means your user hasn't tapped the page yet. |
 | `notPlaying` | `pause`, `resume`, or `seek` was called with nothing playing or paused. |
-| `unavailable` | A phone call holds the audio, or the audio couldn't start. |
+| `unavailable` | A phone call holds the audio, or the audio couldn't start. On iOS, also while a recording with `native.microphone` is running or paused. |
 | `unsupported` | The browser can't play audio here. |
 
 ## Running in a Browser and on the Desktop
@@ -124,6 +182,27 @@ Your pages keep working outside the phone. In a browser and the desktop app, `na
 Browsers only start audio after your user taps the page, so call `play` from a tap, such as a button's click handler. Otherwise it throws a `MediaError` with the `notAllowed` code.
 
 For a video, or a short sound inside a page, keep using `<video>` and `<audio>` yourself: full-screen video already works in the app. Reach for `native.media` when the audio should keep playing with the screen off.
+
+## Releasing to Google Play
+
+On Android, the audio plays on in a foreground service, and Google Play asks you to declare why your app needs one. In the Play Console, open the **App content** page, find **Foreground service permissions**, and fill in the form for media playback:
+
+| Question | Sample answer |
+| --- | --- |
+| Use case | Media Playback. |
+| What your app uses it for | "People listen to our podcast episodes. The audio keeps playing when they lock the phone or open another app, and a notification lets them pause, seek, or stop it." |
+| What happens if the system delays or interrupts it | "The episode doesn't start when the user taps Play, or it stops while they are listening." |
+| Video | A link to a video that shows the feature. |
+
+Record the video on a phone, with your app's release build. It should show your user:
+
+1. Open an episode and tap Play.
+2. Leave the app, with the audio still playing.
+3. Lock the phone, with the controls on the lock screen.
+
+Your user must start the audio. Google doesn't accept audio that starts by itself when the app opens. [Google's page about the declaration](https://support.google.com/googleplay/android-developer/answer/13392821) has the full rules.
+
+`lairport doctor --release` and `lairport submit android` remind you of this form. They can't see whether you have filled it in, so the reminder stays after you have.
 
 ## Next Steps
 

@@ -125,7 +125,7 @@ For Android, `doctor` also checks these:
 | `Android targetSdk` | The app targets API level 36 or higher, which Google Play requires. |
 | `<host> assetlinks.json` | Each `[deep_links]` host lists the keys your app is signed with. |
 | `android.photo_library` | With that key on, it reminds you of Google Play's photo and video permissions form. |
-| `Foreground service declaration` | With the `media` plugin, it reminds you of Google Play's foreground service form. |
+| `Foreground service declaration` | With the `media` plugin, it reminds you of Google Play's foreground service form. [Releasing to Google Play](/media/#releasing-to-google-play) has sample answers. |
 
 If `Android targetSdk` fails, set `target_sdk` under `[android]` in `lairport.toml`, then run `lairport sync`:
 

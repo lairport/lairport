@@ -59,7 +59,7 @@ On iOS, the keyboard has a bar of arrows and a Done button above it. If your for
 
 ## Keeping Content Clear of the Keyboard
 
-On iOS, the keyboard lies over your page rather than shrinking it. The plugin sets the `--keyboard-inset` CSS variable to how much of your page the keyboard covers, so you may keep a footer or a send button above it:
+On both phones, the plugin sets the `--keyboard-inset` CSS variable to how much of your page the keyboard covers. On iOS, the keyboard lies over your page rather than shrinking it, so use the variable to keep a footer or a send button above it:
 
 ```css title="resources/css/app.css"
 .composer {
@@ -68,7 +68,7 @@ On iOS, the keyboard lies over your page rather than shrinking it. The plugin se
 }
 ```
 
-On Android the page already ends above the keyboard, so `--keyboard-inset` stays at `0px` there and the same CSS works on both.
+On Android, Lairport resizes the page to end above the keyboard, so `--keyboard-inset` stays at `0px` and the same CSS works on both.
 
 ## Supporting Older Apps
 

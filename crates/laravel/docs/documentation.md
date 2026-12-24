@@ -10,7 +10,7 @@ These guides match the version of `lairport` this application depends on.
 - [The App Lifecycle and Back](app-lifecycle.md): Hear when your app leaves the screen and comes back, keep a draft of a form, and let a page handle Back itself, such as to close its own menu.
 - [Camera and Photos](camera.md): Take photos and videos with the phone's camera, let your users pick them from their photo library, upload them with an Inertia form, and save photos and videos back to the library.
 - [In-App Browser](in-app-browser.md): Open web pages, such as your terms or a help article, over your app in a Custom Tab on Android and a Safari view on iOS, so your users never leave it.
-- [The Keyboard](keyboard.md): Hear when the on-screen keyboard opens and closes, read its height, hide it, and keep your pages clear of it on iOS.
+- [The Keyboard](keyboard.md): Hear when the on-screen keyboard opens and closes, read its height, hide it, and keep your pages clear of it.
 - [Running Your App](running.md): Preview your app in a phone's browser, run it natively in the iOS simulator, an Android emulator, or on a device, and learn what each one can test.
 - [Screen Orientation](screen-orientation.md): Choose which way your app turns on a phone, lock it at runtime, such as for a video, and keep the screen on.
 - [Sharing](sharing.md): Open the phone's share sheet from your Inertia pages to share text, links, and files such as a photo or a PDF with any other app.

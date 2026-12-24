@@ -67,7 +67,7 @@ Google Play asks most of its questions on the [App content](https://support.goog
 | [Target audience](https://support.google.com/googleplay/android-developer/answer/9867159) | Nothing. | Choose your age groups. An app for children must also follow the Families policy. |
 | [Content rating](https://support.google.com/googleplay/android-developer/answer/9898843) | Nothing. | Fill in the questionnaire. Google Play removes apps without a rating. |
 | [Target API level](https://support.google.com/googleplay/android-developer/answer/11926878) 36 or higher | `doctor` checks it. | Set `target_sdk = 36` under `[android]` if the check fails. |
-| [Foreground service](https://support.google.com/googleplay/android-developer/answer/13392821), with the `media` plugin | `doctor` and `submit android` remind you. | Declare media playback, with a link to a video that shows it. |
+| [Foreground service](https://support.google.com/googleplay/android-developer/answer/13392821), with the `media` plugin | `doctor` and `submit android` remind you. | Declare media playback, with a link to a video that shows it. See [Releasing to Google Play](/media/#releasing-to-google-play) for sample answers. |
 | [Payments](https://support.google.com/googleplay/android-developer/answer/9858738) | Nothing. | See [Selling in Your App](#selling-in-your-app). |
 
 If you have a personal developer account created after November 13, 2023, you must also run a [closed test](https://support.google.com/googleplay/android-developer/answer/14151465) before your first production release. At least 12 testers must stay opted in for 14 days in a row. Then apply for production access on the Play Console's Dashboard.
