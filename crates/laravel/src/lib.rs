@@ -62,8 +62,8 @@ pub use update::minimum_version;
 ///   address itself. A browser that keeps it shows a page with a link that opens the app.
 ///
 /// `[[tabs]]`, `[[menu]]` and `[header]` are part of the app, so a change to them needs a new build.
-/// Installed apps keep their old tabs until then. When you move or remove a tab, its old path must
-/// still show its page, or redirect to the new one.
+/// Installed apps keep their old tabs until then. When you move or remove a tab, keep its old
+/// path showing the page. A redirect to the new path hides the tab bar in those apps.
 ///
 /// Set `LAIRPORT_PROFILE` in a staging server's `.env` to answer for the app that a
 /// `[profiles]` table makes, such as `LAIRPORT_PROFILE=staging`. Without it, the server reads
