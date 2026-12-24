@@ -2807,6 +2807,11 @@ fn release_builds_target_the_stores() {
         .assert()
         .success()
         .stderr(predicate::str::contains(tauri("android build --aab --target aarch64 --ci")));
+    // A target passed on to Tauri that the list has too is named once.
+    android(&["--", "--target", "aarch64"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains(tauri("android build --aab --ci --target aarch64")));
 
     cli(root)
         .args(["build", "ios", "--release", "--dry-run"])

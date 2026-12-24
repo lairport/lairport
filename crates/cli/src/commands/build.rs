@@ -485,7 +485,11 @@ pub fn tauri_build(project: &Project, config: &Config, args: &BuildArgs, number:
         match args.platform {
             Platform::Ios => tauri.extend(["--export-method".into(), "app-store-connect".into()]),
             Platform::Android => {
-                for target in &config.release.android_targets {
+                // Gradle refuses a target that is named twice.
+                let named = |target: &str| {
+                    args.tauri_args.iter().any(|arg| arg.strip_prefix("--target=").unwrap_or(arg) == target)
+                };
+                for target in config.release.android_targets.iter().filter(|target| !named(target.as_str())) {
                     tauri.extend(["--target".into(), target.as_str().into()]);
                 }
             }
