@@ -274,6 +274,8 @@ export function iosDriver({ axe, sleep, log }) {
             await tap(name);
             axe('tap', '--id', name);
         },
+        // Types in the field, and fails unless the field then holds the value: a sheet of iOS's own,
+        // which AXe can't see, may have taken the keys.
         async fill(name, value) {
             if (!onScreen(nodes(), name)) await scrollTo(name);
             await tap(name);
@@ -283,6 +285,11 @@ export function iosDriver({ axe, sleep, log }) {
             must('key', '42');
             if (value) must('type', value);
             await sleep(500);
+            // A screen behind this one can keep a field of the same name in the tree.
+            const held = nodes().filter((node) => node.AXUniqueId === name).map((node) => node.AXValue ?? '');
+            // A password field holds a dot for each character.
+            if (held.some((text) => text === value || (/^•+$/.test(text) && [...text].length === [...value].length))) return;
+            throw new Error(`The ${name} field held ${held.map((text) => JSON.stringify(text)).join(' or ') || 'nothing'} after typing.`);
         },
         scrollTo,
     };
