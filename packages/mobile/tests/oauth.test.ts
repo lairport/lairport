@@ -111,6 +111,24 @@ describe('native.oauth', () => {
         }
     });
 
+    it('uses the redirect the page gives when the app has no address of its own', async () => {
+        const onlyWildcards = 'OAuth sign-in over https needs a full host to come back to, not a wildcard such as `*.acme.com`.';
+        const invoke = inApp('Mozilla/5.0 (Linux; Android 14)', (command) => {
+            if (command.endsWith('|redirect_uri')) throw onlyWildcards;
+
+            return command.endsWith('|sign_in') ? { tokens: { access_token: 'at' } } : { signedOut: true };
+        });
+        const redirectUri = 'https://auth.acme.dev/lairport/oauth';
+
+        expect(await native.oauth.signIn({ ...auth0, redirectUri })).toEqual({ accessToken: 'at', tokenType: 'Bearer' });
+        expect(invoke).toHaveBeenLastCalledWith('plugin:lairport-oauth|sign_in', expect.objectContaining({ redirectUri }));
+        expect(await native.oauth.signOut({ clientId: 'k3Yb', endSessionUrl, redirectUri })).toBe(true);
+        expect(invoke).toHaveBeenLastCalledWith('plugin:lairport-oauth|sign_out', expect.objectContaining({ redirectUri }));
+
+        await expect(native.oauth.redirectUri({ https: true })).rejects.toThrow(onlyWildcards);
+        await expect(native.oauth.signIn(auth0)).rejects.toThrow(onlyWildcards);
+    });
+
     it('opens no sheet for an https redirect in an older app, which would never come back', async () => {
         const invoke = withOldOAuth();
 

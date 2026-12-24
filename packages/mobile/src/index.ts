@@ -131,10 +131,11 @@ export interface ShareData {
     /**
      * Files to share: a `File`, such as a photo from `native.camera`, or a file on the phone. That is
      * the `MediaFile` that `as: 'path'` gave, which the other app sees under its `name`, or a path or
-     * bare name from `native.files.download`. The page never reads a file on the phone, so its size
-     * doesn't matter, while the `File`s of one call may hold 100 MB together. On a phone, needs
-     * `share = true` under [plugins]. A file on the phone throws an `UnsupportedError` in a browser,
-     * in the desktop app, and in an app from before 0.14.
+     * bare name from `native.files.download`. A `name` without an extension gets the file's own. The
+     * page never reads a file on the phone, so its size doesn't matter, while the `File`s of one
+     * call may hold 100 MB together. On a phone, needs `share = true` under [plugins]. A file on the
+     * phone throws an `UnsupportedError` in a browser, in the desktop app, and in an app from before
+     * 0.14.
      */
     files?: (File | MediaFile | string)[];
 }
@@ -3177,10 +3178,20 @@ function oauthTokens(response: TokenResponse): OAuthTokens {
  * The address to come back to, or `null` outside the phone app. An https one still asks the app,
  * because an older plugin would open the sheet and never come back from it.
  */
-async function redirectFor(options: { redirectUri?: string }): Promise<string | null> {
-    const own = await oauth.redirectUri({ https: options.redirectUri?.startsWith('https://') });
+async function redirectFor({ redirectUri }: { redirectUri?: string }): Promise<string | null> {
+    try {
+        const own = await oauth.redirectUri({ https: redirectUri?.startsWith('https://') });
 
-    return own && (options.redirectUri ?? own);
+        return own && (redirectUri ?? own);
+    } catch (error) {
+        // The app has no address of its own to give, such as with only wildcard hosts. The plugin
+        // checks the page's address itself.
+        if (redirectUri && !(error instanceof UnsupportedError)) {
+            return redirectUri;
+        }
+
+        throw error;
+    }
 }
 
 /**
@@ -3212,8 +3223,9 @@ async function redirectFor(options: { redirectUri?: string }): Promise<string | 
 const oauth = {
     /**
      * The URL the provider sends people back to, for its allowed callback URLs; `null` outside the
-     * phone app. With `https: true` it is `https://acme.com/lairport/oauth`, on the first of your
-     * `deep_links.hosts`, for a provider that doesn't take the app's own scheme. That needs iOS 17.4.
+     * phone app. With `https: true` it is `https://acme.com/lairport/oauth`, for a provider that
+     * doesn't take the app's own scheme. It is on the first of your `deep_links.hosts` that has no
+     * wildcard, and rejects when there is none. That needs iOS 17.4.
      */
     async redirectUri(options: { https?: boolean } = {}): Promise<string | null> {
         const https = options.https ?? false;
@@ -3823,6 +3835,18 @@ function guessOwner(waited = false): void {
     guessedUser = users.find((user) => user !== undefined);
     awaitingUser ||= !certain;
     settleOwner();
+}
+
+/**
+ * Tells the app that Inertia has a page object. With `native.offline.as()`, `owner` says whose
+ * requests a form on the page's saved copy is.
+ */
+function tellPage(page: InertiaPage, userChanged = false): void {
+    tellApp('plugin:lairport|page', {
+        signedOut: sharedUser(page) === null,
+        userChanged,
+        ...(namedOwner !== undefined && { owner: namedOwner }),
+    });
 }
 
 /** Runs `change`, then sends what waits for the user it brings. */
@@ -5475,8 +5499,9 @@ const files = {
      *
      * A refusal by the server throws a `TransferError` with its status and answer. Any other failure
      * throws a `NativeError`, whose `code` is `network` or `timeout` when the connection was lost,
-     * `incomplete` when only part of the file came, and `notAllowed` when the app refused. To let
-     * your user cancel, pass a `signal`:
+     * `incomplete` when only part of the file came, and `notAllowed` when the app refused, or could
+     * not create the file or its folder. A name can be up to 240 bytes long. To let your user
+     * cancel, pass a `signal`:
      *
      * ```ts
      * const cancel = new AbortController();
@@ -6398,11 +6423,19 @@ const offline = {
 
         // Refuses an owner that is too long here, before a request needs it.
         ownedId('', owner);
+        const renamed = owner !== namedOwner;
         changeOwner(() => {
             // The user is about to leave or has just left, so the cookie may still be theirs.
             awaitingUser = owner === null && currentOwner() !== null;
             namedOwner = owner;
         });
+
+        // The app heard of this page before it had the owner.
+        const page = typeof window === 'undefined' ? undefined : (window as RouterWindow).__lairportPage;
+
+        if (renamed && page) {
+            tellPage(page as InertiaPage);
+        }
     },
 
     /**
@@ -6991,9 +7024,12 @@ export function connectRouter(router: InertiaRouter): void {
         screen.reload({ ...(only.length > 0 && { only }), ...(reset.length > 0 && { reset }), ...keepScreen('The reload of the page') });
     };
     // Adds the next page of a list to its rows, as Inertia's `<InfiniteScroll>` does.
-    let loadingMore: { prop: string; nextPage: unknown; cancel(): void } | undefined;
+    let loadingMore: { prop: string; list: string; cancel(): void } | undefined;
+    // Which list the next page follows: another search can have the same next page, at another URL.
+    const listOf = (page: InertiaPage | undefined, prop: string) => JSON.stringify([page?.url.split('#')[0], page?.scrollProps?.[prop]?.nextPage]);
     shell.__lairportMore = (prop) => {
-        const scroll = (shell.__lairportPage as InertiaPage | undefined)?.scrollProps?.[prop];
+        const page = shell.__lairportPage as InertiaPage | undefined;
+        const scroll = page?.scrollProps?.[prop];
 
         if (loadingMore || !scroll || scroll.nextPage === null) {
             return;
@@ -7007,7 +7043,7 @@ export function connectRouter(router: InertiaRouter): void {
             headers: { 'X-Inertia-Infinite-Scroll-Merge-Intent': 'append' },
             ...keepScreen(`Loading more of ${prop}`),
             onCancelToken: ({ cancel }) => {
-                loadingMore = { prop, nextPage: scroll.nextPage, cancel };
+                loadingMore = { prop, list: listOf(page, prop), cancel };
             },
             onStart: () => {
                 tellProgress('more', true);
@@ -7048,9 +7084,10 @@ export function connectRouter(router: InertiaRouter): void {
     // `navigate` is each new page, `success` also a form that comes back to the same URL, and
     // `error` a form that comes back with validation errors, which Inertia 2 sends without the page.
     // The app reads the page object itself only for a native screen.
-    // A page whose shared `auth.user` is empty, such as after logging out, also has the app
-    // forget the native pages it kept for offline, which show the last user's data. Guests see such
-    // pages all the time, so `userChanged` says once that a user left or another took over.
+    // The app forgets the native pages it kept for offline once their user is gone, as they show that
+    // user's data. `userChanged` says once that a user left or another took over. `signedOut` says
+    // that the shared `auth.user` is empty, as after logging out. The app then deletes a user's
+    // pages, and keeps a guest's own.
     const changed = (page: InertiaPage, userChanged = false) => {
         const last = shell.__lairportPage as InertiaPage | undefined;
 
@@ -7060,13 +7097,13 @@ export function connectRouter(router: InertiaRouter): void {
 
         shell.__lairportPage = page;
 
-        // A reload or a form can start the list again while more of it loads. Those rows would then
-        // follow the wrong page, so their answer is dropped.
-        if (loadingMore && page.scrollProps?.[loadingMore.prop]?.nextPage !== loadingMore.nextPage) {
+        // A reload, a form or a search can start the list again while more of it loads. Those rows
+        // would then follow the wrong page, so their answer is dropped.
+        if (loadingMore && listOf(page, loadingMore.prop) !== loadingMore.list) {
             loadingMore.cancel();
         }
 
-        tellApp('plugin:lairport|page', { signedOut: sharedUser(page) === null, userChanged });
+        tellPage(page, userChanged);
         // `navigate` is not fired for a visit with `replace`. Before 2.2.19, Inertia for React fires it
         // while the last page still shows, and then the items go out when the new one has rendered.
         const rendered = headers.at(-1)?.page;

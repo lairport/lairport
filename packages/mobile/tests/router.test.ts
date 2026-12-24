@@ -110,6 +110,32 @@ afterEach(async () => {
     vi.restoreAllMocks();
 });
 
+describe('the owner of offline requests', () => {
+    it('is told with each page once the app names one', async () => {
+        await load('/notes', user(1));
+        expect(heard('page')).toEqual([{ signedOut: false, userChanged: false }]);
+
+        native.offline.as('team-3');
+        native.offline.as('team-3');
+        expect(heard('page').slice(1)).toEqual([{ signedOut: false, userChanged: false, owner: 'team-3' }]);
+
+        await answered('/notes/1', user(1), () => router.visit('/notes/1'));
+        expect(heard('page').at(-1)).toEqual({ signedOut: false, userChanged: false, owner: 'team-3' });
+
+        native.offline.as(null);
+        expect(heard('page').at(-1)).toEqual({ signedOut: false, userChanged: false, owner: null });
+    });
+
+    it('waits for the first page', async () => {
+        invoke = inApp(android);
+        vi.resetModules();
+        ({ native } = await import('../src/index'));
+        native.offline.as(7);
+        await settle();
+        expect(heard('page')).toEqual([]);
+    });
+});
+
 describe('visiting', () => {
     beforeEach(() => load('/notes'));
 

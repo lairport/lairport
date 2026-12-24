@@ -597,6 +597,23 @@ describe.each<[Version]>([[2], [3]])('with Inertia %i', (version) => {
             expect(requests[0].url).toBe('https://acme.com/notes?page=2');
             expect(shell.__lairportPage).toMatchObject({ url: '/notes', props: { notes: ['a', 'b'] } });
         });
+
+        // Inertia 3.11 drops them itself when the whole page is asked for.
+        it.each([[{}], [{ only: ['notes'] }]])('more rows of the last search are dropped, with %o', async (options) => {
+            shell.__lairportMore('notes');
+            await settle();
+            const more = (props: string[], url: string, scrollProps: object) =>
+                page(url, { notes: props }, { component: '/notes', mergeProps: ['notes'], scrollProps });
+            await answered(page('/notes?search=milk', { notes: ['milk'] }, { component: '/notes', scrollProps: scroll(2) }), () =>
+                shell.__lairportVisit('/notes?search=milk', { replace: true, preserveState: true, ...options }),
+            );
+            await requests[0].answer(200, more(['b'], '/notes?page=2', scroll(3)), inertia);
+            expect(shell.__lairportPage).toMatchObject({ url: '/notes?search=milk', props: { notes: ['milk'] }, scrollProps: scroll(2) });
+
+            await answered(more(['oat milk'], '/notes?search=milk&page=2', scroll(null)), () => shell.__lairportMore('notes'));
+            expect(requests.at(-1)!.url).toBe('https://acme.com/notes?search=milk&page=2');
+            expect(shell.__lairportPage).toMatchObject({ url: '/notes?search=milk', props: { notes: ['milk', 'oat milk'] } });
+        });
     });
 
     // One test for each, because the `App` of Inertia keeps its router until the next full load.
