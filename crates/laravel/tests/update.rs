@@ -147,6 +147,23 @@ async fn a_profile_can_turn_the_minimum_off() {
     }
 }
 
+/// The marker comes from `lairport-config`, which writes it into the app.
+#[tokio::test]
+async fn an_app_that_opens_any_server_passes_with_its_own_version() {
+    let app = app("preview", MANIFEST);
+    let manifest = MANIFEST.replace("version = \"2.0.0\"\nminimum_version = \"1.10.0\"", "version = \"1.0.1\"");
+    let picks_server = manifest.replace("[server]", "[server]\npreview = true");
+    for (manifest, status) in [(picks_server, 200), (manifest, 426)] {
+        let config = lairport_config::Config::parse(&manifest, "lairport.toml").unwrap();
+        for platform in ["android", "ios", "macos"] {
+            let user_agent = format!("Mozilla/5.0 AppleWebKit/537.36 {}", config.user_agent_marker(platform));
+            from(app.get("/receipts"), &user_agent).await.assert_status(status);
+            let page = from(app.get(UPDATE), &user_agent).await.assert_ok().text();
+            assert_eq!(page.contains(CONTINUE), status == 200, "{user_agent}");
+        }
+    }
+}
+
 #[tokio::test]
 async fn an_old_app_gets_the_update_page_in_place_of_a_page() {
     let app = app("page", MANIFEST);

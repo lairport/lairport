@@ -75,6 +75,10 @@ pub struct Native {
     /// The Lairport version that made the app, such as `"0.14.0"`. `None` for apps built before
     /// 0.14, which did not report it.
     pub lairport_version: Option<String>,
+    /// Whether the app opens any server, such as Lairport Preview. Then `version` is that app's own,
+    /// not a version of the developer's app. Pages don't get it.
+    #[serde(skip)]
+    pub(crate) preview: bool,
 }
 
 /// The chrome the installed app draws natively. `Native::from(request)` answers for the page at the
@@ -115,8 +119,9 @@ impl Native {
         let actions = header && parts.contains(&"actions");
         let chrome = (header || tabs || parts.contains(&"none")).then_some(Chrome { header, tabs, actions });
         let lairport_version = parts.iter().find_map(|part| part.strip_prefix("lairport/")).map(str::to_owned);
+        let preview = parts.contains(&"preview");
         let version = (!version.is_empty()).then(|| version.to_owned());
-        Self { is_app: true, platform, version, chrome, lairport_version }
+        Self { is_app: true, platform, version, chrome, lairport_version, preview }
     }
 
     /// Whether the installed app is `version` or newer, such as `native.at_least("1.4.0")`. It

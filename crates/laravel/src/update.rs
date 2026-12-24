@@ -83,10 +83,11 @@ a.button {
 ///
 /// # Lairport Preview
 ///
-/// An app with `server.preview`, such as Lairport Preview, sends its own version, not your app's. So
-/// your server refuses it when that version is below your `minimum_version`, and updating it doesn't
-/// help. To open your pages in it while you develop, turn the check off in a profile, and set
-/// `LAIRPORT_PROFILE=development` in your local `.env`:
+/// An app with `server.preview`, such as Lairport Preview, sends its own version, not your app's. It
+/// passes whatever that version is, when it was built with Lairport 0.14 or later. An earlier one,
+/// such as Lairport Preview 1.0.0, doesn't say that it is such an app. Your server refuses it when
+/// its version is below your `minimum_version`. To open your pages in it while you develop, turn the
+/// check off in a profile, and set `LAIRPORT_PROFILE=development` in your local `.env`:
 ///
 /// ```toml
 /// [profiles.development]
@@ -135,7 +136,9 @@ fn uncached(response: Response) -> Response {
 }
 
 fn too_old(native: &Native, config: &lairport_config::Config) -> bool {
-    native.is_app && config.app.minimum_version.as_deref().is_some_and(|minimum| !native.at_least(minimum))
+    native.is_app
+        && !native.preview
+        && config.app.minimum_version.as_deref().is_some_and(|minimum| !native.at_least(minimum))
 }
 
 /// Has no script and loads nothing, so that every old version can show it.
