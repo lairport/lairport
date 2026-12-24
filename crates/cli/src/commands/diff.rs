@@ -8,6 +8,7 @@ use lairport_config::{Config, ConfigError, FILE_NAME, Issue};
 use miette::{Result, miette};
 use serde_json::{Map, Value};
 
+use crate::cloud::{dependencies, is_inherited, patches};
 use crate::commands::sync;
 use crate::paid::CARGO_CONFIG;
 use crate::project::{NATIVE_DIR, PRODUCTION, Project, RESOURCES_DIR, SHARED_DIR};
@@ -34,6 +35,15 @@ const WORKSPACE_KEYS: [&str; 2] = ["workspace", "profile"];
 
 /// Where Cargo downloads and builds, which `sync` writes too. The app is the same.
 const CARGO_FOLDERS: [&str; 4] = ["registries", "registry", "build.target-dir", "build.build-dir"];
+
+/// What stands for the version of a package from a folder, whose files are compared.
+const LOCAL_COPY: &str = "a local copy";
+
+/// The versions of each package the native app builds with.
+type Packages = BTreeMap<String, BTreeSet<String>>;
+
+/// Reads the `Cargo.toml` in a folder, as it is now or in the commit.
+type Manifests<'a> = &'a dyn Fn(&Path) -> Option<toml::Table>;
 
 /// How many changes the line for GitHub Actions names.
 const IN_ANNOTATION: usize = 5;
@@ -95,8 +105,13 @@ fn changes(project: &Project, commit: &Commit, source: &str) -> Result<Vec<Strin
     };
 
     let mut changes = changed_settings(old_settings, new_settings);
-    changes.extend(changed_files(project, commit, old.as_ref(), &new)?);
-    changes.extend(changed_versions(project, commit));
+    let old_packages = packages(project, commit, &|path| commit.show(path));
+    let new_packages = packages(project, commit, &|path| std::fs::read_to_string(commit.top.join(path)).ok());
+    let patched = patched_crates(project, new_packages.as_ref());
+    let crates = local_crates(project, &patched);
+    changes.extend(changed_files(project, commit, old.as_ref(), &new, &crates)?);
+    changes.extend(changed_workspace(project, commit, &crates, &patched));
+    changes.extend(changed_versions(commit, old_packages, new_packages));
     Ok(changes)
 }
 
@@ -178,13 +193,19 @@ fn changed_keys(old: &Value, new: &Value, at: &str, keys: &mut Vec<String>) {
 
 /// The files that changed among those the app is built from. Not the ones `sync` writes: what they
 /// are made from is compared instead, so a new rule doesn't count.
-fn changed_files(project: &Project, commit: &Commit, old: Option<&Config>, new: &Config) -> Result<Vec<String>> {
+fn changed_files(
+    project: &Project,
+    commit: &Commit,
+    old: Option<&Config>,
+    new: &Config,
+    crates: &BTreeSet<PathBuf>,
+) -> Result<Vec<String>> {
     let lang = format!("{}/", project.server_path("lang"));
     let mut sources: BTreeSet<String> =
         [NATIVE_DIR, SHARED_DIR, RESOURCES_DIR, lang.trim_end_matches('/'), new.icon.source.as_str()]
             .map(|path| commit.in_repo(path))
             .into();
-    sources.extend(local_crates(project).iter().filter_map(|dir| commit.inside(dir)));
+    sources.extend(crates.iter().filter_map(|dir| commit.inside(dir)));
     let generated: BTreeSet<String> =
         old.into_iter().chain([new]).flat_map(|config| config.generated_files(&[])).map(|file| file.path).collect();
 
@@ -229,54 +250,122 @@ fn translates_the_app(project: &Project, commit: &Commit, config: &Config, file:
     Ok(texts(&old) != texts(&new))
 }
 
-/// The folders of the native app's crate and of each crate it depends on by `path`, such as
-/// `crates/shared`.
-fn local_crates(project: &Project) -> BTreeSet<PathBuf> {
-    let read = |dir: &Path| std::fs::read_to_string(dir.join("Cargo.toml")).ok()?.parse::<toml::Table>().ok();
-    let path = |dependency: &toml::Value| dependency.get("path")?.as_str().map(PathBuf::from);
-    let workspace = match read(&project.root).is_some_and(|manifest| manifest.contains_key("workspace")) {
-        true => None,
-        false => project.enclosing_workspace().and_then(|(manifest, _)| Some(manifest.parent()?.to_path_buf())),
-    };
-    let workspace = workspace.unwrap_or_else(|| project.root.clone());
-    let inherited = read(&workspace)
-        .and_then(|manifest| manifest.get("workspace")?.get("dependencies")?.as_table().cloned())
-        .unwrap_or_default();
+fn manifest(dir: &Path) -> Option<toml::Table> {
+    std::fs::read_to_string(dir.join("Cargo.toml")).ok()?.parse().ok()
+}
 
+/// The folder and the `Cargo.toml` of the workspace that the crate in `dir` is in.
+fn workspace_of(dir: &Path, read: Manifests) -> Option<(PathBuf, toml::Table)> {
+    dir.ancestors()
+        .find_map(|dir| Some((dir.to_path_buf(), read(dir).filter(|manifest| manifest.contains_key("workspace"))?)))
+}
+
+/// The same for the native app, whose `[patch]` and `[replace]` Cargo reads. An app without a
+/// workspace is its own.
+fn native_root(project: &Project, read: Manifests) -> Option<(PathBuf, toml::Table)> {
+    let native = project.native_dir().canonicalize().ok()?;
+    let around = if project.native_workspace() { None } else { workspace_of(&native, read) };
+    around.or_else(|| read(&native).map(|manifest| (native, manifest)))
+}
+
+/// The entry of `name` in `[workspace.dependencies]`.
+fn shared<'a>(workspace: &'a toml::Table, name: &str) -> Option<&'a toml::Value> {
+    workspace.get("workspace")?.get("dependencies")?.get(name)
+}
+
+/// The folders that `[patch]` and `[replace]` put in place of a package the native app builds with,
+/// each with its entry's name.
+fn patched_crates(project: &Project, packages: Option<&Packages>) -> Vec<(String, PathBuf)> {
+    let Some((root, workspace)) = native_root(project, &manifest) else { return Vec::new() };
+    let folders = patches(&workspace).into_iter().filter_map(|(name, patch)| {
+        let dir = root.join(patch.get("path")?.as_str()?);
+        let doc = manifest(&dir)?;
+        let package = doc.get("package")?.get("name")?.as_str()?;
+        packages?.contains_key(package).then(|| (name.to_owned(), dir))
+    });
+    folders.collect()
+}
+
+/// The folders of the native app's crate, of `patched`, and of each crate they depend on by `path`,
+/// such as `crates/shared`.
+fn local_crates(project: &Project, patched: &[(String, PathBuf)]) -> BTreeSet<PathBuf> {
     let mut found = BTreeSet::new();
     let mut next = vec![project.native_dir()];
+    next.extend(patched.iter().map(|(_, dir)| dir.clone()));
     while let Some(dir) = next.pop() {
         let Ok(dir) = dir.canonicalize() else { continue };
-        let Some(manifest) = read(&dir).filter(|_| !found.contains(&dir)) else { continue };
-        let targets = manifest.get("target").and_then(toml::Value::as_table);
-        let targets = targets.into_iter().flat_map(toml::Table::values).filter_map(toml::Value::as_table);
-        let tables = [&manifest].into_iter().chain(targets).flat_map(|table| {
-            ["dependencies", "build-dependencies"].into_iter().filter_map(|kind| table.get(kind)?.as_table())
-        });
-        for (name, dependency) in tables.flatten() {
-            next.extend(match dependency.get("workspace") {
-                Some(_) => inherited.get(name).and_then(path).map(|path| workspace.join(path)),
-                None => path(dependency).map(|path| dir.join(path)),
-            });
-        }
+        let Some(doc) = manifest(&dir).filter(|_| !found.contains(&dir)) else { continue };
+        let workspace = workspace_of(&dir, &manifest);
+        next.extend(dependencies(&doc, false).into_iter().filter_map(|(name, dependency)| {
+            let (dependency, from) = match &workspace {
+                Some((from, workspace)) if is_inherited(dependency) => (shared(workspace, name)?, from),
+                _ => (dependency, &dir),
+            };
+            Some(from.join(dependency.get("path")?.as_str()?))
+        }));
         found.insert(dir);
     }
     found
 }
 
-/// The packages the native app builds with whose version changed. The lock file also has the
+/// What changed in a workspace's `Cargo.toml` that reaches the app: the dependencies its crates take
+/// with `workspace = true`, whose features the lock file doesn't have, and the entries of `patched`.
+/// An entry that only one side has shows in a crate's own `Cargo.toml` or in the lock file.
+fn changed_workspace(
+    project: &Project,
+    commit: &Commit,
+    crates: &BTreeSet<PathBuf>,
+    patched: &[(String, PathBuf)],
+) -> BTreeSet<String> {
+    let committed = |dir: &Path| commit.show(&commit.inside(&dir.join("Cargo.toml"))?)?.parse().ok();
+    let changed = |what: String, root: &Path| {
+        let file = commit.inside(&root.join("Cargo.toml")).unwrap_or_default();
+        format!("{what} in {} changed.", file.strip_prefix(&commit.prefix).unwrap_or(&file))
+    };
+    let mut changes = BTreeSet::new();
+    for dir in crates {
+        let Some(doc) = manifest(dir) else { continue };
+        let mut inherited = dependencies(&doc, false);
+        inherited.retain(|(_, dependency)| is_inherited(dependency));
+        if inherited.is_empty() {
+            continue;
+        }
+        let (Some((_, old)), Some((root, new))) = (workspace_of(dir, &committed), workspace_of(dir, &manifest)) else {
+            continue;
+        };
+        for (name, _) in inherited {
+            if shared(&old, name).is_some_and(|old| Some(old) != shared(&new, name)) {
+                changes.insert(changed(format!("workspace.dependencies.{name}"), &root));
+            }
+        }
+    }
+    if let (Some((_, old)), Some((root, new))) = (native_root(project, &committed), native_root(project, &manifest)) {
+        for (name, _) in patched {
+            let entries = |doc| -> Vec<toml::Value> {
+                patches(doc).into_iter().filter(|(other, _)| other == name).map(|(_, patch)| patch.clone()).collect()
+            };
+            let before = entries(&old);
+            if !before.is_empty() && before != entries(&new) {
+                changes.insert(changed(format!("The patch of {name}"), &root));
+            }
+        }
+    }
+    changes
+}
+
+/// The packages the native app builds with, from the lock file that lists it. That one also has the
 /// server's, unless the native app has a workspace of its own.
-fn changed_versions(project: &Project, commit: &Commit) -> Vec<String> {
+fn packages(project: &Project, commit: &Commit, read: &dyn Fn(&str) -> Option<String>) -> Option<Packages> {
     let mut locks = vec![commit.in_repo(&format!("{NATIVE_DIR}/Cargo.lock")), commit.in_repo("Cargo.lock")];
     let around = project.enclosing_workspace().and_then(|(manifest, _)| manifest.parent()?.canonicalize().ok());
     locks.extend(around.and_then(|dir| commit.inside(&dir.join("Cargo.lock"))));
-    let versions = |read: &dyn Fn(&str) -> Option<String>| {
-        let manifest: toml::Table = read(&commit.in_repo(&format!("{NATIVE_DIR}/Cargo.toml")))?.parse().ok()?;
-        let native = manifest.get("package")?.get("name")?.as_str()?;
-        locks.iter().find_map(|lock| native_versions(&read(lock)?, native))
-    };
-    let old = versions(&|path| commit.show(path));
-    let new = versions(&|path| std::fs::read_to_string(commit.top.join(path)).ok());
+    let manifest: toml::Table = read(&commit.in_repo(&format!("{NATIVE_DIR}/Cargo.toml")))?.parse().ok()?;
+    let native = manifest.get("package")?.get("name")?.as_str()?;
+    locks.iter().find_map(|lock| native_versions(&read(lock)?, native))
+}
+
+/// The packages the native app builds with whose version changed, or that moved to a folder or back.
+fn changed_versions(commit: &Commit, old: Option<Packages>, new: Option<Packages>) -> Vec<String> {
     let (Some(old), Some(new)) = (&old, &new) else {
         let place = if old.is_none() { commit.name.as_str() } else { "your app" };
         ui::warn(format!(
@@ -294,7 +383,9 @@ fn changed_versions(project: &Project, commit: &Commit) -> Vec<String> {
             let removed = list(before.difference(versions).collect());
             match (added.is_empty(), removed.is_empty()) {
                 (true, _) => None,
-                (false, true) => Some(format!("{name} {added} is new, besides {}.", list(before.iter().collect()))),
+                (false, true) => {
+                    Some(format!("{name} now also comes as {added}, besides {}.", list(before.iter().collect())))
+                }
                 (false, false) => Some(format!("{name} went from {removed} to {added}.")),
             }
         })
@@ -302,9 +393,8 @@ fn changed_versions(project: &Project, commit: &Commit) -> Vec<String> {
 }
 
 /// The versions of each package that `native` reaches in `lock`, with the commit of one from Git.
-/// Crates in the repository have none here: their files are compared. `None` when `lock` doesn't
-/// list `native`.
-fn native_versions(lock: &str, native: &str) -> Option<BTreeMap<String, BTreeSet<String>>> {
+/// Crates from a folder have [`LOCAL_COPY`]. `None` when `lock` doesn't list `native`.
+fn native_versions(lock: &str, native: &str) -> Option<Packages> {
     let lock: toml::Table = lock.parse().ok()?;
     let packages = lock.get("package")?.as_array()?;
     let text = |package: &toml::Value, key: &str| package.get(key).and_then(toml::Value::as_str).map(str::to_owned);
@@ -318,7 +408,9 @@ fn native_versions(lock: &str, native: &str) -> Option<BTreeMap<String, BTreeSet
             continue;
         }
         let dependencies = packages[index].get("dependencies").and_then(toml::Value::as_array);
-        for dependency in dependencies.into_iter().flatten().filter_map(toml::Value::as_str) {
+        // `[replace]` leaves the package in the lock file, with the one that is built instead of it.
+        let replaced = packages[index].get("replace");
+        for dependency in dependencies.into_iter().flatten().chain(replaced).filter_map(toml::Value::as_str) {
             // `name`, and when several match, `name version` or `name version (source)`.
             let mut parts = dependency.splitn(3, ' ');
             let (name, version) = (parts.next(), parts.next());
@@ -333,9 +425,15 @@ fn native_versions(lock: &str, native: &str) -> Option<BTreeMap<String, BTreeSet
         }
     }
 
-    let mut versions = BTreeMap::<String, BTreeSet<String>>::new();
-    for package in reached.into_iter().map(|index| &packages[index]).filter(|package| has_source(package)) {
+    let mut versions = Packages::new();
+    for package in reached.into_iter().map(|index| &packages[index]) {
+        if package.get("replace").is_some() {
+            continue;
+        }
         let (Some(name), Some(mut version)) = (text(package, "name"), text(package, "version")) else { continue };
+        if !has_source(package) {
+            version = LOCAL_COPY.to_owned();
+        }
         let source = text(package, "source").unwrap_or_default();
         if let Some((_, commit)) = source.strip_prefix("git+").and_then(|source| source.rsplit_once('#')) {
             version += &format!(" ({})", commit.get(..7).unwrap_or(commit));

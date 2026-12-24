@@ -951,7 +951,7 @@ fn native_members(native: &Path) -> Vec<String> {
 }
 
 /// Every dependency in a `Cargo.toml`, those under `[target]` included.
-fn dependencies(doc: &toml::Table, dev: bool) -> Vec<(&str, &toml::Value)> {
+pub(crate) fn dependencies(doc: &toml::Table, dev: bool) -> Vec<(&str, &toml::Value)> {
     let targets = doc.get("target").and_then(toml::Value::as_table);
     let targets = targets.into_iter().flat_map(|targets| targets.values()).filter_map(toml::Value::as_table);
     let kinds: &[&str] = if dev {
@@ -968,7 +968,7 @@ fn dependencies(doc: &toml::Table, dev: bool) -> Vec<(&str, &toml::Value)> {
 }
 
 /// Every crate under `[patch]` and `[replace]`, which Cargo reads in a workspace's root only.
-fn patches(doc: &toml::Table) -> Vec<(&str, &toml::Value)> {
+pub(crate) fn patches(doc: &toml::Table) -> Vec<(&str, &toml::Value)> {
     let sources = doc.get("patch").and_then(toml::Value::as_table);
     let sources = sources.into_iter().flat_map(|sources| sources.values());
     sources
@@ -980,7 +980,7 @@ fn patches(doc: &toml::Table) -> Vec<(&str, &toml::Value)> {
 }
 
 /// Whether a value in a `Cargo.toml` is `{ workspace = true }`.
-fn is_inherited(value: &toml::Value) -> bool {
+pub(crate) fn is_inherited(value: &toml::Value) -> bool {
     value.get("workspace").and_then(toml::Value::as_bool) == Some(true)
 }
 
@@ -2667,6 +2667,30 @@ mod tests {
                 "patched (../ui, in Cargo.toml)",
                 "replaced:1.0.0 (../ui, in Cargo.toml)",
                 "codegen (../../ui, in deeper/Cargo.toml)",
+            ]
+        );
+    }
+
+    #[test]
+    fn outside_paths_reads_the_members_any_glob_matches() {
+        let found = outside(&[
+            (
+                "app/Cargo.toml",
+                &format!("{SERVER}[workspace]\nmembers = [\"modules/*/server\", \"tools/**/cli-?\", \"none/*/x\"]\n"),
+            ),
+            ("app/modules/billing/server/Cargo.toml", "[dependencies]\nui = { path = \"../../../../ui\" }\n"),
+            ("app/modules/billing/client/Cargo.toml", "[dependencies]\nno = { path = \"../../../../ui\" }\n"),
+            ("app/modules/docs/readme.md", ""),
+            ("app/tools/cli-1/Cargo.toml", "[dependencies]\none = { path = \"../../../ui\" }\n"),
+            ("app/tools/a/b/cli-2/Cargo.toml", "[dependencies]\ntwo = { path = \"../../../../../ui\" }\n"),
+            ("app/tools/a/cli-10/Cargo.toml", "[dependencies]\nno = { path = \"../../../../ui\" }\n"),
+        ]);
+        assert_eq!(
+            found.unwrap(),
+            [
+                "ui (../../../../ui, in modules/billing/server/Cargo.toml)",
+                "two (../../../../../ui, in tools/a/b/cli-2/Cargo.toml)",
+                "one (../../../ui, in tools/cli-1/Cargo.toml)",
             ]
         );
     }

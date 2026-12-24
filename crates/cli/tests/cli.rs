@@ -7643,6 +7643,26 @@ fn install_push_writes_the_server_files() {
         let table = read(&format!("database/migrations/{}", migrations()[0]));
         assert!(table.contains(&format!("table.{column}(\"user_id\")")), "{table}");
     }
+
+    // MySQL wants the integer type of `users.id`, which an `i32` in the model doesn't tell.
+    std::fs::write(root.join("src/models/user.rs"), user.replace("i64", "i32")).unwrap();
+    for (id, column) in [
+        ("id()", "foreign_id(\"user_id\")"),
+        ("big_increments(\"id\")", "foreign_id(\"user_id\")"),
+        ("increments(\"id\")", "integer(\"user_id\").unsigned()"),
+        ("medium_integer(\"id\").unsigned().auto_increment()", "medium_integer(\"user_id\").unsigned()"),
+        ("integer(\"id\").auto_increment()", "integer(\"user_id\")"),
+    ] {
+        std::fs::remove_file(root.join(written[0])).unwrap();
+        std::fs::remove_dir_all(root.join("database/migrations")).unwrap();
+        let users = format!("tx.schema().create(\"users\", |table| {{\n    // The key.\n    table.{id};\n}}).await\n");
+        append_to(root, "database/migrations/0001_01_01_000000_create_users_table.rs", &users);
+        push().assert().success();
+        assert!(read(written[0]).contains("pub user_id: i32,"), "{}", read(written[0]));
+        let devices = migrations().into_iter().find(|name| name.ends_with("_create_devices_table.rs")).unwrap();
+        let table = read(&format!("database/migrations/{devices}"));
+        assert!(table.contains(&format!("table.{column}.constrained().cascade_on_delete();")), "{id}: {table}");
+    }
 }
 
 #[test]
@@ -13687,6 +13707,96 @@ fn diff_follows_the_native_apps_own_crates_in_a_larger_repository() {
         diff_json(&root, &["v1"])["changes"],
         serde_json::json!(["crates/shared/src/lib.rs changed.", "crates/money/src/lib.rs changed."])
     );
+}
+
+#[test]
+fn diff_follows_a_patch_to_a_local_copy() {
+    let app = released_app();
+    let root = app.path();
+    let changes = || diff_json(root, &[])["changes"].clone();
+    // The lock file as Cargo writes it: a package from a folder has no source.
+    let source = "version = \"1.0.1\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n";
+    let lock = shared_lock("1.0.1", "0.8.0");
+    assert_eq!(lock.matches(source).count(), 1);
+    let patched = lock.replace(source, "version = \"1.0.1\"\n");
+
+    append_to(
+        root,
+        "Cargo.toml",
+        "\n[patch.crates-io]\nserde = { path = \"vendor/serde\" }\naxum = { path = \"vendor/axum\" }\n",
+    );
+    for name in ["serde", "axum"] {
+        append_to(
+            root,
+            &format!("vendor/{name}/Cargo.toml"),
+            &format!("[package]\nname = \"{name}\"\nversion = \"1.0.1\"\n"),
+        );
+        append_to(root, &format!("vendor/{name}/src/lib.rs"), "");
+    }
+    std::fs::write(root.join("Cargo.lock"), &patched).unwrap();
+    assert_eq!(
+        changes(),
+        serde_json::json!([
+            "vendor/serde/Cargo.toml changed.",
+            "vendor/serde/src/lib.rs changed.",
+            "serde went from 1.0.1 to a local copy."
+        ]),
+        "not axum, which only the server has"
+    );
+    append_to(root, "vendor/other/Cargo.toml", "[package]\nname = \"serde\"\nversion = \"1.0.1\"\n");
+    release(root, "app-v1.3.0+43");
+    assert_eq!(changes(), serde_json::json!([]));
+
+    append_to(root, "vendor/serde/src/lib.rs", "// Fixed.\n");
+    append_to(root, "vendor/axum/src/lib.rs", "// Fixed.\n");
+    assert_eq!(changes(), serde_json::json!(["vendor/serde/src/lib.rs changed."]));
+    release(root, "app-v1.4.0+44");
+
+    replace_in(root, "Cargo.toml", "vendor/serde", "vendor/other");
+    assert_eq!(changes(), serde_json::json!(["The patch of serde in Cargo.toml changed."]));
+    replace_in(root, "Cargo.toml", "serde = { path = \"vendor/other\" }\n", "");
+    std::fs::write(root.join("Cargo.lock"), &lock).unwrap();
+    assert_eq!(changes(), serde_json::json!(["serde went from a local copy to 1.0.1."]));
+    release(root, "app-v1.5.0+45");
+
+    // `[replace]` keeps the package, and names the copy.
+    append_to(root, "Cargo.toml", "\n[replace]\n\"serde:1.0.1\" = { path = \"vendor/serde\" }\n");
+    let copy = "[[package]]\nname = \"serde\"\nversion = \"1.0.1\"\n";
+    let replaced = lock.replace(source, &format!("{source}replace = \"serde 1.0.1\"\n\n{copy}"));
+    std::fs::write(root.join("Cargo.lock"), replaced).unwrap();
+    assert_eq!(changes(), serde_json::json!(["serde went from 1.0.1 to a local copy."]));
+}
+
+#[test]
+fn diff_compares_what_the_native_app_inherits() {
+    let app = released_app();
+    let root = app.path();
+    let changes = || diff_json(root, &[])["changes"].clone();
+    let dependencies = "\n[dependencies]\n";
+    replace_in(root, "apps/native/Cargo.toml", dependencies, &format!("{dependencies}serde.workspace = true\n"));
+    append_to(
+        root,
+        "Cargo.toml",
+        "\n[workspace.dependencies]\nserde = { version = \"1\", features = [\"derive\"] }\naxum = \"0.8\"\n",
+    );
+    release(root, "app-v1.3.0+43");
+
+    replace_in(root, "Cargo.toml", "axum = \"0.8\"", "axum = { version = \"0.8\", features = [\"ws\"] }");
+    assert_eq!(changes(), serde_json::json!([]), "only the server can use it");
+    replace_in(root, "Cargo.toml", "[\"derive\"]", "[\"derive\", \"rc\"]");
+    assert_eq!(changes(), serde_json::json!(["workspace.dependencies.serde in Cargo.toml changed."]));
+
+    // The same in a workspace of the native app's own.
+    replace_in(root, "Cargo.toml", "members = [\"apps/native\", ", "exclude = [\"apps/native\"]\nmembers = [");
+    append_to(root, "apps/native/Cargo.toml", "\n[workspace.dependencies]\nserde = { version = \"1\" }\n");
+    release(root, "app-v1.4.0+44");
+    replace_in(
+        root,
+        "apps/native/Cargo.toml",
+        "serde = { version = \"1\" }",
+        "serde = { version = \"1\", features = [\"rc\"] }",
+    );
+    assert_eq!(changes(), serde_json::json!(["workspace.dependencies.serde in apps/native/Cargo.toml changed."]));
 }
 
 #[test]

@@ -727,7 +727,10 @@ fn push_server_files(project: &Project) -> Vec<(String, String)> {
                 .replace("user_id: i64", &format!("user_id: {user_id}"))
                 .replace("use laravel::time", &format!("use laravel::str::{user_id};\nuse laravel::time"));
         }
-        integer => model = model.replace("i64", integer),
+        integer => {
+            migration = migration.replace("foreign_id(\"user_id\")", &user_id_column(project));
+            model = model.replace("i64", integer);
+        }
     }
     // `one_of` takes an array from laravel-rust 0.4 on.
     if project.laravel_rust_version().and_then(|version| minor_version(&version)).is_some_and(|v| v < (0, 4)) {
@@ -768,6 +771,33 @@ fn user_id_type(project: &Project) -> String {
         .filter(|id| TYPES.contains(id))
         .unwrap_or("i64")
         .to_owned()
+}
+
+/// The column for a `user_id`, of the size and sign that the app's migration gives `users.id`:
+/// MySQL refuses a foreign key between two integer types. The model doesn't tell, since an `i32` can
+/// read the big integer of `table.id()`, which is what a table without a migration is taken to have.
+fn user_id_column(project: &Project) -> String {
+    let entries = std::fs::read_dir(project.path(&project.server_path("database/migrations")));
+    let mut migrations: Vec<_> = entries.into_iter().flatten().flatten().map(|entry| entry.path()).collect();
+    migrations.sort();
+    let kind = migrations.iter().find_map(|path| {
+        let code = source::without_comments(&std::fs::read_to_string(path).ok()?, b"\"");
+        let open = code.find("create(\"users\"")? + "create".len();
+        let table = &code[open..source::closing(&code, open, b"\"")?];
+        table.split(';').find_map(|column| {
+            let (method, modifiers) = column.split_once("(\"id\")")?;
+            let method = method.rsplit('.').next()?.trim();
+            let size = method.strip_suffix("increments").or_else(|| method.strip_suffix("integer"))?;
+            let unsigned = method.ends_with("increments") || modifiers.contains(".unsigned()");
+            Some((size.to_owned(), unsigned))
+        })
+    });
+    match kind {
+        Some((size, unsigned)) if size != "big_" || !unsigned => {
+            format!("{size}integer(\"user_id\"){}", if unsigned { ".unsigned()" } else { "" })
+        }
+        _ => "foreign_id(\"user_id\")".to_owned(),
+    }
 }
 
 /// Seconds since 1970 as the time in a migration's name, in UTC: `2026_12_04_160000`.

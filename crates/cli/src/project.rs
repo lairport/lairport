@@ -6,6 +6,7 @@ use std::io::{self, ErrorKind, Write};
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 
+use ignore::gitignore::GitignoreBuilder;
 use lairport_config::{Config, DEFAULT_ICON, FILE_NAME, LEGACY_FILE_NAME, NativeScreens};
 use miette::{Report, Result, miette};
 use semver::{Version, VersionReq};
@@ -998,24 +999,51 @@ pub fn workspace_path(path: &str) -> String {
     if parts.is_empty() || path.starts_with('/') { path.to_owned() } else { parts.join("/") }
 }
 
-/// The `members` of the workspace in `root`, with globs such as `crates/*` expanded.
+/// The `members` of the workspace in `root`, with globs such as `crates/*` and `modules/**/server`
+/// expanded.
 pub fn member_dirs(root: &Path, members: Vec<String>) -> Vec<String> {
     let mut dirs = Vec::new();
     for member in members {
-        let Some(parent) = member.strip_suffix("/*") else {
+        if !is_glob(&member) {
             dirs.push(member);
             continue;
-        };
-        let Ok(entries) = std::fs::read_dir(root.join(parent)) else { continue };
-        let mut found: Vec<String> = entries
-            .flatten()
-            .filter(|entry| entry.path().join("Cargo.toml").is_file())
-            .map(|entry| format!("{parent}/{}", entry.file_name().to_string_lossy()))
-            .collect();
+        }
+        let mut found = vec![String::new()];
+        for part in member.split('/') {
+            found = found.iter().flat_map(|dir| glob_part(root, dir, part)).collect();
+        }
+        found.retain(|dir| root.join(dir).join("Cargo.toml").is_file());
         found.sort();
+        found.dedup();
         dirs.extend(found);
     }
     dirs
+}
+
+fn is_glob(path: &str) -> bool {
+    path.contains(['*', '?', '['])
+}
+
+/// The folders in `dir`, a path from `root`, that one part of a glob matches.
+fn glob_part(root: &Path, dir: &str, part: &str) -> Vec<String> {
+    let inside = |name: &str| if dir.is_empty() { name.to_owned() } else { format!("{dir}/{name}") };
+    if !is_glob(part) {
+        return vec![inside(part)];
+    }
+    let folders = std::fs::read_dir(root.join(dir)).into_iter().flatten().flatten();
+    let folders = folders.filter(|entry| entry.path().is_dir());
+    if part == "**" {
+        // This folder and every one below. A link could lead back up, so it isn't followed.
+        let below = folders.filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()));
+        let below = below.flat_map(|entry| glob_part(root, &inside(&entry.file_name().to_string_lossy()), part));
+        return std::iter::once(dir.to_owned()).chain(below).collect();
+    }
+    let mut glob = GitignoreBuilder::new("");
+    let Some(glob) = glob.add_line(None, &format!("/{part}")).ok().and_then(|glob| glob.build().ok()) else {
+        return Vec::new();
+    };
+    let names = folders.map(|entry| entry.file_name().to_string_lossy().into_owned());
+    names.filter(|name| glob.matched(name, true).is_ignore()).map(|name| inside(&name)).collect()
 }
 
 /// Every version of `crate_name` in a `Cargo.lock`, and whether it comes from a registry.

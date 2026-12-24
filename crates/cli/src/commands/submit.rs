@@ -385,18 +385,59 @@ impl ReleaseTag {
     }
 }
 
-/// Whether pushing `tag` starts this GitHub Actions workflow through its `on.push.tags`. A pattern
-/// counts by the text before its first wildcard, and as on GitHub the last one that fits decides.
+/// Whether pushing `tag` starts this GitHub Actions workflow, by its `on.push.tags` or
+/// `on.push.tags-ignore`. As on GitHub, the last pattern that fits decides.
 fn starts_on_tag(workflow: &str, tag: &str) -> bool {
     let Ok(documents) = YamlLoader::load_from_str(workflow) else { return false };
     let Some(document) = documents.first() else { return false };
-    let tags = &document["on"]["push"]["tags"];
-    let patterns = tags.as_vec().map_or(std::slice::from_ref(tags), Vec::as_slice);
-    patterns.iter().filter_map(Yaml::as_str).fold(false, |starts, pattern| {
-        let (starts_here, pattern) = pattern.strip_prefix('!').map_or((true, pattern), |pattern| (false, pattern));
-        let fixed = pattern.split(['*', '?', '+', '[', '\\']).next().unwrap_or_default();
-        if tag.starts_with(fixed) { starts_here } else { starts }
-    })
+    let push = &document["on"]["push"];
+    let fits = |filter: &Yaml| {
+        let patterns = filter.as_vec().map_or(std::slice::from_ref(filter), Vec::as_slice);
+        patterns.iter().filter_map(Yaml::as_str).fold(false, |fits, pattern| {
+            let (fits_here, pattern) = pattern.strip_prefix('!').map_or((true, pattern), |pattern| (false, pattern));
+            if matches(pattern, tag) { fits_here } else { fits }
+        })
+    };
+    let ignored = &push["tags-ignore"];
+    fits(&push["tags"]) || (!ignored.is_badvalue() && !fits(ignored))
+}
+
+/// Whether a GitHub Actions filter pattern fits all of `text`. In it, `?` and `+` say how often the
+/// character before them comes, as in a regular expression, and `*` stops at a `/`.
+fn matches(pattern: &str, text: &str) -> bool {
+    let mut rest = pattern.chars();
+    let ends = || text.char_indices().map(|(at, _)| at).chain([text.len()]);
+    let one: Box<dyn Fn(char) -> bool> = match rest.next() {
+        None => return text.is_empty(),
+        Some('*') => {
+            return match rest.as_str().strip_prefix('*') {
+                Some(rest) => ends().any(|end| matches(rest, &text[end..])),
+                None => {
+                    ends().take_while(|end| !text[..*end].contains('/')).any(|end| matches(rest.as_str(), &text[end..]))
+                }
+            };
+        }
+        Some('[') => {
+            let Some((set, after)) = rest.as_str().split_once(']') else { return false };
+            rest = after.chars();
+            let set: Vec<char> = set.chars().collect();
+            Box::new(move |c| {
+                set.contains(&c) || set.windows(3).any(|range| range[1] == '-' && (range[0]..=range[2]).contains(&c))
+            })
+        }
+        Some('\\') => {
+            let escaped = rest.next();
+            Box::new(move |c| Some(c) == escaped)
+        }
+        Some(literal) => Box::new(move |c| c == literal),
+    };
+    let (least, most, rest) = match rest.as_str() {
+        after if after.starts_with('?') => (0, 1, &after[1..]),
+        after if after.starts_with('+') => (1, usize::MAX, &after[1..]),
+        after => (1, 1, after),
+    };
+    let fitting = text.chars().take_while(|c| one(*c)).count().min(most);
+    ends().take(fitting + 1).skip(least).any(|end| matches(rest, &text[end..]))
 }
 
 /// A commit as people read it.
@@ -761,6 +802,11 @@ mod tests {
             "push: { branches: [main], tags: ['v*', '**'] }",
             "push:\n    tags:\n      - app-v*",
             "push: { tags: ['!app-*', 'app-v*'] }",
+            "push: { tags: ['app-v*', '!app-v*-rc*'] }",
+            "push: { tags: ['app-v[0-9]+.[0-9]+.[0-9]+\\+*'] }",
+            "push: { tags: ['apps?-v1.?2*'] }",
+            "push: { tags-ignore: ['v*'] }",
+            "push: { branches: [main], tags-ignore: 'app-v*-rc*' }",
         ] {
             assert!(starts(on), "{on}");
         }
@@ -769,6 +815,11 @@ mod tests {
             "push: { branches: [main] }",
             "push: { tags: ['v*'] }",
             "push: { tags: ['*', '!app-v*'] }",
+            "push: { tags: ['app-v*', '!app-v[0-9]*'] }",
+            "push: { tags: ['app-v*-rc*'] }",
+            "push: { tags: ['app-v[0-9]+.[0-9]+.[0-9]+'] }",
+            "push: { tags-ignore: ['v*', 'app-v*'] }",
+            "push: { tags-ignore: ['**'] }",
             "push: { branches: [main] } # tags: ['app-v*']",
             "workflow_dispatch:",
         ] {
