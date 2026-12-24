@@ -13,7 +13,7 @@ use crate::commands::starter_kit;
 use crate::commands::sync::{self, OWN_OFFLINE_PAGE};
 use crate::paid;
 use crate::project::{NATIVE_DIR, Project, cannot_write};
-use crate::{split, ui};
+use crate::{split, tauri, ui, updater};
 
 /// A feature `install` adds. Plugins are named after their `[plugins]` key. The order is the
 /// library's: grouped as `install` lists them, paid plugins last.
@@ -45,6 +45,10 @@ pub enum Feature {
     Browser,
     /// Read and write the clipboard, with `native.clipboard`.
     ClipboardManager,
+    /// Downloads and uploads with progress, with `native.files`.
+    Transfer,
+    /// The store's review prompt, with `native.review`.
+    Review,
     /// Vibration and haptic feedback, with `native.haptics`.
     Haptics,
     /// The device's location, with `native.location`.
@@ -57,10 +61,36 @@ pub enum Feature {
     Store,
     /// Audio that keeps playing in the background and on the lock screen, with `native.media`.
     Media,
-    /// Downloads and uploads with progress, with `native.files`.
-    Transfer,
-    /// The store's review prompt, with `native.review`.
-    Review,
+    /// A log file on the device for what your pages and the app report, with `native.log`.
+    Log,
+    /// Files in the app's own folder, and on the desktop those the user picks, with `native.files`.
+    Fs,
+    /// Local SQLite databases, with `native.sql`.
+    Sql,
+    /// Encrypted files of small values, opened with a password, with `native.vault`.
+    Stronghold,
+    /// Reading and writing NFC tags on phones, with `native.nfc`.
+    Nfc,
+    /// Requests the app sends itself, past the browser's cross-origin rules, with `native.http`.
+    Http,
+    /// WebSocket connections the app opens itself, with `native.websocket`.
+    Websocket,
+    /// Opening the app when the user signs in to their computer, with `native.autostart`.
+    Autostart,
+    /// Command line options you name under [[cli.args]], with `native.cli`.
+    Cli,
+    /// Keyboard shortcuts that work while another app is in front, with `native.shortcuts`.
+    GlobalShortcut,
+    /// Files the user picked stay open to `fs` after the app restarts.
+    PersistedScope,
+    /// Moving the window to a corner, an edge, or the center, with `native.window`.
+    Positioner,
+    /// Quitting and restarting the app, with `native.process`.
+    Process,
+    /// Programs you name under [shell.commands], with `native.shell`.
+    Shell,
+    /// Updates from your own server, signed with a key this makes, with `native.updates`.
+    Updater,
     /// Paid: sign people back in with Face ID or a fingerprint.
     BiometricLogin,
     /// Paid: hide the app in the app switcher, and lock it after time away.
@@ -112,7 +142,21 @@ impl Feature {
             | Feature::Keyboard
             | Feature::Device
             | Feature::Store
-            | Feature::Media => "Device",
+            | Feature::Media
+            | Feature::Log
+            | Feature::Fs
+            | Feature::Sql
+            | Feature::Stronghold
+            | Feature::Nfc => "Device",
+            Feature::Http | Feature::Websocket => "Network",
+            Feature::Autostart
+            | Feature::Cli
+            | Feature::GlobalShortcut
+            | Feature::PersistedScope
+            | Feature::Positioner
+            | Feature::Process
+            | Feature::Shell
+            | Feature::Updater => "Desktop",
             Feature::BiometricLogin
             | Feature::PrivacyScreen
             | Feature::Oauth
@@ -136,6 +180,7 @@ impl Feature {
             ],
             Feature::Microphone => vec![("microphone", value("Record audio."))],
             Feature::Geolocation => vec![("location", value("Show where you are."))],
+            Feature::Nfc => vec![("nfc", value("Scan NFC tags."))],
             Feature::PushNotifications | Feature::Notification => vec![("notifications", value(true))],
             _ => Vec::new(),
         }
@@ -162,13 +207,35 @@ pub fn run(cwd: &Path, args: InstallArgs) -> Result<u8> {
     }
     let project = Project::find(cwd)?;
     features.dedup();
-    let config = project.config()?;
+    let (_, config) = read(&project, &features)?;
     let installed = config.enabled_plugins();
     let mut paid = paid_plugins(&features);
     paid.retain(|key| !installed.iter().any(|plugin| plugin.key == *key));
     paid::check_plan(&paid)?;
     install(&project, &features, args.dry_run)?;
+    if features.contains(&Feature::Updater) && !args.dry_run {
+        let why =
+            format!("build the installers and the update files, after you back up {}", updater::shown(&config.app.id));
+        ui::next_steps(&[("lairport build desktop", &why)]);
+    }
     Ok(0)
+}
+
+/// Stands for the public key of the updater until the new `lairport.toml` is checked.
+const NEW_PUBLIC_KEY: &str = "written-by-lairport-install-updater";
+
+/// `lairport.toml`, and its settings, without the problems that `features` fix: the updater's missing
+/// key gets a stand-in.
+fn read(project: &Project, features: &[Feature]) -> Result<(DocumentMut, Config)> {
+    let mut document = project.document()?;
+    let key = document.get("updater").and_then(|updater| updater.get("public_key"));
+    if features.contains(&Feature::Updater)
+        && key.is_none_or(|key| key.as_str().is_some_and(|key| key.trim().is_empty()))
+    {
+        document.entry("updater").or_insert(Item::Table(Table::new()))["public_key"] = value(NEW_PUBLIC_KEY);
+    }
+    let config = Config::parse(&document.to_string(), project.config_file())?;
+    Ok((document, config))
 }
 
 /// The `[plugins]` keys of the paid plugins among `features`.
@@ -213,6 +280,14 @@ fn list() {
 
 /// Adds `feature` to the project's `lairport.toml` and files, then regenerates the native files.
 pub fn add(project: &Project, feature: Feature) -> Result<()> {
+    // `init --no-install` leaves out the Tauri CLI, which makes the updater's key.
+    if feature == Feature::Updater && tauri::ensure(project).is_err() {
+        ui::warn(format!(
+            "The updater isn't added yet, because the Tauri CLI makes its key. Run `{}`, then `lairport install updater`.",
+            tauri::PackageManager::detect(&project.root).install()
+        ));
+        return Ok(());
+    }
     install(project, &[feature], false)
 }
 
@@ -221,8 +296,9 @@ pub fn add(project: &Project, feature: Feature) -> Result<()> {
 fn install(project: &Project, features: &[Feature], dry_run: bool) -> Result<()> {
     let source = project.config_source()?;
     // Check lairport.toml first, so its own problems aren't blamed on a feature.
-    let config = Config::parse(&source, project.config_file())?;
-    let mut document = project.document()?;
+    let (mut document, config) = read(project, features)?;
+    let needs_key = config.updater.public_key.as_deref() == Some(NEW_PUBLIC_KEY);
+    let saved_key = if needs_key { updater::public_key(&config.app.id)? } else { None };
 
     let mut results = Vec::new();
     let config_file = project.config_file();
@@ -266,6 +342,12 @@ fn install(project: &Project, features: &[Feature], dry_run: bool) -> Result<()>
             }
             _ => changes.extend(add_plugin(&mut document, &name, feature.permissions())),
         }
+        if feature == Feature::PersistedScope && !changes.is_empty() {
+            changes.extend(add_plugin(&mut document, "fs", Vec::new()));
+        }
+        if feature == Feature::Updater && needs_key {
+            changes.push("[updater] public_key".to_owned());
+        }
         if feature == Feature::Oauth {
             changes.extend(add_scheme(&mut document, &config.app.id));
         }
@@ -297,6 +379,10 @@ fn install(project: &Project, features: &[Feature], dry_run: bool) -> Result<()>
             steps.extend(installed.changes.iter().map(|change| format!("update {config_file}: {change}")));
             steps.extend(installed.files.iter().map(|file| format!("create {file}")));
         }
+        if needs_key && saved_key.is_none() {
+            let key = updater::shown(&config.app.id);
+            steps.push(format!("create {key}, the private key that signs your updates, and {key}.pub"));
+        }
         if results.iter().any(|(_, installed)| installed.added) {
             steps.push("run lairport sync".to_owned());
             if split::due(project, &new_config) {
@@ -308,6 +394,14 @@ fn install(project: &Project, features: &[Feature], dry_run: bool) -> Result<()>
     }
 
     project.require_current_cli()?;
+    let makes_key = needs_key && saved_key.is_none();
+    if needs_key {
+        let key = match saved_key {
+            Some(key) => key,
+            None => updater::make_key(project, &config.app.id)?,
+        };
+        updated = updated.replacen(NEW_PUBLIC_KEY, &key, 1);
+    }
     for (path, contents) in &files {
         let full = project.path(path);
         let dir = full.parent().expect("a folder");
@@ -322,6 +416,12 @@ fn install(project: &Project, features: &[Feature], dry_run: bool) -> Result<()>
         sync::write(&sync::plan(project, &config, None)?)?;
     }
 
+    if features.contains(&Feature::Updater) && !updater::has_private_key(&config.app.id)? {
+        ui::info(format!(
+            "The private key of `updater.public_key` isn't on this machine. Before you build the desktop app here, copy {} from the machine that has it.",
+            updater::shown(&config.app.id)
+        ));
+    }
     for (feature, installed) in &results {
         let name = &installed.feature;
         if !installed.added {
@@ -352,7 +452,24 @@ fn install(project: &Project, features: &[Feature], dry_run: bool) -> Result<()>
                     "Register a screen in each for a page's Inertia component, such as `\"Receipts/Show\"`, then add a rule to {config_file}:\n\n    [[rules]]\n    patterns = [\"^/receipts/[^/]+$\"]\n    presentation = \"native\"\n"
                 ));
             }
-            _ => ui::success(format!("Added `{name} = true` to [plugins] in {config_file}.")),
+            _ if installed.changes.iter().any(|change| change.starts_with("[plugins]")) => {
+                ui::success(format!("Added `{name} = true` to [plugins] in {config_file}."))
+            }
+            _ => {}
+        }
+        if *feature == Feature::PersistedScope && installed.changes.len() > 1 {
+            ui::success(format!("Added `fs = true` too, which `{name}` needs."));
+        }
+        if *feature == Feature::Updater && needs_key {
+            let key = updater::shown(&config.app.id);
+            if makes_key {
+                ui::success(format!("Created the key that signs your updates in {key}, readable only by you."));
+                ui::warn(format!(
+                    "Back up {key} somewhere safe. Installed apps take only updates signed with it, so losing it ends their updates."
+                ));
+            } else {
+                ui::success(format!("Added the public key of {key} to [updater] in {config_file}."));
+            }
         }
         for change in installed.changes.iter().filter(|change| change.starts_with("[deep_links]")) {
             ui::success(format!(

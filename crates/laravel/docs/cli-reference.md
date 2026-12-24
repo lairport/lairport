@@ -117,6 +117,10 @@ Writes lairport.toml, the Tauri v2 shell in apps/native, and the crates/shared c
     Web pages in an in-app browser over the app, with `native.browser`
   - `clipboard-manager`:
     Read and write the clipboard, with `native.clipboard`
+  - `transfer`:
+    Downloads and uploads with progress, with `native.files`
+  - `review`:
+    The store's review prompt, with `native.review`
   - `haptics`:
     Vibration and haptic feedback, with `native.haptics`
   - `geolocation`:
@@ -129,10 +133,36 @@ Writes lairport.toml, the Tauri v2 shell in apps/native, and the crates/shared c
     A key-value store on the device, with `native.storage`
   - `media`:
     Audio that keeps playing in the background and on the lock screen, with `native.media`
-  - `transfer`:
-    Downloads and uploads with progress, with `native.files`
-  - `review`:
-    The store's review prompt, with `native.review`
+  - `log`:
+    A log file on the device for what your pages and the app report, with `native.log`
+  - `fs`:
+    Files in the app's own folder, and on the desktop those the user picks, with `native.files`
+  - `sql`:
+    Local SQLite databases, with `native.sql`
+  - `stronghold`:
+    Encrypted files of small values, opened with a password, with `native.vault`
+  - `nfc`:
+    Reading and writing NFC tags on phones, with `native.nfc`
+  - `http`:
+    Requests the app sends itself, past the browser's cross-origin rules, with `native.http`
+  - `websocket`:
+    WebSocket connections the app opens itself, with `native.websocket`
+  - `autostart`:
+    Opening the app when the user signs in to their computer, with `native.autostart`
+  - `cli`:
+    Command line options you name under [[cli.args]], with `native.cli`
+  - `global-shortcut`:
+    Keyboard shortcuts that work while another app is in front, with `native.shortcuts`
+  - `persisted-scope`:
+    Files the user picked stay open to `fs` after the app restarts
+  - `positioner`:
+    Moving the window to a corner, an edge, or the center, with `native.window`
+  - `process`:
+    Quitting and restarting the app, with `native.process`
+  - `shell`:
+    Programs you name under [shell.commands], with `native.shell`
+  - `updater`:
+    Updates from your own server, signed with a key this makes, with `native.updates`
   - `biometric-login`:
     Paid: sign people back in with Face ID or a fingerprint
   - `privacy-screen`:
@@ -193,6 +223,10 @@ Updates lairport.toml, adds each feature's files without replacing any you have,
     Web pages in an in-app browser over the app, with `native.browser`
   - `clipboard-manager`:
     Read and write the clipboard, with `native.clipboard`
+  - `transfer`:
+    Downloads and uploads with progress, with `native.files`
+  - `review`:
+    The store's review prompt, with `native.review`
   - `haptics`:
     Vibration and haptic feedback, with `native.haptics`
   - `geolocation`:
@@ -205,10 +239,36 @@ Updates lairport.toml, adds each feature's files without replacing any you have,
     A key-value store on the device, with `native.storage`
   - `media`:
     Audio that keeps playing in the background and on the lock screen, with `native.media`
-  - `transfer`:
-    Downloads and uploads with progress, with `native.files`
-  - `review`:
-    The store's review prompt, with `native.review`
+  - `log`:
+    A log file on the device for what your pages and the app report, with `native.log`
+  - `fs`:
+    Files in the app's own folder, and on the desktop those the user picks, with `native.files`
+  - `sql`:
+    Local SQLite databases, with `native.sql`
+  - `stronghold`:
+    Encrypted files of small values, opened with a password, with `native.vault`
+  - `nfc`:
+    Reading and writing NFC tags on phones, with `native.nfc`
+  - `http`:
+    Requests the app sends itself, past the browser's cross-origin rules, with `native.http`
+  - `websocket`:
+    WebSocket connections the app opens itself, with `native.websocket`
+  - `autostart`:
+    Opening the app when the user signs in to their computer, with `native.autostart`
+  - `cli`:
+    Command line options you name under [[cli.args]], with `native.cli`
+  - `global-shortcut`:
+    Keyboard shortcuts that work while another app is in front, with `native.shortcuts`
+  - `persisted-scope`:
+    Files the user picked stay open to `fs` after the app restarts
+  - `positioner`:
+    Moving the window to a corner, an edge, or the center, with `native.window`
+  - `process`:
+    Quitting and restarting the app, with `native.process`
+  - `shell`:
+    Programs you name under [shell.commands], with `native.shell`
+  - `updater`:
+    Updates from your own server, signed with a key this makes, with `native.updates`
   - `biometric-login`:
     Paid: sign people back in with Face ID or a fingerprint
   - `privacy-screen`:

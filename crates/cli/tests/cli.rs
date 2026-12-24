@@ -5525,7 +5525,7 @@ route.get("/settings/password", passwords::edit);
     for kit in ["Dashboard", "Login", "Register", "Profile", "Password", "Appearance"] {
         assert!(!swift.contains(&format!("{kit}Screen")) && !kotlin.contains(&format!("{kit}Screen")), "{kit}");
     }
-    assert!(swift.contains("default: return nil") && kotlin.contains("interface NativeNavigator"), "{swift}{kotlin}");
+    assert!(swift.contains("default: return nil") && kotlin.contains("val screens = mapOf"), "{swift}{kotlin}");
     assert_eq!(mobile(), before, "it adds no rule");
     let host = std::fs::read_to_string(root.join("apps/native/ios/LairportScreens.swift")).unwrap();
     assert!(host.contains("final class LairportScreens"), "{host}");
@@ -6810,6 +6810,16 @@ fn build_desktop_cloud_downloads_every_installer_and_refuses_macos() {
     assert_eq!(std::fs::read_to_string(dir.join("Acme_1.0.0_x64-setup.exe")).unwrap(), "EXE");
     assert_eq!(std::fs::read_to_string(dir.join("Acme_1.0.0_x64_en-US.msi")).unwrap(), "MSI");
     assert!(!root.join("target/mobile-cloud/escape.exe").exists());
+
+    // The cloud has no key to sign updates with.
+    let toml = root.join("lairport.toml");
+    let text = std::fs::read_to_string(&toml).unwrap().replacen("[plugins]\n", "[plugins]\nupdater = true\n", 1);
+    std::fs::write(&toml, format!("{text}\n[updater]\npublic_key = \"a2V5\"\n")).unwrap();
+    lairport(&["sync"]).assert().success();
+    lairport(&["build", "desktop", "--cloud", "--target", "windows"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("makes the installers without update files"));
 
     lairport(&["build", "desktop", "--cloud", "--target", "macos"])
         .assert()
@@ -9411,6 +9421,173 @@ fn install_goes_on_when_the_plan_cannot_be_checked() {
         }
         assert!(std::fs::read_to_string(root.join("lairport.toml")).unwrap().contains("offline = true"));
     }
+}
+
+/// Each feature in a new app of its own, so none passes only because of another.
+#[cfg(unix)]
+#[test]
+fn every_feature_installs_in_a_new_app_and_leaves_it_in_sync() {
+    let home = TempDir::new().unwrap();
+    let listed = cli(home.path()).args(["install", "--json"]).output().unwrap();
+    let listed: serde_json::Value = serde_json::from_slice(&listed.stdout).unwrap();
+    let group = |name: &str| {
+        let features = listed["features"].as_array().unwrap();
+        features.iter().find(|feature| feature["name"] == name).unwrap()["group"].clone()
+    };
+    for (name, expected) in [("updater", "Desktop"), ("websocket", "Network"), ("nfc", "Device")] {
+        assert_eq!(group(name), expected);
+    }
+    for feature in listed["features"].as_array().unwrap() {
+        let name = feature["name"].as_str().unwrap();
+        let app = laravel_app();
+        let root = app.path();
+        init(root);
+        fake_signer(root);
+        crate::home(cli(root).args(["install", name]), home.path()).assert().success();
+        cli(root).args(["sync", "--check"]).assert().success();
+        let toml = std::fs::read_to_string(root.join("lairport.toml")).unwrap();
+        match name {
+            "nfc" => assert!(toml.contains("nfc = \"Scan NFC tags.\""), "{toml}"),
+            "persisted-scope" => assert!(toml.contains("\nfs = true"), "{toml}"),
+            _ => {}
+        }
+    }
+}
+
+/// A Tauri CLI whose signer writes a new key pair at each run.
+#[cfg(unix)]
+fn fake_signer(root: &Path) {
+    fake_program(
+        &root.join("node_modules/.bin/tauri"),
+        "[ \"$1\" = signer ] || { echo 'tauri-cli 2.13.0'; exit; }\n\
+         [ -e \"$5\" ] && exit 1\n\
+         echo \"private $$\" > \"$5\"\nprintf \"public$$\" > \"$5.pub\"\n",
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn install_updater_never_replaces_a_key() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    fake_signer(root);
+    let home = TempDir::new().unwrap();
+    let key = home.path().join(".lairport/updater/com.acme.app.key");
+    let public = home.path().join(".lairport/updater/com.acme.app.key.pub");
+    let toml = root.join("lairport.toml");
+    let read = |path: &Path| std::fs::read_to_string(path).unwrap();
+    let install = |args: &[&str]| {
+        let mut command = cli(root);
+        crate::home(command.args(["install", "updater"]).args(args), home.path());
+        command.assert()
+    };
+    let without_key = read(&toml);
+
+    install(&["--dry-run"])
+        .success()
+        .stderr(predicate::str::contains("create ~/.lairport/updater/com.acme.app.key, the private key"));
+    assert!(!key.exists() && read(&toml) == without_key);
+
+    install(&[])
+        .success()
+        .stderr(predicate::str::contains("Added `updater = true` to [plugins]"))
+        .stderr(predicate::str::contains("Back up ~/.lairport/updater/com.acme.app.key"))
+        .stderr(predicate::str::contains("lairport build desktop"));
+    let (first, first_public) = (read(&key), read(&public));
+    assert_eq!(std::fs::metadata(&key).unwrap().permissions().mode() & 0o777, 0o600);
+    assert!(read(&toml).contains(&format!("public_key = \"{first_public}\"")), "{}", read(&toml));
+
+    // Again, and in a file that lost its key, or both its key and the plugin.
+    let installed = read(&toml);
+    install(&[]).success().stderr(predicate::str::contains("already has updater"));
+    std::fs::write(&toml, installed.replace(&first_public, "")).unwrap();
+    install(&[]).success().stderr(predicate::str::contains("Added the public key"));
+    assert_eq!(read(&toml), installed);
+    std::fs::write(&toml, &without_key).unwrap();
+    install(&[]).success();
+    assert!(read(&toml).contains(&first_public));
+    assert_eq!((read(&key), read(&public)), (first.clone(), first_public.clone()));
+
+    // Half a pair is never completed with another key.
+    std::fs::write(&toml, &without_key).unwrap();
+    std::fs::remove_file(&public).unwrap();
+    install(&[]).failure().stderr(predicate::str::contains("install::incomplete_updater_key"));
+    assert!(read(&key) == first && !public.exists() && read(&toml) == without_key);
+
+    // Another machine has the key that lairport.toml names.
+    std::fs::remove_file(&key).unwrap();
+    std::fs::write(&toml, format!("{without_key}\n[updater]\npublic_key = \"theirs\"\n")).unwrap();
+    install(&[]).success().stderr(predicate::str::contains("isn't on this machine"));
+    assert!(!key.exists() && read(&toml).contains("\"theirs\""));
+}
+
+#[cfg(unix)]
+#[test]
+fn init_with_the_updater_waits_for_the_tauri_cli() {
+    let app = laravel_app();
+    cli(app.path())
+        .args(["init", "--yes", "--no-install", "--id", "com.acme.app", "--url", "https://acme.com"])
+        .args(["--with", "updater"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("Run `npm install`, then `lairport install updater`"));
+    assert!(!std::fs::read_to_string(app.path().join("lairport.toml")).unwrap().contains("updater = true"));
+}
+
+#[cfg(unix)]
+#[test]
+fn the_updater_needs_its_key() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    fake_signer(root);
+    let home = TempDir::new().unwrap();
+    let key = home.path().join(".lairport/updater/com.acme.app.key");
+    let toml = root.join("lairport.toml");
+    crate::home(cli(root).args(["install", "updater"]), home.path()).assert().success();
+    let build = |home: &Path, args: &[&str]| {
+        let mut command = cli(root);
+        crate::home(command.args(["build", "desktop", "--dry-run"]).args(args), home);
+        command.env_remove("TAURI_SIGNING_PRIVATE_KEY").env_remove("TAURI_SIGNING_PRIVATE_KEY_PASSWORD");
+        command
+    };
+    let signs_with = format!("TAURI_SIGNING_PRIVATE_KEY={} TAURI_SIGNING_PRIVATE_KEY_PASSWORD=''", key.display());
+    build(home.path(), &[]).assert().success().stderr(predicate::str::contains(&signs_with));
+
+    // The variable comes first, and is not shown.
+    build(home.path(), &[])
+        .env("TAURI_SIGNING_PRIVATE_KEY", "secret")
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("TAURI_SIGNING").not())
+        .stderr(predicate::str::contains("secret").not());
+
+    let empty = TempDir::new().unwrap();
+    build(empty.path(), &[])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("build::no_updater_key"))
+        .stderr(predicate::str::contains("the updater needs its private key to sign this build"));
+    // Lairport Cloud has no key, so its build turns the update files off.
+    build(empty.path(), &["--", "--config", r#"{"bundle":{"createUpdaterArtifacts":false}}"#]).assert().success();
+    build(empty.path(), &["--", "--no-sign"]).assert().success();
+
+    // A profile with an app ID of its own uses the app's key.
+    let installed = std::fs::read_to_string(&toml).unwrap();
+    std::fs::write(&toml, format!("{installed}\n[profiles.staging]\napp.id = \"com.acme.app.staging\"\n")).unwrap();
+    build(home.path(), &["--profile", "staging"]).assert().success().stderr(predicate::str::contains(&signs_with));
+
+    // The plugin refuses plain http in a release build.
+    std::fs::write(&toml, format!("{installed}url = \"http://localhost:9/latest.json\"\n")).unwrap();
+    build(home.path(), &[]).assert().failure().stderr(predicate::str::contains("build::insecure_updater_url"));
+    build(home.path(), &["--debug"]).assert().success();
+
+    std::fs::write(&toml, installed).unwrap();
+    std::fs::write(home.path().join(".lairport/updater/com.acme.app.key.pub"), "another").unwrap();
+    build(home.path(), &[]).assert().failure().stderr(predicate::str::contains("build::wrong_updater_key"));
 }
 
 #[test]

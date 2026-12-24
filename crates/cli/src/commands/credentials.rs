@@ -285,7 +285,7 @@ fn incomplete(app: &str, found: &str, missing: &str, or: &str) -> Report {
     )
 }
 
-fn home() -> Result<PathBuf> {
+pub(crate) fn home() -> Result<PathBuf> {
     // `HOME`, or `USERPROFILE` on Windows, where Gradle's `user.home` also looks for the key.
     std::env::home_dir().filter(|home| !home.as_os_str().is_empty()).ok_or_else(|| {
         miette!(
@@ -305,7 +305,7 @@ fn password() -> Result<String> {
     Ok(bytes.iter().map(|byte| ALPHABET[usize::from(*byte) % ALPHABET.len()] as char).collect())
 }
 
-fn restrict(path: &Path, mode: u32) -> Result<()> {
+pub(crate) fn restrict(path: &Path, mode: u32) -> Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;

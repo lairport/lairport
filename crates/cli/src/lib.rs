@@ -25,6 +25,7 @@ mod split;
 mod tauri;
 mod tunnel;
 mod ui;
+mod updater;
 
 use std::path::PathBuf;
 use std::process::ExitCode;

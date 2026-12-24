@@ -13,7 +13,7 @@ use crate::commands::sync;
 use crate::process::Process;
 use crate::project::{DEVELOPMENT, DevState, PRODUCTION, Project, local_url, on_this_machine};
 use crate::tauri::PackageManager;
-use crate::{BuildArgs, DesktopTarget, Platform, native, tauri, ui};
+use crate::{BuildArgs, DesktopTarget, Platform, native, tauri, ui, updater};
 
 /// `build android --cloud` and `build desktop --cloud`: checks what the cloud can't fix for the
 /// developer, then builds there.
@@ -123,6 +123,14 @@ fn cloud(project: &Project, config: &Config, args: &BuildArgs) -> Result<u8> {
         }
     }
     let kind = if args.platform == Platform::Desktop {
+        if built.plugins.updater {
+            if local(profile.as_deref()) {
+                updater::check_url(project, &built)?;
+            }
+            ui::warn(
+                "Lairport Cloud doesn't have the key that signs your updates, so this build makes the installers without update files. To publish an update, run `lairport build desktop` on a machine with your key.",
+            );
+        }
         let mut targets = vec![DesktopTarget::Linux, DesktopTarget::Windows];
         if !args.target.is_empty() {
             targets.retain(|target| args.target.contains(target));
@@ -320,6 +328,15 @@ pub fn tauri_build(project: &Project, config: &Config, args: &BuildArgs) -> Resu
         check_quick_tunnel(project, config, &key, args.release || args.aab)?;
     }
 
+    let updates = args.platform == Platform::Desktop && config.plugins.updater;
+    if updates && !is_debug(args) {
+        updater::check_url(project, config)?;
+    }
+    let signing_env = match updates && updater::makes_update_files(&args.tauri_args) {
+        true => updater::signing_env(project, config)?,
+        false => Vec::new(),
+    };
+
     let signed_for_devices = args.platform == Platform::Ios && !args.simulator && !passes(args, "--no-sign");
     if signed_for_devices && config.ios.team_id.is_none() && std::env::var_os("APPLE_DEVELOPMENT_TEAM").is_none() {
         return Err(miette!(
@@ -382,6 +399,7 @@ pub fn tauri_build(project: &Project, config: &Config, args: &BuildArgs) -> Resu
 
     let mut process = tauri::process(project, "build", &args.platform.tauri_args("build"));
     process.args.extend(tauri);
+    process.env.extend(signing_env);
     // Tauri notarizes whenever it finds these, such as the App Store Connect key that `submit ios`
     // uses, and Apple refuses to notarize an ad-hoc signature.
     if signs_ad_hoc(args) {
@@ -518,6 +536,13 @@ pub fn run(cwd: &Path, args: BuildArgs) -> Result<u8> {
             found
         }
     };
+    let update = match args.platform == Platform::Desktop && config.plugins.updater {
+        true => {
+            let dir = bundle_dir(&project, &args);
+            updater::describe(&config, &dir, &self::outputs(&dir, started, &["sig"]), tauri_target(&args))?
+        }
+        false => updater::Update::default(),
+    };
     ui::err_line("");
     let number = args.build_number.unwrap_or(config.app.build);
     let system = built_for(&args);
@@ -526,7 +551,11 @@ pub fn run(cwd: &Path, args: BuildArgs) -> Result<u8> {
         _ => format!("Built {} {} (build {number}) for {system}.", config.app.name, config.app.version),
     });
     ui::data("artifacts", outputs.iter().map(|output| ui::relative(output, &project.root)).collect::<Vec<_>>());
-    for output in &outputs {
+    if !update.descriptions.is_empty() {
+        let files = update.descriptions.iter().map(|file| ui::relative(file, &project.root)).collect::<Vec<_>>();
+        ui::data("update_files", files);
+    }
+    for output in outputs.iter().chain(&update.descriptions) {
         ui::err_line(format_args!("  {}", ui::cyan(ui::relative(output, &project.root))));
     }
     let finished: Vec<&PathBuf> = outputs
@@ -582,6 +611,9 @@ pub fn run(cwd: &Path, args: BuildArgs) -> Result<u8> {
     }
     if let Some(warning) = replaced_server(&project, &config, &args) {
         ui::warn(warning);
+    }
+    if !update.descriptions.is_empty() {
+        updater::say_how_to_publish(&project, &config, &update);
     }
     Ok(0)
 }
