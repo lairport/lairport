@@ -10,7 +10,8 @@
 #   flux      Laravel's Flux for React kit, upgraded to laravel-rust 0.2 (use case 2)
 #   shadcn    laravel new --rust, then shadcn's UI SDK kit (use case 2)
 #   hybrid    laravel new --rust, then lairport init --starter-kit=hybrid (use case 4)
-#   native    laravel new --rust, then lairport init --starter-kit=native (use case 3)
+#   native    laravel new --rust, then lairport init --starter-kit=native (use case 3), and a screen
+#             from tests/native-screens that sends a file, which the kit itself has no page for
 #   huis      an open source app (p-kiser/huis-app, MIT) at a pinned commit, then lairport init,
 #             and nothing else: the showcase on lairport.app links this run
 #   chrome    tests/visual/chrome, a small app with a Node server, for tabs, sheets, and Back
@@ -34,6 +35,29 @@ fi
 . "$here/kits.sh"
 make_kit
 
+# A page at /upload with a native screen on both phones, for the check alone.
+add_upload_screen() {
+    local from="$here/../native-screens" screens=apps/native/android/screens views=apps/native/ios/Screens
+    cp "$from/UploadScreen.kt" "$screens/"
+    cp "$from/UploadScreen.swift" "$views/"
+    cp "$from/Upload.tsx" resources/js/pages/
+    cp "$from/upload.rs" src/http/handlers/
+    cp "$from/upload_test.rs" tests/upload.rs
+    insert_after 'val screens = mapOf' '    "Upload" to screen<StatusProps> { props, navigator -> UploadScreen(props, navigator) },' "$screens/Screens.kt"
+    insert_after 'static let all: ' '        "Upload": screen(StatusProps.self) { props, navigator in UploadScreen(props: props, navigator: navigator) },' "$views/Screens.swift"
+    insert_after 'pub mod settings;' 'pub mod upload;' src/http/handlers/mod.rs
+    insert_after 'route.get("/dashboard"' '            route.get("/upload", crate::http::handlers::upload::edit);
+            route.patch("/upload", crate::http::handlers::upload::update);' src/routes/web.rs
+    printf '\n[[rules]]\npatterns = ["^/upload$"]\npresentation = "native"\n' >> lairport.toml
+    cargo add -q sha2
+    "$lairport" sync
+}
+
+# Adds lines to a file under the first line that has this text, which must be there.
+insert_after() {
+    TEXT="$1" LINES_TO_ADD="$2" perl -0pi -e 's/^.*\Q$ENV{TEXT}\E.*\n/$&$ENV{LINES_TO_ADD}\n/m or die "$ARGV has no line with $ENV{TEXT}.\n"' "$3"
+}
+
 cd "$dir"
 printf '\n[patch.crates-io]\nlairport-laravel = { path = "%s/crates/laravel" }\n' "$repo" >> Cargo.toml
 if [[ -n "${LARAVEL_RUST_BRANCH:-}" ]]; then
@@ -42,5 +66,6 @@ if [[ -n "${LARAVEL_RUST_BRANCH:-}" ]]; then
     perl -pi -e 's/^laravel-rust = \{ version = "[^"]*"/laravel-rust = { version = ">=0.2"/' Cargo.toml
 fi
 init_app --no-install
+[[ "$kit" != native ]] || add_upload_screen
 install_core
 echo "Made the $kit app in $dir."

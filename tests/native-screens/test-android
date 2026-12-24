@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Runs the Kotlin tests of native screens in an app from `make-app native`, after `lairport build
+# android` made its Gradle project. They need no device.
+#
+#   tests/native-screens/test-android /tmp/native-app
+set -euo pipefail
+
+app="$(cd "${1:?usage: test-android <app>}" && pwd)"
+here="$(cd "$(dirname "$0")" && pwd)"
+gradle="$app/apps/native/gen/android"
+[[ -x "$gradle/gradlew" ]] || { echo "$app has no Gradle project. Run \`lairport build android\` in it first." >&2; exit 1; }
+
+tests="$gradle/app/src/test"
+mkdir -p "$tests/java" "$tests/resources"
+cp "$here/PropsTest.kt" "$here"/android/*.kt "$tests/java/"
+cp "$here/props.json" "$tests/resources/"
+cd "$gradle"
+./gradlew --quiet :app:testX86_64DebugUnitTest --tests 'screens.*'
+echo "The Kotlin tests of native screens pass."

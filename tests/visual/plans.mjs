@@ -57,6 +57,8 @@
 //                                  how many requests came since the last `fault`. With `sameKey:
 //                                  true` in place of `equals`, more than one, all with the same
 //                                  Idempotency-Key
+import { createHash } from 'node:crypto';
+
 const user = { name: 'Ada Lovelace', email: 'ada@example.com', password: 'cleared-for-takeoff' };
 
 // The hybrid kit's screen for a page that breaks, new in Lairport 0.14.
@@ -249,6 +251,10 @@ const greeting = (name) => `Welcome back, ${name}.`;
 const ASKS_TO_DELETE_ACCOUNT = 'to delete your account';
 const LOST = "Couldn't reach the server. Your changes are still here, so try again.";
 
+// The 2 MB file that tests/native-screens/UploadScreen sends, as its handler notes it down.
+const upload = Uint8Array.from({ length: 2 * 1024 * 1024 }, (_, index) => index % 251);
+const uploaded = `check.bin ${upload.length} ${createHash('sha256').update(upload).digest('hex')}`;
+
 // Fills the login form anew and sends it.
 const logIn = (password) => ({ visit: '/login', nativeFill: { email: user.email, password }, nativeScroll: 'submit', nativeTap: 'submit' });
 
@@ -372,6 +378,12 @@ const native = [
     { nativeTap: 'Close', nativeText: 'Row 30', at: '/notes', drawn: 'native', nativeHidden: ['Close'], label: 'Closing the sheet returns to row 30' },
     { faultClear: true },
     { restart: true, at: '/dashboard', drawn: 'native', loads: 1, label: "The app starts again with the kit's own rules" },
+
+    // A form with a file, on a screen that make-app adds to the kit. The larger file stays on the phone.
+    { visit: '/upload', nativeTap: 'Send 2 MB', nativeText: 'File saved.', at: '/upload', drawn: 'native', label: 'A native form sends a file of 2 MB to a PATCH route' },
+    { query: "select body from notes where title = 'Upload'", equals: uploaded, label: 'The server got every byte of the file' },
+    { visit: '/upload', nativeTap: 'Send 11 MB', nativeBanner: 'That file is too large to send.', at: '/upload', drawn: 'native', label: 'A native form refuses a file of 11 MB and says why' },
+    { requests: { method: 'POST', path: '/upload', equals: 1 }, label: 'The file of 11 MB never left the phone' },
 
     // The profile.
     { visit: '/settings/profile', screen: 'settings', label: "Profile settings, a native screen with the user's email", expect: '^/settings/profile$', nativeText: user.email },

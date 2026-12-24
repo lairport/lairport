@@ -291,6 +291,15 @@ jobs:
         if: matrix.platform == 'desktop-linux'
         run: xvfb-run -a -s "-screen 0 1600x1000x24" dbus-run-session -- node tests/visual/run.mjs --platform desktop-linux --kit ${{ matrix.kit }} --app "$APP" --bundle "$BUNDLE" --out "$OUT"
 
+      # The props a server can send, and the forms that a screen can't.
+      - name: Kotlin tests of native screens
+        if: "!cancelled() && matrix.platform == 'android' && matrix.kit == 'native' && env.BUNDLE != ''"
+        run: tests/native-screens/test-android "$APP"
+
+      - name: Swift tests of native screens
+        if: "!cancelled() && startsWith(matrix.platform, 'ios') && matrix.kit == 'native' && env.SIMULATOR != ''"
+        run: tests/native-screens/test-ios "$APP" "$SIMULATOR"
+
       # tests/perf/measure answers the app itself, so this takes the debug build: a release one refuses
       # a server on this machine.
       - name: Measure the launch on iOS

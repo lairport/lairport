@@ -1,0 +1,56 @@
+{
+    "about": "Props that a server can send to a native screen, which PropsTest.kt and PropsTests.swift both read through screen(). The screen's props are title and user.name, which are text, count, a number, and note, a text that may be missing. `reads` is what the screen gets, as title, user.name, count and note. `refuses` is the prop that the log must name, because the page then opens as a web page. `ios` holds the result there when it is another.",
+    "cases": [
+        {
+            "name": "every prop",
+            "props": { "title": "Milk", "user": { "name": "Ada" }, "count": 5, "note": "Two bottles" },
+            "reads": ["Milk", "Ada", 5, "Two bottles"]
+        },
+        {
+            "name": "a missing key for a prop that may be missing",
+            "props": { "title": "Milk", "user": { "name": "Ada" }, "count": 5 },
+            "reads": ["Milk", "Ada", 5, null]
+        },
+        {
+            "name": "null for a prop that may be missing",
+            "props": { "title": "Milk", "user": { "name": "Ada" }, "count": 5, "note": null },
+            "reads": ["Milk", "Ada", 5, null]
+        },
+        {
+            "name": "an unknown key",
+            "props": { "title": "Milk", "user": { "name": "Ada", "team": 7 }, "count": 5, "errors": {}, "added_later": [1, 2] },
+            "reads": ["Milk", "Ada", 5, null]
+        },
+        {
+            "name": "a missing key",
+            "props": { "user": { "name": "Ada" }, "count": 5 },
+            "refuses": "title"
+        },
+        {
+            "name": "a renamed key inside a prop",
+            "props": { "title": "Milk", "user": { "full_name": "Ada" }, "count": 5 },
+            "refuses": "name"
+        },
+        {
+            "name": "null for a prop that must be there",
+            "props": { "title": null, "user": { "name": "Ada" }, "count": 5 },
+            "refuses": "title"
+        },
+        {
+            "name": "a number in a text prop",
+            "props": { "title": 5, "user": { "name": "Ada" }, "count": 5 },
+            "refuses": "title"
+        },
+        {
+            "name": "text in a number prop",
+            "props": { "title": "Milk", "user": { "name": "Ada" }, "count": "five" },
+            "refuses": "count"
+        },
+        {
+            "name": "a quoted number",
+            "props": { "title": "Milk", "user": { "name": "Ada" }, "count": "5" },
+            "reads": ["Milk", "Ada", 5, null],
+            "ios": { "refuses": "count" }
+        }
+    ]
+}

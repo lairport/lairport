@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Runs the Swift tests of native screens on a booted iOS simulator, with the Swift API that
+# `lairport sync` wrote in an app from `make-app native`. Needs macOS with Xcode.
+#
+#   tests/native-screens/test-ios /tmp/native-app [simulator]
+set -euo pipefail
+
+app="$(cd "${1:?usage: test-ios <app> [simulator]}" && pwd)"
+simulator="${2:-booted}"
+here="$(cd "$(dirname "$0")" && pwd)"
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+
+cat "$app/apps/native/ios/LairportScreens.swift" "$here/PropsTests.swift" > "$work/PropsTests.swift"
+# iOS 16.4 is the oldest that the kit runs on.
+xcrun --sdk iphonesimulator swiftc -parse-as-library -target "$(uname -m)-apple-ios16.4-simulator" \
+    "$work/PropsTests.swift" -o "$work/props-tests"
+xcrun simctl spawn "$simulator" "$work/props-tests" "$here/props.json"
+echo "The Swift tests of native screens pass."
