@@ -14,7 +14,7 @@ use crate::commands::starter_kit;
 use crate::commands::sync::{self, OWN_OFFLINE_PAGE};
 use crate::paid;
 use crate::project::{NATIVE_DIR, Project, cannot_write, minor_version};
-use crate::{split, tauri, ui, updater};
+use crate::{source, split, tauri, ui, updater};
 
 /// A feature `install` adds. Plugins are named after their `[plugins]` key. The order is the
 /// library's: grouped as `install` lists them, paid plugins last.
@@ -575,6 +575,7 @@ fn suggested_tabs(project: &Project) -> Vec<SuggestedTab> {
     files.sort_by_key(|path| (path.file_stem().is_none_or(|stem| stem != "web"), path.clone()));
     let mut routes: Vec<String> = Vec::new();
     for source in files.iter().filter_map(|path| std::fs::read_to_string(path).ok()) {
+        let source = source::without_comments(&source, b"\"");
         let mut found: Vec<(usize, String)> = [".get(\"", ".redirect(\"", ".inertia(\"", ".view(\""]
             .iter()
             .flat_map(|call| {
@@ -590,7 +591,10 @@ fn suggested_tabs(project: &Project) -> Vec<SuggestedTab> {
                 .filter_map(|(at, call)| Some((at, resource_index(&source[at + call.len()..])?))),
         );
         found.sort();
-        routes.extend(found.into_iter().map(|(_, path)| path).filter(|path| path.starts_with('/')));
+        routes.extend(found.into_iter().filter(|(_, path)| path.starts_with('/')).filter_map(|(at, path)| {
+            let prefix = group_prefix(&source, at)?;
+            Some(if path == "/" && !prefix.is_empty() { prefix } else { prefix + &path })
+        }));
     }
 
     const SKIP: [&str; 11] = [
@@ -614,7 +618,7 @@ fn suggested_tabs(project: &Project) -> Vec<SuggestedTab> {
         let section = segments[at];
         // "Home", as phone apps name their first tab, for a dashboard.
         let title = if ["dashboard", "home"].contains(&section) { "Home".to_owned() } else { title_case(section) };
-        if SKIP.contains(&section)
+        if segments.iter().any(|segment| SKIP.contains(segment))
             || segments.last().is_some_and(parameter)
             || segments.iter().any(|segment| ["create", "edit"].contains(segment))
             || tabs.iter().any(|(other, _, _)| *other == title)
@@ -629,6 +633,26 @@ fn suggested_tabs(project: &Project) -> Vec<SuggestedTab> {
         }
     }
     tabs
+}
+
+/// What the groups around the route at `at` put before its path, such as `/admin` inside
+/// `route.prefix("/admin").group(|route| { ... })`. `None` when a prefix isn't written as text there.
+fn group_prefix(code: &str, at: usize) -> Option<String> {
+    let mut prefix = String::new();
+    let mut from = 0;
+    for open in source::open_brackets(code, at, b"\"")? {
+        let statement = code[from..open].rsplit(';').next().unwrap_or_default();
+        if statement.ends_with(".group") {
+            for given in statement.split(".prefix(").skip(1) {
+                let part = given.trim_start().strip_prefix('"')?.split('"').next()?.trim_matches('/');
+                if !part.is_empty() {
+                    prefix = format!("{prefix}/{part}");
+                }
+            }
+        }
+        from = open + 1;
+    }
+    Some(prefix)
 }
 
 /// The list page of a `resource!(notes)`, `/notes`, from the text after its `(`. `None` without an

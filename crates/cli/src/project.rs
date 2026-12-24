@@ -775,6 +775,11 @@ impl Project {
         manifest_in(&self.root.join(dir))
     }
 
+    /// The `[package] name` of the crate in `dir`, relative to the root.
+    pub fn crate_name(&self, dir: &str) -> Option<String> {
+        Some(self.manifest(dir)?.get("package")?.get("name")?.as_str()?.to_owned())
+    }
+
     /// The crate that runs the Laravel server, relative to the root: `""` for the root itself, or
     /// in a virtual workspace the member that depends on `laravel-rust`, such as `app`.
     pub fn server_dir(&self) -> String {

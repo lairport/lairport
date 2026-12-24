@@ -245,6 +245,17 @@ impl PackageManager {
         format!("{} install", self.name())
     }
 
+    /// The command that installs what the lock file has on a CI machine with Node 24. Corepack, which
+    /// comes with it, runs the app's own Yarn, and the flag for a frozen lock file differs by version.
+    pub fn install_in_ci(self) -> &'static str {
+        match self {
+            Self::Npm => "npm ci",
+            Self::Pnpm => "npm install --global pnpm && pnpm install --frozen-lockfile",
+            Self::Yarn => "corepack enable && yarn install",
+            Self::Bun => "npm install --global bun && bun install --frozen-lockfile",
+        }
+    }
+
     /// The command that adds the Tauri CLI to `devDependencies` and installs it.
     pub fn add_dev(self) -> String {
         match self {

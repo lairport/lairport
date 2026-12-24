@@ -212,6 +212,67 @@ fn init_refuses_a_package_named_native_before_it_writes() {
 }
 
 #[test]
+fn init_refuses_a_name_that_crates_shared_has() {
+    let refused = |root: &Path, message: &str, manifest: &str| {
+        let before = snapshot(root, &["."]);
+        init_with(root, &[])
+            .code(1)
+            .stderr(predicate::str::contains("init::package_named_shared"))
+            .stderr(predicate::str::contains(message))
+            .stderr(predicate::str::contains(format!("rename it in {manifest}, such as to `name = \"shared-app\"`")));
+        assert!(snapshot(root, &["."]) == before);
+    };
+    let write_crate = |root: &Path, dir: &str, name: &str| {
+        std::fs::create_dir_all(root.join(dir).join("src")).unwrap();
+        let manifest = format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n");
+        std::fs::write(root.join(dir).join("Cargo.toml"), manifest).unwrap();
+        std::fs::write(root.join(dir).join("src/lib.rs"), "").unwrap();
+    };
+
+    let app = laravel_app();
+    let root = app.path();
+    let cargo = std::fs::read_to_string(root.join("Cargo.toml")).unwrap();
+    std::fs::write(root.join("Cargo.toml"), cargo.replacen("name = \"acme-app\"", "name = \"shared\"", 1)).unwrap();
+    refused(
+        root,
+        "this app's Cargo package is named `shared`, and so is the one Lairport adds in crates/shared",
+        "Cargo.toml",
+    );
+    write_crate(root, "crates/shared", "shared");
+    refused(root, "and so is the one in crates/shared", "Cargo.toml");
+    // One of your own there with another name is no problem.
+    write_crate(root, "crates/shared", "acme-shared");
+    init_with(root, &[]).success();
+
+    // Another crate of the workspace can have the name too.
+    let app = laravel_app();
+    let root = app.path();
+    std::fs::write(root.join("Cargo.toml"), format!("{cargo}\n[workspace]\nmembers = [\"crates/*\"]\n")).unwrap();
+    write_crate(root, "crates/common", "shared");
+    refused(root, "the Cargo package in crates/common is named `shared`", "crates/common/Cargo.toml");
+}
+
+#[test]
+fn init_installs_with_the_apps_package_manager_in_ci() {
+    for (lock, install) in [
+        ("package-lock.json", "npm ci"),
+        ("pnpm-lock.yaml", "npm install --global pnpm && pnpm install --frozen-lockfile"),
+        ("yarn.lock", "corepack enable && yarn install"),
+        ("bun.lock", "npm install --global bun && bun install --frozen-lockfile"),
+    ] {
+        let app = laravel_app();
+        let root = app.path();
+        std::fs::write(root.join(lock), "").unwrap();
+        init(root);
+        let text = std::fs::read_to_string(root.join(".github/workflows/lairport-android.yml")).unwrap();
+        let workflow = &YamlLoader::load_from_str(&text).unwrap()[0];
+        let steps = workflow["jobs"]["build"]["steps"].as_vec().unwrap();
+        let step = steps.iter().find(|step| step["name"].as_str() == Some("Install npm packages")).unwrap();
+        assert_eq!(step["run"].as_str(), Some(install), "{lock}");
+    }
+}
+
+#[test]
 fn init_warns_about_a_new_id_that_ends_in_app() {
     let warning = "`com.acme.app` ends in `.app`, as macOS apps do";
     let app = laravel_app();
@@ -474,24 +535,17 @@ fn sync_writes_the_navigator() {
 }
 
 #[test]
-fn sync_stops_without_the_kotlin_plugin() {
+fn sync_warns_without_the_kotlin_plugin() {
     let app = app_with_compose_screens(r#"classpath("com.android.tools.build:gradle:9.5.2")"#);
     let root = app.path();
-    let before = snapshot(root, &["apps"]);
+    let missing = "gen/android/build.gradle.kts has no `classpath(\"org.jetbrains.kotlin:kotlin-gradle-plugin:`";
     for args in [&["sync"][..], &["sync", "--check"]] {
-        cli(root)
-            .args(args)
-            .assert()
-            .code(1)
-            .stderr(predicate::str::contains("sync::no_kotlin_plugin"))
-            .stderr(predicate::str::contains("gen/android/build.gradle.kts has no kotlin-gradle-plugin line"))
-            .stderr(predicate::str::contains("lairport build android"));
+        cli(root).args(args).assert().success().stderr(predicate::str::contains(missing).count(1));
     }
-    assert!(snapshot(root, &["apps"]) == before, "sync wrote a file");
 
     // An app without Compose screens doesn't need the line.
     std::fs::remove_dir_all(root.join("apps/native/android/screens")).unwrap();
-    cli(root).arg("sync").assert().success();
+    cli(root).arg("sync").assert().success().stderr(predicate::str::contains(missing).not());
 }
 
 #[test]
@@ -4649,12 +4703,14 @@ case "$*" in
   "android init"*) mkdir -p gen/android/app/src/main/java/com/acme/app gen/android/app/src/main/java/com/acme/staging
     for id in app staging; do
       printf 'class MainActivity : TauriActivity() {\n    super.onCreate(savedInstanceState)\n}\n' > gen/android/app/src/main/java/com/acme/$id/MainActivity.kt
-    done ;;
+    done
+    {project} ;;
   "android build --debug"*) mkdir -p $out/apk/universal/debug; echo debug > $out/apk/universal/debug/app-universal-debug.apk ;;
   "android build"*) mkdir -p $out/bundle/universalRelease
     [ -e $out/bundle/universalRelease/app-universal-release.aab ] || echo bundle > $out/bundle/universalRelease/app-universal-release.aab ;;
 esac
-"#;
+"#
+    .replace("{project}", ANDROID_PROJECT);
     std::fs::write(bin.join("tauri"), script).unwrap();
     std::fs::set_permissions(bin.join("tauri"), std::fs::Permissions::from_mode(0o755)).unwrap();
     let sdk = root.join("sdk");
@@ -4704,6 +4760,18 @@ esac
     assert_eq!(records("production/1.0.0-1")[0]["sha256"], production[0]["sha256"]);
 }
 
+/// Shell lines that write the files of Tauri's Android project that Lairport adds to, apart from
+/// `MainActivity.kt`, as `tauri android init` does from `apps/native`.
+#[cfg(unix)]
+const ANDROID_PROJECT: &str = r#"
+    app=gen/android/app
+    mkdir -p $app/src/main/res/values
+    printf '<manifest xmlns:android="http://schemas.android.com/apk/res/android">\n    <application\n        android:label="native">\n        <activity\n            android:configChanges="orientation"\n            android:name=".MainActivity">\n        </activity>\n    </application>\n</manifest>\n' > $app/src/main/AndroidManifest.xml
+    printf '<resources>\n    <string name="app_name">native</string>\n    <string name="main_activity_title">native</string>\n</resources>\n' > $app/src/main/res/values/strings.xml
+    echo 'android { }' > $app/build.gradle.kts
+    printf 'buildscript {\n    dependencies {\n        classpath("com.android.tools.build:gradle:9.5.2")\n    }\n}\n' > gen/android/build.gradle.kts
+"#;
+
 /// A committed app with a Tauri CLI that makes the Android project for the app ID it is given, writes
 /// an .aab, and changes Cargo.lock as Cargo would. Then it runs `then`, from `apps/native`.
 #[cfg(unix)]
@@ -4726,9 +4794,7 @@ case "$*" in
   "android init"*)
     main=gen/android/app/src/main/java/$(sed -n 's/.*"identifier": "\(.*\)".*/\1/p' tauri.conf.json | tr . /)
     mkdir -p $main && printf 'class MainActivity : TauriActivity() {{\n    super.onCreate(savedInstanceState)\n}}\n' > $main/MainActivity.kt
-    app=gen/android/app
-    mkdir -p $app/src/main/res/values && echo 'android {{ }}' > $app/build.gradle.kts
-    printf '<resources>\n    <string name="app_name">native</string>\n    <string name="main_activity_title">native</string>\n</resources>\n' > $app/src/main/res/values/strings.xml ;;
+    {ANDROID_PROJECT} ;;
   icon*) echo small > icons/icon.png; echo small > icons/32x32.png ;;
   "android build"*)
     mkdir -p $out && cp tauri.conf.json $out/app-universal-release.aab
@@ -6857,7 +6923,8 @@ fn a_tauri_upgrade_remakes_the_android_project() {
 main=gen/android/app/src/main/java/com/acme/app
 case "$*" in
   --version) echo "tauri-cli {version}" ;;
-  "android init"*) mkdir -p $main && printf 'class MainActivity : TauriActivity() {{\n    super.onCreate(savedInstanceState)\n}}\n' > $main/MainActivity.kt ;;
+  "android init"*) mkdir -p $main && printf 'class MainActivity : TauriActivity() {{\n    super.onCreate(savedInstanceState)\n}}\n' > $main/MainActivity.kt
+    {ANDROID_PROJECT} ;;
   "android build"*) mkdir -p gen/android/app/build/outputs/apk/universal/debug
     echo debug > gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk ;;
 esac
@@ -7020,11 +7087,14 @@ fn a_changed_tauri_template_warns_and_stops_a_build() {
     // A Tauri CLI whose MainActivity.kt calls `super.onCreate` in another way.
     fake_program(
         &root.join("node_modules/.bin/tauri"),
-        "main=gen/android/app/src/main/java/com/acme/app\ncase \"$*\" in\n  \
-         --version) echo 'tauri-cli 2.19.0' ;;\n  \
-         'android init'*) mkdir -p $main\n    \
-         printf 'class MainActivity : TauriActivity() {\\n    super.onCreate(state)\\n}\\n' > $main/MainActivity.kt ;;\n  \
-         'android build'*) touch built ;;\nesac\n",
+        &format!(
+            "main=gen/android/app/src/main/java/com/acme/app\ncase \"$*\" in\n  \
+             --version) echo 'tauri-cli 2.19.0' ;;\n  \
+             'android init'*) mkdir -p $main\n    \
+             printf 'class MainActivity : TauriActivity() {{\\n    super.onCreate(state)\\n}}\\n' > $main/MainActivity.kt\n    \
+             {ANDROID_PROJECT} ;;\n  \
+             'android build'*) touch built ;;\nesac\n"
+        ),
     );
     std::fs::create_dir_all(root.join("sdk/platform-tools")).unwrap();
     cli(root)
@@ -7044,6 +7114,41 @@ fn a_changed_tauri_template_warns_and_stops_a_build() {
     let check = doctor_check(root, "Android project");
     assert_eq!(check["status"], "warn", "{check}");
     assert!(check["detail"].as_str().unwrap().contains("super.onCreate(savedInstanceState)"), "{check}");
+
+    // A template that keeps MainActivity.kt in another folder is no other than a changed line.
+    let main = root.join("apps/native/gen/android/app/src/main");
+    std::fs::rename(main.join("java"), main.join("kotlin")).unwrap();
+    let missing = "apps/native/gen/android has no `app/src/main/java/com/acme/app/MainActivity.kt`";
+    for args in [&["sync"][..], &["sync", "--check"]] {
+        cli(root).args(args).assert().success().stderr(predicate::str::contains(missing).count(1));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_build_stops_without_the_kotlin_plugin_that_screens_need() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    cli(root).args(["install", "native-screens"]).assert().success();
+    fake_program(
+        &root.join("node_modules/.bin/tauri"),
+        &format!(
+            "main=gen/android/app/src/main/java/com/acme/app\ncase \"$*\" in\n  \
+             --version) echo 'tauri-cli 2.19.0' ;;\n  \
+             'android init'*) mkdir -p $main\n    \
+             printf 'class MainActivity : TauriActivity() {{\\n    super.onCreate(savedInstanceState)\\n}}\\n' > $main/MainActivity.kt\n    \
+             {ANDROID_PROJECT} ;;\nesac\n"
+        ),
+    );
+    std::fs::create_dir_all(root.join("sdk/platform-tools")).unwrap();
+    cli(root)
+        .args(["build", "android", "--debug"])
+        .env("ANDROID_HOME", root.join("sdk"))
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("native::template_changed"))
+        .stderr(predicate::str::contains("tauri-cli 2.19.0: apps/native/gen/android/build.gradle.kts has no `classpath(\"org.jetbrains.kotlin:kotlin-gradle-plugin:`"));
 }
 
 #[test]
@@ -7242,6 +7347,42 @@ fn android_meta_data_fills_in_variables_from_the_environment_and_env() {
     cli(root).arg("sync").env("GOOGLE_MAPS_KEY", "from-environment").assert().success();
     assert!(std::fs::read_to_string(&manifest).unwrap().contains(r#"android:value="from-environment""#));
     assert!(!std::fs::read_to_string(root.join("apps/native/Info.ios.plist")).unwrap().contains("from-"));
+}
+
+#[test]
+fn suggested_tabs_have_the_prefix_of_their_group() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    std::fs::create_dir_all(root.join("src/routes")).unwrap();
+    std::fs::write(
+        root.join("src/routes/web.rs"),
+        r#"route.get("/dashboard", dashboard::show);
+// resource!(drafts);
+/* route.get("/old", old::index); */
+route.prefix("/admin").middleware(auth()).group(|route| {
+    route.get("/login", sessions::create);
+    route.prefix("reports").group(|route| {
+        route.get("/", reports::index);
+    });
+    resource!(users);
+});
+route.prefix(PREFIX).group(|route| {
+    resource!(secrets);
+});
+route.middleware(auth()).group(|route| {
+    resource!(notes);
+});
+"#,
+    )
+    .unwrap();
+    cli(root)
+        .args(["install", "tabs"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("Home /dashboard, Admin /admin/reports, Notes /notes"));
+    let toml = std::fs::read_to_string(root.join("lairport.toml")).unwrap();
+    assert_eq!(toml.matches("[[tabs]]\ntitle").count(), 3, "{toml}");
 }
 
 #[test]

@@ -107,6 +107,13 @@ fn refuse_imports(name: &str, kotlin: &str) -> Result<()> {
     let Some((line, class)) = import else { return Ok(()) };
     let help = match class {
         "java.util.Properties" => "remove the line; app/build.gradle.kts has it already".to_owned(),
+        // In a Gradle script, `java` is the project's own extension, except where a type goes.
+        _ if class.starts_with("java.") => match class.rsplit('.').next() {
+            Some("*") | None => {
+                "write a `typealias` for each class you use instead, such as `typealias FileInputStream = java.io.FileInputStream`".to_owned()
+            }
+            Some(name) => format!("write `typealias {name} = {class}` instead"),
+        },
         _ => format!("remove the line, and write `{class}` in full where you use it"),
     };
     Err(miette!(
@@ -176,5 +183,12 @@ mod tests {
         let error = refuse_imports("build.gradle.kts", "\nimport com.acme.Sdk\n").unwrap_err();
         assert_eq!(error.code().unwrap().to_string(), "sync::gradle_import");
         assert!(error.to_string().starts_with("build.gradle.kts:2 imports `com.acme.Sdk`"), "{error}");
+        assert!(error.help().unwrap().to_string().contains("write `com.acme.Sdk` in full"));
+
+        // Gradle reads `java.io` in an expression as part of the project's `java` extension.
+        let help = |line: &str| refuse_imports("build.gradle.kts", line).unwrap_err().help().unwrap().to_string();
+        let alias = "`typealias FileInputStream = java.io.FileInputStream`";
+        assert_eq!(help("import java.io.FileInputStream\n"), format!("write {alias} instead"));
+        assert!(help("import java.io.*\n").contains(alias));
     }
 }

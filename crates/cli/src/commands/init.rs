@@ -134,17 +134,11 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
         }
     }
 
-    // Cargo allows each name once in a workspace, and the developer's code can use apps/native's.
-    if project.package_name == "native" {
-        return Err(miette!(
-            code = "init::package_named_native",
-            help = format!(
-                "rename it in {}, such as to `name = \"native-app\"`, then run `lairport init` again",
-                project.server_path("Cargo.toml")
-            ),
-            "this app's Cargo package is named `native`, and so is the one Lairport adds in {NATIVE_DIR}"
-        ));
-    }
+    // A crates/shared that was here first can have another name.
+    let had_shared = project.path(SHARED_MANIFEST).exists();
+    let shared = project.crate_name(SHARED_DIR).unwrap_or_else(|| "shared".to_owned());
+    refuse_a_taken_name(&project, "init::package_named_native", "native", NATIVE_DIR, false)?;
+    refuse_a_taken_name(&project, "init::package_named_shared", &shared, SHARED_DIR, had_shared)?;
 
     // Before the prompts and the first write, as --force would replace a newer CLI's files.
     if !args.dry_run {
@@ -195,7 +189,6 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
 
     // The files init owns. Everything is worked out here, before the first write, so a problem in one
     // of the app's files leaves the app as it was.
-    let had_shared = project.path(SHARED_MANIFEST).exists();
     let mut files: Vec<(String, Vec<u8>)> = Vec::new();
     for (path, contents) in TEMPLATES {
         let missing = !project.path(path).exists();
@@ -209,17 +202,14 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
     if !project.path(ICON_PATH).exists() {
         files.push((ICON_PATH.into(), ICON.to_vec()));
     }
+    let manager = PackageManager::detect(&project.root);
     // Only for an app that already runs GitHub Actions, as a new Laravel Rust app does.
     if project.path(".github/workflows").is_dir() {
-        // A crates/shared that was here first can have another name.
-        let shared = std::fs::read_to_string(project.path(SHARED_MANIFEST))
-            .ok()
-            .and_then(|text| text.parse::<DocumentMut>().ok())
-            .and_then(|doc| Some(doc.get("package")?.get("name")?.as_str()?.to_owned()))
-            .unwrap_or_else(|| "shared".to_owned());
         for (path, workflow) in WORKFLOWS {
             if !project.path(path).exists() {
-                let workflow = workflow.replace("cargo test -p shared", &format!("cargo test -p {shared}"));
+                let workflow = workflow
+                    .replace("cargo test -p shared", &format!("cargo test -p {shared}"))
+                    .replace("run: npm ci", &format!("run: {}", manager.install_in_ci()));
                 files.push((path.into(), workflow.into_bytes()));
             }
         }
@@ -260,7 +250,6 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
         Some((updated, added)) => Some((updated, added.join(" and "))),
         None => with_kit.map(|updated| (updated, "the starter kit's packages".to_owned())),
     };
-    let manager = PackageManager::detect(&project.root);
     // The Laravel package: its provider in src/app.rs and the `native` prop on every page. The same
     // file gets the lines that make forms work through the dev tunnel.
     let app_rs = std::fs::read_to_string(project.path(&app_path)).unwrap_or_default();
@@ -896,6 +885,28 @@ fn id_segment(package: &str) -> String {
         Some(_) => format!("app{segment}"),
         None => "app".to_owned(),
     }
+}
+
+/// Stops when another crate of the workspace has the `name` of the one in `dir`, which `init` adds or,
+/// when it is `there`, makes a member. Cargo allows each name once, and the developer's code can use
+/// these two.
+fn refuse_a_taken_name(project: &Project, code: &str, name: &str, dir: &str, there: bool) -> Result<()> {
+    let mut crates = vec![project.server_dir()];
+    crates.extend(project.workspace_member_dirs().into_iter().filter(|member| !project.workspace_excludes(member)));
+    let taken = crates.iter().find(|other| *other != dir && project.crate_name(other).as_deref() == Some(name));
+    let Some(other) = taken else { return Ok(()) };
+    let whose = if *other == project.server_dir() {
+        "this app's Cargo package".to_owned()
+    } else {
+        format!("the Cargo package in {other}")
+    };
+    let manifest = if other.is_empty() { "Cargo.toml".to_owned() } else { format!("{other}/Cargo.toml") };
+    let ours = if there { "the one" } else { "the one Lairport adds" };
+    Err(miette!(
+        code = code,
+        help = format!("rename it in {manifest}, such as to `name = \"{name}-app\"`, then run `lairport init` again"),
+        "{whose} is named `{name}`, and so is {ours} in {dir}"
+    ))
 }
 
 /// Adds `apps/native` and `crates/shared` to `[workspace] members` and the Laravel package to the

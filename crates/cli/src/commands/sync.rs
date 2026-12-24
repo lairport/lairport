@@ -1,6 +1,7 @@
 //! `lairport sync`: writes the native files in `apps/native` from `lairport.toml`.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::ErrorKind;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
@@ -291,18 +292,6 @@ fn plan_files(
     }
     let root_gradle = dir.join(ANDROID_ROOT_GRADLE);
     if let Ok(current) = std::fs::read_to_string(&root_gradle) {
-        // `build` and `dev` make another app's project again, with the line.
-        if config.native_screens.android
-            && !Config::finds_kotlin_plugin(&current)
-            && !native::made_for_another_app(project, config)
-        {
-            let native = project.native_dir_name();
-            return Err(miette!(
-                code = "sync::no_kotlin_plugin",
-                help = format!("delete {native}/gen/android, then run `lairport build android` to make it again"),
-                "{native}/{ANDROID_ROOT_GRADLE} has no kotlin-gradle-plugin line, so the Compose screens can't build"
-            ));
-        }
         files.push((root_gradle, config.patch_android_root_gradle(&current).into_bytes()));
     }
     files.extend(ios_project(project, config)?);
@@ -546,15 +535,25 @@ fn with_url_types(project: &Project, config: &Config) -> Vec<(PathBuf, Vec<u8>)>
 /// Where the Android project lacks a place that `sync` adds to. Stops when a file has lost the end
 /// of a block, because patching it would remove the lines after it.
 fn unpatched(project: &Project, config: &Config) -> Result<Vec<String>> {
+    let (dir, native) = (project.native_dir(), project.native_dir_name());
     // `build` and `dev` make another app's project again.
-    if native::made_for_another_app(project, config) {
+    if !dir.join("gen/android").is_dir() || native::made_for_another_app(project, config) {
         return Ok(Vec::new());
     }
     let mut unpatched = Vec::new();
     let activity = config.android_activity_path();
     for path in [ANDROID_MANIFEST, ANDROID_STRINGS, ANDROID_GRADLE, ANDROID_ROOT_GRADLE, &activity] {
-        let Ok(current) = std::fs::read_to_string(project.native_dir().join(path)) else { continue };
-        let file = format!("{}/{path}", project.native_dir_name());
+        let full = dir.join(path);
+        let current = match std::fs::read_to_string(&full) {
+            Ok(current) => current,
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                let name = path.trim_start_matches("gen/android/");
+                unpatched.push(format!("{native}/gen/android has no `{name}`"));
+                continue;
+            }
+            Err(error) => return Err(cannot_read(&full)(error)),
+        };
+        let file = format!("{native}/{path}");
         if unclosed_block(&current) {
             return Err(miette!(
                 code = "sync::broken_block",
