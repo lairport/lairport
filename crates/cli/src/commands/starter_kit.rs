@@ -62,6 +62,23 @@ const NEW_APP_FILES: &[(&str, &[&str])] = &[
 /// The routes files a kit replaces, with the one route each has in a new app.
 const NEW_APP_ROUTES: &[(&str, &str)] = &[("src/routes/web.rs", "/"), ("src/routes/api.rs", "/version")];
 
+/// The other files of a new app that a kit replaces.
+const NEW_APP_OTHERS: &[&str] = &[
+    "resources/css/app.css",
+    "resources/js/app.tsx",
+    "src/http/middleware/handle_inertia_requests.rs",
+    "tests/welcome.rs",
+];
+
+/// Whether a new `laravel new --rust` app has a file at `path`, so a kit may replace it.
+pub fn in_new_app(path: &str) -> bool {
+    NEW_APP_OTHERS.contains(&path)
+        || NEW_APP_ROUTES.iter().any(|(routes, _)| *routes == path)
+        || NEW_APP_FILES.iter().any(|(folder, names)| {
+            path.strip_prefix(folder).and_then(|name| name.strip_prefix('/')).is_some_and(|name| names.contains(&name))
+        })
+}
+
 /// The packages the hybrid kit's interface imports, which `laravel new --rust` doesn't install.
 /// `@ui-sdk` is exact while it is in beta: raise it by hand, once the visual checks pass.
 const HYBRID_PACKAGES: &[(&str, &str, &str)] = &[

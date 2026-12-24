@@ -110,10 +110,11 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
         ));
     }
 
-    // `lairport.toml` is written last, so with it the app is set up. `apps/native` alone is what an
-    // interrupted run left, and this one adds the rest.
+    // `lairport.toml` is written last, so with it the app is set up. Lairport's `apps/native` alone is
+    // what an interrupted run left, and this one adds the rest.
     let had_settings = project.path(FILE_NAME).exists();
     let had_native = project.path(NATIVE_DIR).exists();
+    let foreign_native = had_native && !had_settings && !is_lairports(&project);
     if !args.force {
         if had_settings {
             return Err(miette!(
@@ -122,11 +123,13 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
                 "this project already has {FILE_NAME}"
             ));
         }
-        if had_native && !project.path(NATIVE_MANIFEST).exists() {
+        if foreign_native {
             return Err(miette!(
                 code = "init::already_initialized",
-                help = format!("move {NATIVE_DIR} to another folder, or pass --force to add the starter files to it"),
-                "this project already has an {NATIVE_DIR} folder, which isn't a Lairport app: it has no Cargo.toml"
+                help = format!(
+                    "move {NATIVE_DIR} to another folder, or pass --force to add Lairport's files to it, in place of yours with the same names"
+                ),
+                "this project already has an {NATIVE_DIR} folder, which `lairport init` didn't make"
             ));
         }
     }
@@ -224,8 +227,17 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
     // Last, because it says that the app is set up.
     files.push((FILE_NAME.into(), answers.render().into_bytes()));
     files.retain(|(path, contents)| std::fs::read(project.path(path)).ok().as_ref() != Some(contents));
-    let replaced: Vec<String> =
+    let mut replaced: Vec<String> =
         files.iter().map(|(path, _)| path).filter(|path| project.path(path).exists()).cloned().collect();
+    // `sync` replaces these on every run, but in a folder that isn't Lairport's they are the developer's.
+    if foreign_native {
+        for file in Config::parse(&answers.render(), FILE_NAME)?.generated_files(&[]) {
+            let path = format!("{NATIVE_DIR}/{}", file.path);
+            if std::fs::read(project.path(&path)).is_ok_and(|contents| contents != file.contents.as_bytes()) {
+                replaced.push(path);
+            }
+        }
+    }
     // Not the developer's own: `sync` replaces them with this version's.
     let skills: Vec<(String, Vec<u8>)> =
         skill::files().into_iter().map(|(path, contents)| (path, contents.to_vec())).collect();
@@ -268,9 +280,14 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
     let added = new_package.as_ref().map(|(_, added)| added.as_str()).unwrap_or_default();
 
     if !args.dry_run {
-        refuse_to_lose_work(&project, &replaced, args.force)?;
-        if args.force && !args.yes && ui::interactive() && !replaced.is_empty() {
-            ui::warn("--force replaces these files:");
+        let asks = ui::interactive() && !args.yes;
+        let committed = project.has_a_commit();
+        refuse_to_lose_work(&project, &replaced, args.force || committed, asks)?;
+        if asks && (args.force || !committed) && !replaced.is_empty() {
+            ui::warn(match args.force {
+                true => "--force replaces these files:",
+                false => "The starter kit replaces these files, and Git has no commit to bring them back from:",
+            });
             for path in &replaced {
                 ui::err_line(format_args!("  {path}"));
             }
@@ -348,7 +365,9 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
         let config = Config::parse(&answers.render(), FILE_NAME)?;
         steps.extend(skills.iter().map(|(path, _)| format!("generate {path}")));
         for file in config.generated_files(&[]) {
-            steps.push(format!("generate {NATIVE_DIR}/{}", file.path));
+            let path = format!("{NATIVE_DIR}/{}", file.path);
+            let verb = if replaced.contains(&path) { "replace" } else { "generate" };
+            steps.push(format!("{verb} {path}"));
         }
         steps.push(format!("generate {NATIVE_DIR}/{}", sync::GIT_ATTRIBUTES));
         for feature in &features {
@@ -601,22 +620,43 @@ fn nothing_written(error: Report) -> Report {
     }
 }
 
-/// Stops before init replaces files with work the developer hasn't committed. A starter kit
-/// replaces the files of a new app, which Git may not track yet, so only `force` counts those.
-fn refuse_to_lose_work(project: &Project, replaced: &[String], force: bool) -> Result<()> {
-    // Without a commit there is nothing to compare with.
-    let Some(mut work) = project.uncommitted(replaced) else { return Ok(()) };
-    if force {
-        work.changed.append(&mut work.untracked);
+/// Whether `apps/native` is one that `init` made: it has the template's names, and no Tauri files but
+/// the ones `sync` wrote. JSON has no comment to mark it, so `build.rs`, which has one, speaks for both.
+fn is_lairports(project: &Project) -> bool {
+    let read = |path: &str| std::fs::read_to_string(project.path(path));
+    let Some(manifest) = read(NATIVE_MANIFEST).ok().and_then(|text| text.parse::<DocumentMut>().ok()) else {
+        return false;
+    };
+    let name = |table: &str| manifest.get(table)?.get("name")?.as_str();
+    if (name("package"), name("lib")) != (Some("native"), Some("native_lib")) {
+        return false;
     }
-    if work.changed.is_empty() {
+    match read(&format!("{NATIVE_DIR}/build.rs")) {
+        Ok(text) => text.starts_with("// @generated by `lairport sync`"),
+        Err(error) => {
+            error.kind() == ErrorKind::NotFound && !project.path(&format!("{NATIVE_DIR}/tauri.conf.json")).exists()
+        }
+    }
+}
+
+/// Stops before init replaces files with work the developer hasn't committed. With `strict`, that is
+/// any work Git has no commit of. Without it, a starter kit goes on an app that Git doesn't have yet:
+/// init asks first, or, when it `asks` nothing, replaces only the files of a new app.
+fn refuse_to_lose_work(project: &Project, replaced: &[String], strict: bool, asks: bool) -> Result<()> {
+    let lost = match strict {
+        // Without a commit there is nothing to compare with.
+        true => project.uncommitted(replaced).map(|work| [work.changed, work.untracked].concat()).unwrap_or_default(),
+        false if asks => Vec::new(),
+        false => replaced.iter().filter(|path| !starter_kit::in_new_app(path)).cloned().collect(),
+    };
+    if lost.is_empty() {
         return Ok(());
     }
     Err(miette!(
         code = "init::uncommitted_changes",
         help = "nothing was written; commit these files or move them somewhere else, then run this command again",
         "init would replace uncommitted work in {}",
-        work.changed.join(", ")
+        lost.join(", ")
     ))
 }
 
@@ -627,8 +667,24 @@ const REVIEW_PROMPT: &str = "Review this app for native features with the buildi
 /// `.env` and `Cargo.toml`, the features to add, and the starter kit, if any.
 fn ask(project: &Project, args: &InitArgs) -> Result<(Answers, Vec<Feature>, Option<StarterKit>)> {
     let env = project.env();
-    // With --force, what the app is called now.
-    let current = project.document().ok();
+    // With --force, what the app is called now. A file that can't say so stops init, or the app would
+    // get another ID.
+    let answered = args.name.is_some() && args.id.is_some() && args.url.is_some();
+    let current = match project.document() {
+        _ if !project.path(FILE_NAME).exists() => None,
+        Err(error) if !answered => return Err(error),
+        document => document.ok(),
+    };
+    if let Some(document) = current.as_ref().filter(|_| !answered) {
+        let unreadable = |(table, key): (&str, &str)| {
+            document.get(table).is_some_and(|table| {
+                !table.is_table_like() || table.get(key).is_some_and(|setting| setting.as_str().is_none())
+            })
+        };
+        if [("app", "name"), ("app", "id"), ("server", "url")].into_iter().any(unreadable) {
+            Config::parse(&document.to_string(), FILE_NAME)?;
+        }
+    }
     let setting = |table: &str, key: &str| -> Option<String> {
         let text = current.as_ref()?.get(table)?.get(key)?.as_str()?;
         (!text.is_empty()).then(|| text.to_owned())

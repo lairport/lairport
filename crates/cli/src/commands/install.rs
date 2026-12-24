@@ -233,7 +233,10 @@ fn read(project: &Project, features: &[Feature]) -> Result<(DocumentMut, Config)
     if features.contains(&Feature::Updater)
         && key.is_none_or(|key| key.as_str().is_some_and(|key| key.trim().is_empty()))
     {
-        document.entry("updater").or_insert(Item::Table(Table::new()))["public_key"] = value(NEW_PUBLIC_KEY);
+        // Anything but a table is a problem for `Config::parse` to report.
+        if let Some(updater) = document.entry("updater").or_insert(Item::Table(Table::new())).as_table_like_mut() {
+            updater.insert("public_key", value(NEW_PUBLIC_KEY));
+        }
     }
     let mut config = Config::parse(&document.to_string(), project.config_file())?;
     // For the offline page to edit, and so a broken file stops before the first write.

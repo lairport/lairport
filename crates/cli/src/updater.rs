@@ -12,7 +12,7 @@ use url::Url;
 
 use crate::commands::credentials::{home, restrict};
 use crate::project::{Project, cannot_read, cannot_write, write_atomic};
-use crate::{tauri, ui};
+use crate::{source, tauri, ui};
 
 /// The variable Tauri reads the private key from: the key itself, or the path of its file.
 pub const KEY_ENV: &str = "TAURI_SIGNING_PRIVATE_KEY";
@@ -150,8 +150,9 @@ pub fn signing_env(project: &Project, config: &Config) -> Result<Vec<(String, St
 }
 
 /// Whether Tauri makes and signs update files with these arguments: not without bundles or
-/// signatures, nor when a `--config` turns them off, as Lairport Cloud's does.
-pub fn makes_update_files(tauri_args: &[String]) -> bool {
+/// signatures, nor when a `--config` turns them off, as Lairport Cloud's does. Tauri runs in `dir`,
+/// where the path of a config file starts.
+pub fn makes_update_files(tauri_args: &[String], dir: &Path) -> bool {
     if tauri_args.iter().any(|arg| arg == "--no-sign" || arg == "--no-bundle") {
         return false;
     }
@@ -160,10 +161,33 @@ pub fn makes_update_files(tauri_args: &[String]) -> bool {
         arg => arg.strip_prefix("--config="),
     });
     // The last one wins, as in Tauri.
-    configs
-        .filter_map(|text| serde_json::from_str::<Value>(text).ok()?.pointer("/bundle/createUpdaterArtifacts").cloned())
-        .next_back()
-        != Some(Value::Bool(false))
+    configs.filter_map(|config| update_files_setting(config, dir)).next_back() != Some(false)
+}
+
+/// What a `--config` value says about update files, if anything: JSON, or the path of a JSON, JSON5 or
+/// TOML file. Tauri reports one it can't read.
+fn update_files_setting(config: &str, dir: &Path) -> Option<bool> {
+    let text = match config.starts_with('{') {
+        true => config.to_owned(),
+        false => std::fs::read_to_string(dir.join(config)).ok()?,
+    };
+    let parsed = match Path::new(config).extension().is_some_and(|ext| ext == "toml") {
+        true => toml::from_str::<Value>(&text).ok()?,
+        false => match serde_json::from_str::<Value>(&text) {
+            Ok(json) => json,
+            Err(_) => return json5_setting(&text),
+        },
+    };
+    // The other values, such as "v1Compatible", turn them on.
+    parsed.pointer("/bundle/createUpdaterArtifacts").map(|setting| *setting != Value::Bool(false))
+}
+
+/// The same setting in JSON5, found by its name, which no other Tauri setting has.
+fn json5_setting(text: &str) -> Option<bool> {
+    let code = source::without_comments(text, b"\"'");
+    let (_, after) = code.split_once("createUpdaterArtifacts")?;
+    let setting = after.trim_start_matches(['"', '\'']).trim_start().strip_prefix(':')?;
+    Some(!setting.trim_start().starts_with("false"))
 }
 
 /// The files that publish an update.
@@ -171,8 +195,8 @@ pub fn makes_update_files(tauri_args: &[String]) -> bool {
 pub struct Update {
     /// `<target>-<arch>.json`, which installed apps ask for. One for each chip the build runs on.
     pub descriptions: Vec<PathBuf>,
-    /// The signed files the descriptions point to.
-    pub packages: Vec<PathBuf>,
+    /// The descriptions, then the signed files they point to, each with the address apps ask for it.
+    uploads: Vec<(PathBuf, String)>,
 }
 
 /// Writes `<target>-<arch>.json` in `dir`, beside the installers, from the `signatures` this build
@@ -203,11 +227,18 @@ pub fn describe(config: &Config, dir: &Path, signatures: &[PathBuf], target: Opt
         );
     }
     let mut descriptions = Vec::new();
+    let (mut uploads, mut downloads) = (Vec::new(), Vec::new());
     for arch in arches(target) {
         let mut platforms = Map::new();
         for (index, (installer, package, signature)) in packages.iter().enumerate() {
             let name = package.file_name().unwrap_or_default().to_string_lossy();
-            let entry = json!({ "signature": signature, "url": address(config, system, arch, &name) });
+            let url = address(config, system, arch, &name);
+            let entry = json!({ "signature": signature, "url": url });
+            // A universal Mac app is one file for both chips.
+            let download = (package.clone(), url);
+            if !downloads.contains(&download) {
+                downloads.push(download);
+            }
             // An app asks for its own kind of installer first, and then for the platform's.
             if index == 0 {
                 platforms.insert(format!("{system}-{arch}"), entry.clone());
@@ -217,9 +248,11 @@ pub fn describe(config: &Config, dir: &Path, signatures: &[PathBuf], target: Opt
         let description = json!({ "version": config.app.version, "platforms": platforms });
         let path = dir.join(format!("{system}-{arch}.json"));
         write_atomic(&path, format!("{description:#}\n")).map_err(cannot_write(&path))?;
+        uploads.push((path.clone(), asked(config, system, arch)));
         descriptions.push(path);
     }
-    Ok(Update { descriptions, packages: packages.into_iter().map(|(_, package, _)| package).collect() })
+    uploads.append(&mut downloads);
+    Ok(Update { descriptions, uploads })
 }
 
 /// The files Tauri signs for updates, with its updater's name for each. The first one a build has is
@@ -256,11 +289,16 @@ fn arches(target: Option<&str>) -> Vec<&str> {
     }
 }
 
+/// The address apps ask for updates. A variable that only the installed app knows, such as its
+/// version, stays.
+fn asked(config: &Config, system: &str, arch: &str) -> String {
+    config.updater_url().replace("{{target}}", system).replace("{{arch}}", arch)
+}
+
 /// Where apps download the file `name`: in the folder they ask for updates.
 fn address(config: &Config, system: &str, arch: &str, name: &str) -> String {
-    let asked = config.updater_url().replace("{{target}}", system).replace("{{arch}}", arch);
     // An address that differs for each app, such as by its version, names no one folder.
-    let mut url = Some(asked)
+    let mut url = Some(asked(config, system, arch))
         .filter(|url| !url.contains("{{"))
         .and_then(|url| Url::parse(&url).ok())
         .or_else(|| Url::parse(&format!("{}/updates/", config.server.url.trim_end_matches('/'))).ok())
@@ -284,16 +322,36 @@ fn names_its_version(signature: &str) -> bool {
 /// Says how to publish the update, and names its files.
 pub fn say_how_to_publish(project: &Project, config: &Config, update: &Update) {
     ui::err_line("");
-    ui::info(match &config.updater.url {
-        None => format!(
-            "To publish this update, copy these files to {}/ and deploy your server:",
-            project.server_path("public/updates")
-        ),
-        Some(url) => format!("To publish this update, upload these files to the folder of `updater.url`, {url}:"),
-    });
-    for file in update.descriptions.iter().chain(&update.packages) {
+    ui::info(how_to_publish(config, &project.server_path("public/updates")));
+    for (file, address) in &update.uploads {
         ui::err_line(format_args!("  {}", ui::cyan(ui::relative(file, &project.root))));
+        if config.updater.url.is_some() {
+            ui::err_line(format_args!("    {address}"));
+        }
     }
+    if shares_an_address(config) {
+        ui::warn(
+            "`updater.url` is the same for more than one system or chip, and each .json file names only one. Join the `platforms` of all your builds in one file at that address. If nobody has installed the desktop app yet, you may add `{{target}}` and `{{arch}}` to `updater.url` instead.",
+        );
+    }
+}
+
+/// The sentence before the files to publish. `public` is the server's folder for updates.
+fn how_to_publish(config: &Config, public: &str) -> String {
+    match &config.updater.url {
+        None => format!("To publish this update, copy these files to {public}/ and deploy your server:"),
+        Some(_) if asked(config, "", "").contains("{{") => format!(
+            "To publish this update, upload each .json file to the address below it, once for each value of the variable that is left there: only the installed app knows it. Copy the other files to {public}/ on the server at {}, where apps download them:",
+            config.server.url
+        ),
+        Some(_) => "To publish this update, upload each file to the address below it:".to_owned(),
+    }
+}
+
+/// Whether apps for different systems or chips ask for the same address.
+fn shares_an_address(config: &Config) -> bool {
+    let url = config.updater_url();
+    !url.contains("{{target}}") || !url.contains("{{arch}}")
 }
 
 #[cfg(test)]
@@ -344,8 +402,17 @@ mod tests {
         let signatures = [signed(dir, "Acme App.app.tar.gz")];
         let update = describe(&config(""), dir, &signatures, Some("universal-apple-darwin")).unwrap();
         assert_eq!(update.descriptions, [dir.join("darwin-aarch64.json"), dir.join("darwin-x86_64.json")]);
-        assert_eq!(update.packages, [dir.join("Acme App_1.2.0_universal.app.tar.gz")]);
-        assert!(update.packages[0].exists());
+        let package = dir.join("Acme App_1.2.0_universal.app.tar.gz");
+        assert!(package.exists());
+        let at = |name: &str| format!("https://acme.com/updates/{name}");
+        assert_eq!(
+            update.uploads,
+            [
+                (dir.join("darwin-aarch64.json"), at("darwin-aarch64.json")),
+                (dir.join("darwin-x86_64.json"), at("darwin-x86_64.json")),
+                (package, at("Acme%20App_1.2.0_universal.app.tar.gz")),
+            ]
+        );
         let platforms = read(&update.descriptions[1])["platforms"].clone();
         assert_eq!(platforms.as_object().unwrap().keys().collect::<Vec<_>>(), ["darwin-x86_64", "darwin-x86_64-app"]);
 
@@ -363,8 +430,62 @@ mod tests {
     }
 
     #[test]
+    fn each_file_goes_to_the_address_apps_ask() {
+        let dir = tempfile::tempdir().unwrap();
+        let dir = dir.path();
+        let signatures = [signed(dir, "Acme.deb")];
+        let publish = |url: &str| {
+            let config = config(&format!("url = \"{url}\"\n"));
+            let update = describe(&config, dir, &signatures, Some("x86_64-unknown-linux-gnu")).unwrap();
+            let addresses: Vec<String> = update.uploads.into_iter().map(|(_, address)| address).collect();
+            (addresses, how_to_publish(&config, "public/updates"), shares_an_address(&config))
+        };
+        let (addresses, how, shared) = publish("https://dl.acme.com/{{target}}/{{arch}}/latest.json");
+        assert_eq!(
+            addresses,
+            ["https://dl.acme.com/linux/x86_64/latest.json", "https://dl.acme.com/linux/x86_64/Acme.deb"]
+        );
+        assert!(how.contains("upload each file to the address below it") && !shared, "{how}");
+
+        // One address for every platform.
+        let (addresses, _, shared) = publish("https://dl.acme.com/latest.json");
+        assert_eq!(addresses, ["https://dl.acme.com/latest.json", "https://dl.acme.com/Acme.deb"]);
+        assert!(shared);
+
+        // Only the installed app knows its version, so the installer goes to the server.
+        let (addresses, how, _) = publish("https://dl.acme.com/{{current_version}}/{{target}}-{{arch}}.json");
+        assert_eq!(
+            addresses,
+            ["https://dl.acme.com/{{current_version}}/linux-x86_64.json", "https://acme.com/updates/Acme.deb"]
+        );
+        assert!(how.contains("Copy the other files to public/updates/ on the server at https://acme.com"), "{how}");
+    }
+
+    #[test]
+    fn update_files_are_off_when_a_config_file_says_so() {
+        let dir = tempfile::tempdir().unwrap();
+        let makes = |name: &str, text: &str| {
+            std::fs::write(dir.path().join(name), text).unwrap();
+            makes_update_files(&["--config".to_owned(), name.to_owned()], dir.path())
+        };
+        assert!(!makes("ci.conf.json", r#"{"bundle":{"createUpdaterArtifacts":false}}"#));
+        assert!(makes("ci.conf.json", r#"{"bundle":{"createUpdaterArtifacts":"v1Compatible"}}"#));
+        assert!(!makes("ci.toml", "[bundle]\ncreateUpdaterArtifacts = false\n"));
+        assert!(makes("ci.toml", "[bundle]\nactive = true\n"));
+        // Tauri reads JSON5 in a .json file too.
+        for name in ["ci.json5", "ci.json"] {
+            assert!(!makes(name, "{ bundle: { createUpdaterArtifacts: false, }, } // No key here.\n"));
+            assert!(!makes(name, "{ 'bundle': { 'createUpdaterArtifacts': false } }"));
+            assert!(makes(name, "{ bundle: { /* createUpdaterArtifacts: false */ active: true } }"));
+        }
+        assert!(makes_update_files(&["--config".to_owned(), "missing.json".to_owned()], dir.path()));
+    }
+
+    #[test]
     fn update_files_are_off_when_the_arguments_say_so() {
-        let makes = |args: &[&str]| makes_update_files(&args.iter().map(|arg| arg.to_string()).collect::<Vec<_>>());
+        let makes = |args: &[&str]| {
+            makes_update_files(&args.iter().map(|arg| arg.to_string()).collect::<Vec<_>>(), Path::new("."))
+        };
         let off = r#"{"bundle":{"createUpdaterArtifacts":false}}"#;
         assert!(makes(&[]) && makes(&["--bundles", "deb", "--config", r#"{"bundle":{}}"#]));
         assert!(!makes(&["--config", off]) && !makes(&["-c", off]) && !makes(&[&format!("--config={off}")]));

@@ -431,7 +431,7 @@ pub fn tauri_build(project: &Project, config: &Config, args: &BuildArgs, number:
     if updates && !is_debug(args) {
         updater::check_url(project, config)?;
     }
-    let signing_env = match updates && updater::makes_update_files(&args.tauri_args) {
+    let signing_env = match updates && updater::makes_update_files(&args.tauri_args, &project.native_dir()) {
         true => updater::signing_env(project, config)?,
         false => Vec::new(),
     };

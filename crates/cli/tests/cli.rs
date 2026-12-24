@@ -10810,6 +10810,18 @@ fn init_force_keeps_the_name_id_and_url() {
     init_with(root, &["--force", "--name", "Notes"]).success();
     let settings = std::fs::read_to_string(root.join("lairport.toml")).unwrap();
     assert!(settings.contains("name = \"Notes\"") && settings.contains("id = \"com.acme.notes\""), "{settings}");
+
+    // A file that can't say what they are stops init, instead of giving the app another ID.
+    for (broken, code) in [
+        (format!("{settings}\n<<<<<<< HEAD\n"), "lairport_toml::"),
+        (settings.replace("id = \"com.acme.notes\"", "id = 5"), "lairport_toml::invalid_type"),
+    ] {
+        std::fs::write(root.join("lairport.toml"), &broken).unwrap();
+        init_with(root, &["--force", "--name", "Notes"]).code(1).stderr(predicate::str::contains(code));
+        assert_eq!(std::fs::read_to_string(root.join("lairport.toml")).unwrap(), broken);
+        init_with(root, &["--force", "--name", "Notes", "--id", "com.acme.notes", "--url", "https://notes.acme.com"])
+            .success();
+    }
 }
 
 #[test]
@@ -10853,16 +10865,103 @@ fn init_finishes_a_partial_run() {
     init_with(root, &["--starter-kit=native"]).success();
     assert!(root.join("resources/js/pages/auth/Login.tsx").exists());
     assert!(std::fs::read(root.join("lairport.toml")).unwrap() == settings);
+}
 
-    // Another tool's apps/native is not a partial run.
+#[test]
+fn init_leaves_an_apps_native_it_did_not_make() {
+    let manifest = |package: &str| {
+        format!("[package]\nname = \"{package}\"\nversion = \"1.0.0\"\n\n[lib]\nname = \"{package}_lib\"\n")
+    };
+    let (desktop, native) = (manifest("acme-desktop"), manifest("native"));
+    let (conf, build) = ("{ \"identifier\": \"com.mine.app\" }\n", "fn main() {\n    tauri_build::build()\n}\n");
+    for files in [
+        // Another tool's, a crate, and the two shapes `create-tauri-app native` can leave.
+        &[("package.json", "{}")][..],
+        &[("Cargo.toml", desktop.as_str())],
+        &[("Cargo.toml", &native), ("tauri.conf.json", conf), ("build.rs", build)],
+        &[("Cargo.toml", &native), ("tauri.conf.json", conf)],
+    ] {
+        let app = laravel_app();
+        let root = app.path();
+        std::fs::create_dir_all(root.join("apps/native")).unwrap();
+        for (name, text) in files {
+            std::fs::write(root.join("apps/native").join(name), text).unwrap();
+        }
+        let before = snapshot(root, &["."]);
+        init_with(root, &[])
+            .code(1)
+            .stderr(predicate::str::contains("init::already_initialized"))
+            .stderr(predicate::str::contains("move apps/native to another folder"));
+        assert!(snapshot(root, &["."]) == before);
+    }
+
+    // --force counts the files that sync would write over, too.
     let app = laravel_app();
-    std::fs::create_dir_all(app.path().join("apps/native")).unwrap();
-    std::fs::write(app.path().join("apps/native/package.json"), "{}").unwrap();
-    init_with(app.path(), &[])
+    let root = app.path();
+    commit_all(root);
+    std::fs::create_dir_all(root.join("apps/native")).unwrap();
+    for (name, text) in [("tauri.conf.json", conf), ("build.rs", build)] {
+        std::fs::write(root.join("apps/native").join(name), text).unwrap();
+    }
+    init_with(root, &["--force", "--dry-run"])
+        .success()
+        .stderr(predicate::str::contains("replace apps/native/tauri.conf.json"))
+        .stderr(predicate::str::contains("replace apps/native/build.rs"));
+    init_with(root, &["--force"])
         .code(1)
-        .stderr(predicate::str::contains("init::already_initialized"))
-        .stderr(predicate::str::contains("move apps/native to another folder"));
-    assert!(!app.path().join("lairport.toml").exists());
+        .stderr(predicate::str::contains("init::uncommitted_changes"))
+        .stderr(predicate::str::contains("apps/native/build.rs").and(predicate::str::contains("tauri.conf.json")));
+    assert_eq!(std::fs::read_to_string(root.join("apps/native/tauri.conf.json")).unwrap(), conf);
+    commit_all(root);
+    init_with(root, &["--force"]).success().stderr(predicate::str::contains("apps/native/tauri.conf.json"));
+}
+
+#[test]
+fn init_starter_kit_never_replaces_files_git_does_not_have() {
+    let button = "resources/js/components/ui/button.tsx";
+    let write = |root: &Path, path: &str| {
+        std::fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+        std::fs::write(root.join(path), "// Mine.\n").unwrap();
+    };
+    let kit = ["--starter-kit=hybrid"];
+
+    // In a repository that has the app, every untracked file counts.
+    let app = laravel_app();
+    let root = app.path();
+    commit_all(root);
+    for path in [button, "tests/auth.rs", "src/models/user.rs"] {
+        write(root, path);
+    }
+    let before = snapshot(root, &["."]);
+    init_with(root, &kit)
+        .code(1)
+        .stderr(predicate::str::contains("init::uncommitted_changes"))
+        .stderr(predicate::str::contains(format!("{button}, src/models/user.rs, tests/auth.rs")));
+    assert!(snapshot(root, &["."]) == before);
+    commit_all(root);
+    init_with(root, &kit).success().stderr(predicate::str::contains(button));
+
+    // Without Git, and in a larger repository without the app, only the files of a new app go.
+    let larger = tempfile::tempdir().unwrap();
+    std::fs::write(larger.path().join("README.md"), "").unwrap();
+    commit_all(larger.path());
+    let app = laravel_app();
+    let inside = larger.path().join("app");
+    std::fs::create_dir(&inside).unwrap();
+    for (path, contents) in snapshot(app.path(), &["."]) {
+        let path = inside.join(path.strip_prefix(app.path()).unwrap());
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, contents).unwrap();
+    }
+    for root in [app.path(), &inside] {
+        write(root, "src/models/user.rs");
+        write(root, button);
+        init_with(root, &kit)
+            .code(1)
+            .stderr(predicate::str::contains(format!("init would replace uncommitted work in {button}\n")));
+        std::fs::remove_file(root.join(button)).unwrap();
+        init_with(root, &kit).success().stderr(predicate::str::contains("Replaced src/models/user.rs."));
+    }
 }
 
 #[test]
@@ -12242,6 +12341,21 @@ fn install_updater_never_replaces_a_key() {
     std::fs::write(&toml, format!("{without_key}\n[updater]\npublic_key = \"theirs\"\n")).unwrap();
     install(&[]).success().stderr(predicate::str::contains("isn't on this machine"));
     assert!(!key.exists() && read(&toml).contains("\"theirs\""));
+}
+
+#[test]
+fn install_updater_reports_an_updater_that_is_no_table() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let toml = root.join("lairport.toml");
+    let settings = std::fs::read_to_string(&toml).unwrap();
+    std::fs::write(&toml, format!("updater = true\n{settings}")).unwrap();
+    cli(root)
+        .args(["install", "updater"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("lairport_toml::invalid_type"));
 }
 
 #[cfg(unix)]

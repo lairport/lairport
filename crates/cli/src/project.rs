@@ -656,6 +656,14 @@ impl Project {
         })
     }
 
+    /// Whether the last Git commit has files of this app. A new app has none, also inside a larger
+    /// repository.
+    pub fn has_a_commit(&self) -> bool {
+        let mut command = std::process::Command::new("git");
+        command.args(["ls-tree", "--name-only", "HEAD"]).current_dir(&self.root);
+        command.output().is_ok_and(|out| out.status.success() && !out.stdout.is_empty())
+    }
+
     /// The variables in `.env`, or none when it does not exist.
     pub fn env(&self) -> HashMap<String, String> {
         dotenvy::from_path_iter(self.path(".env")).map(|vars| vars.filter_map(Result::ok).collect()).unwrap_or_default()
