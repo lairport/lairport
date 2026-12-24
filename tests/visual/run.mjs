@@ -319,6 +319,14 @@ const platforms = {
         stop() {
             simctl('terminate', simulator, appId);
         },
+        // iPadOS doesn't let an app that runs beside others lock its orientation, so the iPad turns
+        // as a person turns it: from the Device menu of Simulator, which opens on this simulator.
+        turn(orientation) {
+            run('open', ['-a', 'Simulator', '--args', '-CurrentDeviceUDID', simulator]);
+            const item = orientation === 'landscape' ? 'Rotate Left' : 'Rotate Right';
+            const menu = `tell application "System Events" to tell process "Simulator" to click menu item "${item}" of menu "Device" of menu bar 1`;
+            run('osascript', ['-e', 'tell application "Simulator" to activate', '-e', 'delay 2', '-e', menu]);
+        },
         // iOS closes the app to install over it.
         installOver() {
             run('xcrun', ['simctl', 'install', simulator, args.bundle]);
@@ -681,9 +689,13 @@ try {
             await sleep(2500);
             return;
         }
-        if (step.rotate) {
+        if (step.rotate && platform === 'ios-ipad') {
+            device.turn(step.rotate);
+        } else if (step.rotate) {
             const reply = await command({ type: 'invoke', command: 'plugin:lairport|lock_orientation', args: { orientation: step.rotate } });
             if (!reply?.ok) check(step.label ?? `Turn the app to ${step.rotate}`, false, 'the app to turn', reply?.message ?? 'no reply');
+        }
+        if (step.rotate) {
             // The turn has an animation.
             await sleep(2500);
             if (step.screen) await screen(step, landed);
