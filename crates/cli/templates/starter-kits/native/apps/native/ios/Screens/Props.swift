@@ -25,6 +25,31 @@ struct VerifyEmailProps: Decodable {
     let status: String?
 }
 
+/// The props of the dashboard: the user's last notes, by title.
+struct DashboardProps: Decodable {
+    let auth: Auth
+    let notes: [NoteTitle]
+    let status: String?
+}
+
+/// The props of the list of notes. Its rows are an `inertia::scroll` prop, so more can load.
+struct NotesProps: Decodable {
+    let search: String?
+    let notes: NotePage
+    let status: String?
+}
+
+/// The props of the page that shows one note.
+struct NoteProps: Decodable {
+    let note: Note
+    let status: String?
+}
+
+/// The props of the form for a note: the one to change, or nil for a new one.
+struct NoteFormProps: Decodable {
+    let note: Note?
+}
+
 struct Auth: Decodable {
     let user: User
 }
@@ -33,4 +58,19 @@ struct User: Decodable {
     let name: String
     let email: String
     let email_verified_at: String?
+}
+
+struct Note: Decodable, Identifiable {
+    let id: Int
+    let title: String
+    let body: String
+}
+
+struct NoteTitle: Decodable, Identifiable {
+    let id: Int
+    let title: String
+}
+
+struct NotePage: Decodable {
+    let data: [Note]
 }

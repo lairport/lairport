@@ -2,21 +2,23 @@ import SwiftUI
 
 // The parts your screens are made of. Change them here to change every screen.
 
-/// A screen's title, with a line of text under it when you give one. Use it as the `header` of the
-/// first section. VoiceOver users jump from one heading to the next.
+/// A screen's title, or a section's, with a line of text under it when you give one. Use it as the
+/// `header` of a section. VoiceOver users jump from one heading to the next.
 struct Heading: View {
     private let text: String
     private let detail: String?
+    private let font: Font
 
-    init(_ text: String, _ detail: String? = nil) {
+    init(_ text: String, _ detail: String? = nil, font: Font = .title2.bold()) {
         self.text = text
         self.detail = detail
+        self.font = font
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(text)
-                .font(.title2.bold())
+                .font(font)
                 .foregroundColor(.primary)
                 .accessibilityAddTraits(.isHeader)
             if let detail = detail {
@@ -33,7 +35,8 @@ struct Heading: View {
 /// A text field for one field of a form, with its validation error from the last form sent. The
 /// content type picks the keyboard, hides a password, and lets a password manager fill the field in.
 /// The keyboard's Next key moves to the field that `next` names. Without `next`, the key is Done, and
-/// runs `onDone`, which sends the form.
+/// runs `onDone`, which sends the form. A field with `multiline` is taller, and the key starts a new
+/// line there.
 struct FormField: View {
     @ObservedObject private var navigator: NativeNavigator
     private let field: String
@@ -42,12 +45,13 @@ struct FormField: View {
     private let contentType: UITextContentType?
     private let focus: FocusState<String?>.Binding
     private let next: String?
+    private let multiline: Bool
     private let onDone: () -> Void
 
     init(
         _ navigator: NativeNavigator, _ field: String, _ label: String, _ value: Binding<String>,
         _ contentType: UITextContentType?, _ focus: FocusState<String?>.Binding, next: String? = nil,
-        onDone: @escaping () -> Void = {}
+        multiline: Bool = false, onDone: @escaping () -> Void = {}
     ) {
         self.navigator = navigator
         self.field = field
@@ -56,6 +60,7 @@ struct FormField: View {
         self.contentType = contentType
         self.focus = focus
         self.next = next
+        self.multiline = multiline
         self.onDone = onDone
     }
 
@@ -67,7 +72,7 @@ struct FormField: View {
             input
                 .textContentType(contentType)
                 .focused(focus, equals: field)
-                .submitLabel(next == nil ? .done : .next)
+                .submitLabel(multiline ? .return : next == nil ? .done : .next)
                 .onSubmit {
                     focus.wrappedValue = next
                     if next == nil { onDone() }
@@ -94,6 +99,11 @@ struct FormField: View {
                 .keyboardType(.emailAddress)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
+        } else if multiline {
+            TextEditor(text: $value)
+                .frame(minHeight: 132)
+                // Its text starts 5 points in, and the label's does not.
+                .padding(.horizontal, -5)
         } else {
             TextField("", text: $value)
         }

@@ -18,8 +18,11 @@ struct VerifyEmailScreen: View {
             }
 
             Section {
-                Button("Log out") { navigator.post("/logout") }
-                    .disabled(navigator.processing)
+                Button("Log out") {
+                    navigator.forgetPages()
+                    navigator.post("/logout")
+                }
+                .disabled(navigator.processing)
             }
         }
     }
