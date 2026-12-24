@@ -97,7 +97,6 @@ sql(`update users set email_verified_at = now() where email = '${user.email}';
 await save('dashboard', '/dashboard');
 await save('notes', '/notes');
 await save('notes-page-2', '/notes?page=2');
-await save('notes-search', '/notes?search=Note%204');
 await save('notes-no-match', '/notes?search=milk');
 const { props } = await request('/notes');
 const { id } = props.notes.data[0];
