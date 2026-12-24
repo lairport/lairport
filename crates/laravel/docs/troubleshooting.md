@@ -372,6 +372,14 @@ On an Android phone connected over USB, `dev android` loads the app from `127.0.
 
 On Android 11 and later, a file input with `capture` opens the photo picker unless the app declares the camera intents. Make sure `lairport.toml` has a `camera` entry in its `permissions` section, then run `lairport sync`, which declares them, and build the app again.
 
+## A Download Link Does Nothing on a Phone
+
+A link to a file, such as an "Export CSV" button, saves the file in a browser and in the desktop app. In the phone app, the tap does nothing. Call `native.files.download` from the link instead, as [Links to a File](/files/#links-to-a-file) shows.
+
+## A Sign-In Popup Never Finishes
+
+In the phone app, `window.open` and a link with `target="_blank"` open the page in the same view, and Back returns to yours. The new page has no `window.opener`, so a popup that answers your page with `postMessage` waits forever. Use a sign-in that redirects back to your site, as Socialite does, or the native sheets of [Social Sign-In](/social-sign-in/).
+
 ## Pages Can't Call Your Commands
 
 If `native.invoke` fails because Tauri refuses the command, the command isn't in your app's permissions. Check that it's in a `tauri::generate_handler![...]` call under `apps/native/src`, then run `lairport sync`. The command then appears in `permissions/app-commands.toml`, and you can rebuild the app.

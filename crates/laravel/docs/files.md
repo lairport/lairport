@@ -56,6 +56,32 @@ const files = await native.files.list();
 const isHere = files.some((file) => file.name === 'episode-12.mp3');
 ```
 
+### Links to a File
+
+In a browser and in the desktop app, a link to a route that answers with laravel-rust's `Download` saves the file. In the phone app it doesn't: on Android the tap does nothing, and the page stays as it is. So give an export button a handler that calls `native.files.download` in the phone app:
+
+```tsx title="resources/js/pages/Posts/Index.tsx"
+import { native } from '@lairport/core';
+
+export default function Index({ export_url }: { export_url: string }) {
+    const save = async (event: React.MouseEvent) => {
+        if (!native.isMobile()) {
+            return;
+        }
+
+        event.preventDefault();
+
+        const file = await native.files.download(export_url);
+
+        native.toast(`Saved ${file.name}.`);
+    };
+
+    return <a href={export_url} onClick={save}>Export CSV</a>;
+}
+```
+
+The route needs a signed URL, as [Downloading Your Own Routes](#downloading-your-own-routes) explains.
+
 ### Naming the File
 
 The file is named after the last part of its URL, such as `episode-12.mp3`. If you would like another name, you may provide the `name` option, which can be up to 240 bytes long.
