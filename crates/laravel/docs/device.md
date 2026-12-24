@@ -91,15 +91,27 @@ The [Updating Installed Apps](/updating-installed-apps/#checking-for-a-feature) 
 
 ## Opening Your App's Settings
 
-Once your user turns down a permission, such as the camera, the phone won't ask them again. Thankfully, `native.device.openSettings` opens your app's own page in the phone's Settings, where they can turn it back on:
+Once your user turns down a permission, such as the camera, iOS won't ask them again, and Android stops after they say no twice. Thankfully, `native.device.openSettings` opens your app's own page in the phone's Settings, where they can turn it back on. The camera throws a `CameraError` with the code `permissionDenied` when your user doesn't allow it, and resolves `null` when they only cancel, so you ask just the right people:
 
 ```js
-const photo = await native.camera.takePhoto();
+import { CameraError, native } from '@lairport/core';
 
-if (photo === null && (await native.dialog.confirm('Allow the camera in Settings to take a photo.', { okLabel: 'Open Settings' }))) {
-    await native.device.openSettings();
+try {
+    const photo = await native.camera.takePhoto();
+
+    if (photo) form.setData('photo', photo);
+} catch (error) {
+    if (!(error instanceof CameraError) || error.code !== 'permissionDenied') {
+        throw error;
+    }
+
+    if (await native.dialog.confirm('Allow the camera in Settings to take a photo.', { okLabel: 'Open Settings' })) {
+        await native.device.openSettings();
+    }
 }
 ```
+
+In an app built before Lairport 0.14, the camera resolves `null` in both cases. [Handling Errors](/camera/#handling-errors) lists the camera's other codes.
 
 ## Running in a Browser and on the Desktop
 

@@ -24,7 +24,7 @@ The next time you run `lairport sync`, or `dev` or `build`, the plugin is added 
 
 ## Taking a Photo
 
-The `takePhoto` method opens the camera. It resolves the photo as a `File`, or `null` when your user cancels or doesn't allow the camera. Since the result is a `File`, it goes straight into an Inertia form:
+The `takePhoto` method opens the camera. It resolves the photo as a `File`, or `null` when your user cancels. When they don't allow the camera, it throws a `CameraError`, as [Handling Errors](#handling-errors) explains. Since the result is a `File`, it goes straight into an Inertia form:
 
 ```tsx title="resources/js/pages/Receipts/Create.tsx"
 import { useForm } from '@inertiajs/react';
@@ -34,7 +34,9 @@ export default function Create() {
     const form = useForm<{ merchant: string; photo: File | null }>({ merchant: '', photo: null });
 
     async function takePhoto() {
-        form.setData('photo', await native.camera.takePhoto({ maxSize: 2000 }));
+        const photo = await native.camera.takePhoto({ maxSize: 2000 });
+
+        if (photo) form.setData('photo', photo);
     }
 
     return (
@@ -74,7 +76,9 @@ pub async fn store(user: Authenticated<User>, Valid(form): Valid<StoreReceipt>) 
 }
 ```
 
-Phone cameras take large photos, often 4 to 12 MB. If you would like to upload a smaller one, you may pass the `maxSize` option, the longest side in pixels. The photo is scaled down and saved as a JPEG, turned the right way up, and without its location or other metadata. The `quality` option sets the JPEG quality, from `0` to `1`, and defaults to `0.8`. Without `maxSize`, the photo keeps its full size, and on Android it is the camera's own file, metadata and all.
+Phone cameras take large photos, often 4 to 12 MB. If you would like to upload a smaller one, you may pass the `maxSize` option, the longest side in pixels. The photo is scaled down and saved as a JPEG, turned the right way up, and without its location or other metadata. Without `maxSize`, the photo keeps its full size. On Android, it is then the camera's own file, with its metadata but [without its location](#keeping-the-location).
+
+The `quality` option sets the JPEG quality, from `0` to `1`, whenever the photo is saved as a new JPEG. It defaults to `0.8` with `maxSize`, and to `1` without it.
 
 If you would like the camera to open facing your user, as for a profile picture, you may pass `camera: 'front'`. iOS always honors it; on Android, it is a hint that most camera apps follow:
 
@@ -98,6 +102,87 @@ camera = "Record a video of the damage."
 microphone = "Record the sound with your video."
 ```
 
+### Uploading a Long Video
+
+A `File` holds the whole video in memory, so a long one can crash your page. For a video that goes into a form as a `File`, set a `maxDuration`. For anything longer, pass `as: 'path'`. The video then stays on the phone, and you get its `path`, `name`, `type`, and `size` instead.
+
+Pass the `path` to `native.files.upload`, which needs `transfer = true` under `[plugins]`. The app sends the file as the request's body, without a form or a session cookie, so it needs a temporary upload URL. [Uploading Files From the Device](/files/#uploading-files-from-the-device) shows the handler that makes one with `storage::temporary_upload_url`:
+
+```js
+const video = await native.camera.recordVideo({ as: 'path' });
+
+if (video) {
+    const { url, method, headers } = await fetch('/videos/upload-url').then((response) => response.json());
+
+    await native.files.upload(url, video.path, { method, headers, onProgress });
+}
+```
+
+The file is in your app's cache, and your app deletes it the next time it starts. The phone may delete it sooner when it is low on space. So upload it, or [save it to the photo library](#saving-to-the-photo-library), right away.
+
+The `takePhoto`, `gallery.pickOne`, and `gallery.pick` methods take `as: 'path'` too, which helps when your user picks many photos or a video.
+
+A browser, the desktop app, and apps built before Lairport 0.14 can't give a path, so there `as: 'path'` throws an `UnsupportedError` before the camera opens. If your page runs in those too, ask for a short `File` instead:
+
+```js
+if (native.supports('camera')) {
+    const video = await native.camera.recordVideo({ as: 'path' });
+
+    if (video) await native.files.upload(url, video.path, { method, headers, onProgress });
+} else {
+    const video = await native.camera.recordVideo({ maxDuration: 30 });
+
+    if (video) await native.files.upload('/videos', video, { field: 'video', onProgress });
+}
+```
+
+## Restoring a Photo After Android Closes Your App
+
+On Android, the camera is another app. A phone that is low on memory may close yours while your user takes the photo. When they come back, your app starts again and your page loads anew, so the `takePhoto` call is gone, and so is everything they typed.
+
+To get the photo back, call `native.camera.restored` when your page loads. It resolves the photo or video once, with the options you passed to `takePhoto`, and `null` when there is none. Keep a draft of the form's other fields in `localStorage`, and read it back at the same time:
+
+```tsx title="resources/js/pages/Receipts/Create.tsx"
+import { useForm } from '@inertiajs/react';
+import { native } from '@lairport/core';
+import { useEffect } from 'react';
+
+export default function Create() {
+    const form = useForm<{ merchant: string; photo: File | null }>({ merchant: '', photo: null });
+
+    useEffect(() => {
+        const merchant = localStorage.getItem('receipt.merchant');
+        if (merchant) form.setData('merchant', merchant);
+
+        native.camera.restored().then((photo) => {
+            if (photo) form.setData('photo', photo);
+        });
+    }, []);
+
+    async function takePhoto() {
+        localStorage.setItem('receipt.merchant', form.data.merchant);
+
+        const photo = await native.camera.takePhoto({ maxSize: 2000 });
+        if (photo) form.setData('photo', photo);
+    }
+
+    function save() {
+        form.post('/receipts', { onSuccess: () => localStorage.removeItem('receipt.merchant') });
+    }
+
+    return (
+        <form onSubmit={(event) => { event.preventDefault(); save(); }}>
+            <input value={form.data.merchant} onChange={(event) => form.setData('merchant', event.target.value)} />
+
+            <button type="button" onClick={takePhoto}>Take a photo</button>
+            <button disabled={form.processing}>Save receipt</button>
+        </form>
+    );
+}
+```
+
+The `as` option isn't remembered, so if your page records long videos, call `restored({ as: 'path' })`. On iOS, the camera opens inside your app, so `restored` always resolves `null`. It does the same in a browser, in the desktop app, and in apps built before Lairport 0.14, so you don't have to check first.
+
 ## Picking From the Photo Library
 
 The `gallery.pickOne` method opens the phone's photo library and resolves the photo your user picks, or `null` when they cancel:
@@ -114,7 +199,41 @@ const photos = await native.gallery.pick({ limit: 5, maxSize: 2000 });
 form.setData('photos', photos);
 ```
 
-By default, the library shows only photos. If you would like videos instead, pass `type: 'video'`, or `type: 'any'` for both. The `maxSize` and `quality` options scale photos down as `takePhoto` does, and leave videos as they are. On iOS, a HEIC photo always comes back as a JPEG, since browsers and most servers can't show HEIC.
+By default, the library shows only photos. If you would like videos instead, pass `type: 'video'`, or `type: 'any'` for both. The `maxSize` and `quality` options work on photos as they do in `takePhoto`, and leave videos as they are.
+
+### HEIC Photos
+
+A HEIC photo comes back as a JPEG on both phones, since most browsers and servers can't show HEIC. Without `maxSize`, it keeps its full size, at a `quality` of `1`.
+
+Android 8.1 and earlier can't read HEIC. There, the photo is refused, unless you pass `keepLocation: true`, which gives you the original HEIC file.
+
+### Keeping the Location
+
+Photos often record where they were taken. So that your app doesn't upload your user's home address by accident, photos from the camera and the photo library lose their location by default. The rest of a photo's metadata stays, unless the photo is saved as a new JPEG, which has none. If your app needs the location, such as for a site survey, you may pass `keepLocation: true`:
+
+```js
+const photo = await native.gallery.pickOne({ keepLocation: true });
+```
+
+The option has nothing to keep when the photo is saved as a new JPEG, as with `maxSize` or from HEIC, nor for a photo from `takePhoto` on iOS. Android's photo picker may also remove the location before your app gets the photo.
+
+A motion photo has a short video behind the picture, which can hold the location too. You get a JPEG of the picture without the video, unless you pass `keepLocation: true`.
+
+> **Caution**
+>
+> Videos keep their location, and so may photos that your users choose in a browser or in an app built before Lairport 0.14. If your server shows uploads to other people, remove the location there too.
+
+### Photos That Can't Be Read
+
+Sometimes one of the photos your user picks can't be read, such as a damaged file. The `pick` method then resolves the others. To tell your user which ones are missing, you may provide the `onFailed` option, which receives the `name` of each one, and a `message` that says why:
+
+```js
+const photos = await native.gallery.pick({
+    onFailed: (failed) => setNotice(failed.map(({ message }) => message).join(' ')),
+});
+```
+
+When none of them can be read, `pick` throws a `CameraError` with the code `unreadable` instead. The `pickOne` method does the same for its one photo.
 
 ## Saving to the Photo Library
 
@@ -129,7 +248,7 @@ if (saved) {
 }
 ```
 
-It resolves where the photo went, as `{ id, name }`: on Android, `id` is the photo's `content://` address, and on iOS, its identifier in the photo library. On Android, the photo goes in an album named after your app. If your user doesn't allow the photo library, `save` resolves `null`.
+It resolves where the photo went, as `{ id, name }`: on Android, `id` is the photo's `content://` address, and on iOS, its identifier in the photo library. On Android, the photo goes in an album named after your app. If your user doesn't allow the photo library, `save` throws a `CameraError` with the code `permissionDenied`.
 
 For a large video, you may save the file `native.files.download` wrote instead, by its `path`. The file goes straight from the app's folder to the library, without passing through your page. In a browser, `path` is `null`, because the browser keeps the file in its own downloads:
 
@@ -141,7 +260,11 @@ if (video.path) {
 }
 ```
 
-Only photos and videos may be saved, such as JPEG, PNG, HEIC, MP4, and MOV files. Anything else, such as a PDF, throws an error. A `Blob` has no name, so it is saved as `photo` or `video` with its type's extension.
+You may also pass what `as: 'path'` gave you, as in `native.gallery.save(video)`, which keeps the video's `name`.
+
+A path must be in one of your app's own folders: the documents folder, where `download` saves on a phone, or `lairport-files`, where the camera, the microphone, and `native.files.write` keep theirs. Any other path is refused with the code `unreadable`. [Which Files Your Pages Can Reach](/files/#which-files-your-pages-can-reach) describes each folder.
+
+You may save JPEG, PNG, GIF, WebP, HEIC, and AVIF photos, and MP4, MOV, M4V, 3GP, and WebM videos. The app looks at the file itself, not at its name, so a PDF named `photo.jpg` is refused with the code `unsupported`. So is an MP4 file that holds only sound, such as a voice recording. A `Blob` has no name, so it is saved as `photo` or `video` with its type's extension.
 
 On iOS, saving asks your user for permission to add to their photo library, which never shows your app their other photos. Tell them why in your `lairport.toml` file:
 
@@ -154,13 +277,68 @@ Android 10 and later need no permission at all. On Android 9 and earlier, the sa
 
 ## Running in a Browser
 
-Your pages keep working in a browser. There, each method opens the browser's file chooser instead, which on a phone's browser offers the camera too. The `save` method downloads the file to the browser's downloads instead, and resolves with an `id` of `null`. The files come back as your user chose them, without `maxSize` scaling. Browsers only open the file chooser in response to a tap, so call these methods from a button's click handler. The desktop app on macOS, Windows, and Linux works the same way.
+Your pages keep working in a browser. There, each method opens the browser's file chooser instead, which on a phone's browser offers the camera too. The `save` method downloads the file to the browser's downloads instead, and resolves with an `id` of `null`. The files come back as your user chose them, without `maxSize` scaling, and with any location they hold. The `as: 'path'` option throws an `UnsupportedError`. Browsers only open the file chooser in response to a tap, so call these methods from a button's click handler. The desktop app on macOS, Windows, and Linux works the same way.
 
 ## Handling Permissions
 
-The first time your app opens the camera, the phone asks your user to allow it, showing your `camera` permission's text on iOS. If they don't allow it, `takePhoto` and `recordVideo` resolve `null`, as if they cancelled. iOS doesn't ask a second time, and Android stops asking once your user has said no twice, so your page may tell them they can allow the camera in the phone's Settings app.
+The first time your app opens the camera, the phone asks your user to allow it, showing your `camera` permission's text on iOS. If they don't allow it, `takePhoto` and `recordVideo` throw a `CameraError` with the code `permissionDenied`. iOS doesn't ask a second time, and Android stops asking once your user has said no twice. So offer to open your app's page in Settings, as [Opening Your App's Settings](/device/#opening-your-apps-settings) shows.
 
-If the `camera` permission is missing from your `lairport.toml` file, `takePhoto` throws an error that says which line to add. The same is true of `recordVideo` on iOS without the `microphone` permission, and of `gallery.save` without the `save_photos` permission, on iOS and on Android 9 and earlier. The camera and the photo library open one at a time, so a second call while one is open, such as from a double tap, throws an error too.
+You don't have to ask before you open the camera. But if you would like to explain first why your app needs it, `native.camera.checkPermissions` tells you whether your user allows it, without asking them. The `requestPermissions` method asks without opening the camera. Both resolve `{ camera }`, which is `'granted'`, `'denied'`, or `'prompt'`:
+
+```js
+let { camera } = await native.camera.checkPermissions();
+
+if (camera !== 'granted') {
+    ({ camera } = await native.camera.requestPermissions());
+}
+
+if (camera === 'denied') {
+    setNotice('Allow the camera in Settings to take photos.');
+}
+```
+
+Ask even when `checkPermissions` gives `'denied'`, because Android may still show its question. When it doesn't, `requestPermissions` gives `'denied'` again. In a browser and the desktop app, both always give `'prompt'`. In an app built before Lairport 0.14, both throw an `UnsupportedError`.
+
+Ask for one permission at a time. While Android shows another question, such as the microphone's, it doesn't show the camera's, and `takePhoto` throws `permissionDenied` though your user was never asked. Wait for the first answer before you ask again.
+
+## Handling Errors
+
+The camera and the photo library resolve `null`, or an empty array from `pick`, only when your user cancels. Every refusal throws a `CameraError`, whose `code` says why and whose `message` is a sentence for you to read or log:
+
+```js
+import { CameraError, native } from '@lairport/core';
+
+try {
+    const photo = await native.camera.takePhoto({ maxSize: 2000 });
+
+    if (photo) form.setData('photo', photo);
+} catch (error) {
+    if (!(error instanceof CameraError) || error.code !== 'permissionDenied') {
+        throw error;
+    }
+
+    setNotice('Allow the camera in Settings to take a photo.');
+}
+```
+
+The `code` is one of these:
+
+| Code | Meaning |
+| --- | --- |
+| `busy` | The camera, the photo library, or another plugin's screen is already open, such as after a double tap. |
+| `closed` | Your app's screen closed while the camera or the photo library was open. |
+| `invalidOption` | An option is out of range: `maxSize`, `limit`, and `maxDuration` must be at least `1`, and `quality` from `0` to `1`. |
+| `noReason` | Your `lairport.toml` file lacks a reason under `[permissions]`. The `message` says which line to add: `camera`, `microphone` to record a video on iOS, or `save_photos` to save on iOS and on Android 9 and earlier. |
+| `permissionDenied` | Your user doesn't allow the camera, or saving to the photo library. |
+| `unavailable` | The phone has no camera, or the camera or the photo library failed. |
+| `unreadable` | The photo or video can't be read, or its path is outside your app's own folders. |
+| `unsupported` | `gallery.save` got a file that is neither a photo nor a video. |
+
+If the app lacks the `camera` plugin, each call but `restored` throws an `UnsupportedError` instead.
+
+> **Note**
+>
+> Your new pages also run in the apps your users installed earlier. There, `takePhoto`, `recordVideo`, and `gallery.save` still resolve `null` when your user doesn't allow them, and other refusals are a `NativeError` without these codes. One photo that can't be read fails the whole `pick`, and `keepLocation` and `onFailed` are ignored.
 
 ## Next Steps
 

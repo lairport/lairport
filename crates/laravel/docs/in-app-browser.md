@@ -41,6 +41,35 @@ The browser opens `http` and `https` pages only. Pages in your own Laravel Rust 
 
 Use the in-app browser to read, not to sign in: it can't hand a session back to your app. To sign your users in with a provider, read [Choosing How People Sign In](/auth-and-security/#choosing-how-people-sign-in).
 
+## Handling Errors
+
+When the page can't open, `native.browser.open` throws a `BrowserError`. Its `code` says why:
+
+| Code | Meaning |
+| --- | --- |
+| `busy` | A page, or another plugin's screen, is already open, such as after a double tap. |
+| `closed` | Your app's screen closed while the page was open. |
+| `notAllowed` | The address isn't an `http` or `https` page, or an option has a value the browser can't use. |
+| `unavailable` | The phone can't open the in-app browser. |
+
+If the page is one your user must read, you may open it in their own browser instead, outside your app:
+
+```js
+import { BrowserError, native } from '@lairport/core';
+
+try {
+    await native.browser.open('https://acme.com/terms');
+} catch (error) {
+    if (!(error instanceof BrowserError) || error.code !== 'unavailable') {
+        throw error;
+    }
+
+    await native.opener.open('https://acme.com/terms');
+}
+```
+
+In an app built before Lairport 0.14, the plugin's own refusals are a `NativeError` without these codes.
+
 ## Running in a Browser and on the Desktop
 
 Your pages keep working outside the phone. In a browser, `native.browser.open` opens the page in a new tab, and in the desktop app it opens it in your user's default browser. In both, it resolves straight away.
