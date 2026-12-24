@@ -94,6 +94,9 @@ fn cloud(project: &Project, config: &Config, args: &BuildArgs) -> Result<u8> {
     }
     let built = if local(profile.as_deref()) { project.config_with(profile.as_deref())? } else { built };
     refuse_development_for_stores(&built, store)?;
+    if store {
+        sync::show_config_warnings(project, &built);
+    }
     if built.server.connect.is_none() && local(profile.as_deref()) {
         let key = server_key(project, profile.as_deref())?;
         check_local_server(project, &built, &key, args.platform, store)?;
@@ -447,6 +450,9 @@ pub fn run(cwd: &Path, args: BuildArgs) -> Result<u8> {
         return cloud(&project, &config, &args);
     }
     let build = tauri_build(&project, &config, &args)?;
+    if args.release || args.aab {
+        sync::show_config_warnings(&project, &config);
+    }
 
     if args.dry_run {
         let mut steps = native::steps(&project, &config, args.platform);

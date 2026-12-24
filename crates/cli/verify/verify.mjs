@@ -1,5 +1,6 @@
 // `lairport verify`: opens the app, visits its pages, and checks and screenshots each one. The CLI
-// writes this file and driver.js next to each other and runs `node verify.mjs <settings.json>`.
+// writes this file, navigation.mjs, and driver.js next to each other and runs
+// `node verify.mjs <settings.json>`.
 // It reports progress as JSON lines on stdout and writes results.json to the output folder.
 //
 // The app loads its pages through a small proxy that adds driver.js to every page, as the
@@ -10,6 +11,7 @@ import { createWriteStream, existsSync, readFileSync, rmSync, writeFileSync } fr
 import http from 'node:http';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parameters, readRules, ruleFor, segments, tabOf } from './navigation.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const settings = JSON.parse(readFileSync(process.argv[2], 'utf8'));
@@ -214,52 +216,29 @@ async function devtools(url) {
 // and the page's rules keep it, the tab bar on pages under a tab, and the navigation bar. The
 // page gets the height left between them, as it does in the app.
 const PHONE = { width: 390, height: 844, statusBar: 24, header: 56, tabBar: 80, navigationBar: 24 };
+// The desktop app has no header or tab bar to lay out.
+const rules = target === 'desktop' ? [] : readRules(settings.rules, (pattern) =>
+    problem('warn', `verify can't read the rule pattern \`${pattern}\`, so it checks pages as if it matches none of them. Write it with syntax that JavaScript has too.`));
 function layout(path) {
     const native = settings.nativeChrome;
-    const rule = {};
-    for (const { patterns, properties } of settings.rules) {
-        const matches = patterns.some((pattern) => {
-            try {
-                return new RegExp(pattern).test(path);
-            } catch {
-                return false;
-            }
-        });
-        if (matches) Object.assign(rule, properties);
-    }
+    const rule = ruleFor(rules, path);
     const modal = rule.presentation === 'modal';
-    // The tab whose path is the longest prefix of the page's, as the app picks it.
-    const tab = native.tabs
-        .map((tab, index) => ({ ...tab, index }))
-        .filter((tab) => parameters(tab.path, path))
-        .sort((a, b) => b.path.length - a.path.length)[0];
+    const tab = tabOf(native.tabs.map((tab) => tab.path), path);
     const header = native.header && rule.header !== false;
-    const tabBar = Boolean(tab) && !modal;
+    const tabBar = tab !== null && !modal;
     const height = PHONE.height - PHONE.statusBar - PHONE.navigationBar - (header ? PHONE.header : 0) - (tabBar ? PHONE.tabBar : 0);
-    const root = path === settings.startPath || native.tabs.some((other) => parameters(other.path, path) && segments(other.path).length === segments(path).length);
-    return { key: `${header}-${tabBar}`, header, tabBar, tab: tab?.index ?? null, modal, back: !root, height };
-}
-
-const segments = (path) => path.split('/').filter(Boolean);
-
-// The values a tab's path takes from a page under it, such as { household: 'sunny-house' } for
-// /{household}/lists and /sunny-house/lists/7, or null when the page isn't under it, as the app
-// matches them.
-function parameters(pattern, path) {
-    const [want, have] = [segments(pattern), segments(path)];
-    if (want.length > have.length) return null;
-    const values = {};
-    for (const [index, part] of want.entries()) {
-        const name = /^\{(\w+)\}$/.exec(part)?.[1];
-        if (name) values[name] = have[index];
-        else if (part !== have[index]) return null;
-    }
-    return values;
+    const root = path === settings.startPath || (tab !== null && segments(native.tabs[tab].path).length === segments(path).length);
+    return { key: `${header}-${tabBar}`, header, tabBar, tab, modal, back: !root, height };
 }
 
 // Route parameters from the pages visited so far, which fill tab paths such as /{household}/lists.
 const routeValues = {};
-const learn = (path) => (settings.nativeChrome?.tabs ?? []).forEach((tab) => Object.assign(routeValues, parameters(tab.path, path ?? '') ?? {}));
+// Only the page's own tab counts, as in the app: /settings is no {household}.
+function learn(path) {
+    const tabs = (settings.nativeChrome?.tabs ?? []).map((tab) => tab.path);
+    const tab = path ? tabOf(tabs, path) : null;
+    if (tab !== null) Object.assign(routeValues, parameters(tabs[tab], path));
+}
 const filled = (path) => path.replace(/\{(\w+)\}/g, (match, name) => routeValues[name] ?? match);
 
 const hex = (color) => [1, 3, 5].map((at) => parseInt(color.slice(at, at + 2), 16));

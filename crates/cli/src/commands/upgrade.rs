@@ -904,9 +904,6 @@ pub fn run(cwd: &Path, args: UpgradeArgs) -> Result<u8> {
         let mut plan = native_files(&project)?;
         // `sync` would ask for this very command.
         plan.moved_from = None;
-        for warning in &plan.warnings {
-            ui::warn(warning);
-        }
         sync::write(&plan)?;
         skill::remove_old_files(&project);
         ui::data("files", plan.files(&project));

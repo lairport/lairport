@@ -1,6 +1,6 @@
 //! `lairport verify`: opens the app, visits its pages, and checks and screenshots each one, so a
 //! coding agent can see its work end to end. The runner is a Node script that ships in the CLI
-//! (`verify/verify.mjs` and `verify/driver.js`), the same driver the screenshot check in
+//! (the files in `verify`), the same driver the screenshot check in
 //! tests/visual uses.
 
 use std::path::{Path, PathBuf};
@@ -20,6 +20,7 @@ use crate::tauri::PackageManager;
 use crate::{Platform, VerifyArgs, android, ios, signals, ui};
 
 const RUNNER: &str = include_str!("../../verify/verify.mjs");
+const NAVIGATION: &str = include_str!("../../verify/navigation.mjs");
 const DRIVER: &str = include_str!("../../verify/driver.js");
 
 /// Where the screenshots go without `--output`.
@@ -68,8 +69,8 @@ pub fn run(cwd: &Path, args: VerifyArgs) -> Result<u8> {
     let project = Project::find(cwd)?;
     let config = project.config()?;
     let plan = sync::plan(&project, &config, None)?;
+    sync::write(&plan)?;
     if !plan.is_empty() {
-        sync::write(&plan)?;
         ui::success(plan.updated(&project));
     }
     let runner = project.path("target/lairport/verify-runner");
@@ -120,7 +121,7 @@ pub fn run(cwd: &Path, args: VerifyArgs) -> Result<u8> {
     std::fs::write(&marker, "`lairport verify` wrote this folder, and its next run replaces it.\n")
         .map_err(cannot_write(&marker))?;
     std::fs::create_dir_all(&runner).map_err(cannot_write(&runner))?;
-    for (name, contents) in [("verify.mjs", RUNNER), ("driver.js", DRIVER)] {
+    for (name, contents) in [("verify.mjs", RUNNER), ("navigation.mjs", NAVIGATION), ("driver.js", DRIVER)] {
         let file = runner.join(name);
         std::fs::write(&file, contents).map_err(cannot_write(&file))?;
     }

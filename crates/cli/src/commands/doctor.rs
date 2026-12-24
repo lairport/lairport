@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use lairport_config::{Config, ConfigError, Presentation, Rule};
+use lairport_config::{Config, ConfigError, NativeScreens, Presentation, Rule};
 use miette::{Result, miette};
 use semver::Version;
 use serde::{Deserialize, Serialize};
@@ -1486,6 +1486,9 @@ fn release_checks(project: &Project, config: &Config, platform: Option<Platform>
     if checks[0].status == Status::Ok {
         checks.extend(live_server_checks(project, config, routes.as_deref()));
     }
+    // A phone without screens has a `Native screens` check, with a fix.
+    let with_screens = Config { native_screens: NativeScreens { ios: true, android: true }, ..config.clone() };
+    checks.extend(sync::config_warnings(project, &with_screens).into_iter().map(|(key, why)| Check::warn(G, key, why)));
 
     if platform.is_none_or(|p| p == Platform::Android) {
         match crate::commands::build::check_upload_key(config) {
@@ -1539,6 +1542,15 @@ fn release_checks(project: &Project, config: &Config, platform: Option<Platform>
             },
         }
         checks.extend(app_link_checks(config));
+        if config.android.photo_library {
+            checks.push(
+                Check::warn(G, "android.photo_library", "Google Play asks you to declare why the app reads every photo")
+                    .hint(format!(
+                        "fill in the photo and video permissions form in Play Console under App content, or remove the key from {} if people only pick photos, which needs no permission",
+                        project.config_file()
+                    )),
+            );
+        }
     }
 
     if platform.is_none_or(|p| p == Platform::Ios) {

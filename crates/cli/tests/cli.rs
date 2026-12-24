@@ -844,13 +844,138 @@ fn sync_tells_pages_which_commands_the_app_has() {
         "        .invoke_handler(tauri::generate_handler![greet, #[cfg(desktop)] open_window, wipe])\n        .run(";
     std::fs::write(&lib, text.replacen("        .run(", handler, 1)).unwrap();
     cli(root).args(["sync", "--check"]).assert().code(1).stderr(predicate::str::contains("src/plugins.rs"));
-    cli(root).arg("sync").assert().success();
+    cli(root)
+        .arg("sync")
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("Pages can now call greet.").count(1))
+        .stderr(predicate::str::contains("Pages can now call open_window.").count(1))
+        .stderr(predicate::str::contains("Pages can now call").count(2));
+    let permission = std::fs::read_to_string(root.join("apps/native/permissions/app-commands.toml")).unwrap();
+    assert!(permission.contains(r#"commands.allow = ["greet", "open_window"]"#), "{permission}");
 
     let plugins = std::fs::read_to_string(root.join("apps/native/src/plugins.rs")).unwrap();
     let (_, list) = plugins.split_once("const COMMANDS: &[&str] = &[").unwrap();
     let (list, _) = list.split_once("];").unwrap();
     let list: Vec<&str> = list.split_whitespace().collect();
     assert_eq!(list, ["\"greet\",", "#[cfg(desktop)]", "\"open_window\","]);
+
+    // Only a command that pages could not call before is named.
+    let text = std::fs::read_to_string(&lib).unwrap();
+    std::fs::write(&lib, text.replacen("[greet, ", "[greet, export_csv, ", 1)).unwrap();
+    cli(root)
+        .arg("sync")
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("Pages can now call export_csv."))
+        .stderr(predicate::str::contains("Pages can now call").count(1));
+    cli(root)
+        .arg("sync")
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("Pages can now call").not())
+        .stderr(predicate::str::contains("blocks nothing").not());
+
+    // A name that is no command blocks nothing.
+    let text = std::fs::read_to_string(&toml).unwrap();
+    std::fs::write(&toml, text.replacen("[\"wipe\"]", "[\"wipe\", \"wype\"]", 1)).unwrap();
+    cli(root).args(["config", "check"]).assert().success().stderr(predicate::str::contains(
+        "`wype` in `server.blocked_commands` blocks nothing, because no `generate_handler!` in apps/native/src has it. Remove it, or use the name of a command the app has: `export_csv`, `greet`, `open_window`, `wipe`.",
+    ));
+}
+
+/// Replaces `from` in the app's `lairport.toml`.
+fn edit_config(root: &Path, from: &str, to: &str) {
+    let path = root.join("lairport.toml");
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.contains(from), "{text}");
+    std::fs::write(&path, text.replacen(from, to, 1)).unwrap();
+}
+
+#[test]
+fn a_store_build_of_a_preview_app_warns() {
+    const WARNING: &str = "`server.preview` lets this app open any server";
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let warns = |args: &[&str], times: usize| {
+        cli(root).args(args).assert().success().stderr(predicate::str::contains(WARNING).count(times));
+    };
+    let store = ["build", "android", "--aab", "--dry-run"];
+    warns(&store, 0);
+    warns(&["config", "check"], 0);
+
+    edit_config(root, "[server]\n", "[server]\npreview = true\n");
+    warns(&store, 1);
+    warns(&["config", "check"], 1);
+    warns(&["sync"], 1);
+    // One to install yourself opens other servers on purpose.
+    warns(&["build", "android", "--apk", "--dry-run"], 0);
+}
+
+#[test]
+fn contacts_warn_until_a_command_may_read_them() {
+    const WARNING: &str = "`permissions.contacts` asks for the user's contacts";
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    edit_config(root, "[server]\n", "[permissions]\ncontacts = \"Finds your friends.\"\n\n[server]\n");
+    cli(root).arg("sync").assert().success().stderr(predicate::str::contains(WARNING).count(1));
+
+    let lib = root.join("apps/native/src/lib.rs");
+    let text = std::fs::read_to_string(&lib).unwrap();
+    let handler = "        .invoke_handler(tauri::generate_handler![find_friends])\n        .run(";
+    std::fs::write(&lib, text.replacen("        .run(", handler, 1)).unwrap();
+    cli(root).arg("sync").assert().success().stderr(predicate::str::contains(WARNING).not());
+}
+
+#[test]
+fn sync_and_config_check_warn_about_tabs_and_patterns() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    edit_config(
+        root,
+        "[server]\n",
+        "[[tabs]]\ntitle = \"Team\"\npath = \"/{team}\"\nicon = \"home\"\n\n[[tabs]]\ntitle = \"You\"\npath = \"/{user}\"\nicon = \"user\"\n\n\
+         [[rules]]\npatterns = [\"^/a}$\"]\npresentation = \"native\"\n\n[server]\n",
+    );
+    for command in [&["sync"][..], &["config", "check"]] {
+        cli(root)
+            .args(command)
+            .assert()
+            .success()
+            .stderr(predicate::str::contains("`/{team}` and `/{user}` can both match one page.").count(1))
+            .stderr(predicate::str::contains("`^/a}$` is not a pattern every phone can read.").count(1))
+            .stderr(predicate::str::contains("The iOS app has no native screens").count(1));
+    }
+}
+
+#[test]
+fn doctor_release_shows_what_needs_attention() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    edit_config(
+        root,
+        "[server]\n",
+        "[android]\nphoto_library = true\n\n[[rules]]\npatterns = [\"^/a$\"]\npresentation = \"native\"\n\n[server]\npreview = true\n",
+    );
+    let names = |args: &[&str]| -> Vec<String> {
+        let output = without_internet(cli(root).args(["doctor", "--json"]).args(args)).output().unwrap();
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let checks = report["checks"].as_array().unwrap().iter().filter(|check| check["status"] == "warn");
+        checks.map(|check| check["name"].as_str().unwrap().to_owned()).collect()
+    };
+    let count = |names: &[String], name: &str| names.iter().filter(|found| *found == name).count();
+    let release = names(&["--release", "--platform", "android"]);
+    assert_eq!(count(&release, "server.preview"), 1, "{release:?}");
+    assert_eq!(count(&release, "android.photo_library"), 1, "{release:?}");
+    assert_eq!(count(&release, "Native screens"), 2, "{release:?}");
+    assert_eq!(count(&release, "rules[0].presentation"), 0, "`Native screens` says it: {release:?}");
+    let ios = names(&["--release", "--platform", "ios"]);
+    assert_eq!((count(&ios, "server.preview"), count(&ios, "android.photo_library")), (1, 0), "{ios:?}");
+    assert_eq!(count(&names(&["--platform", "android"]), "server.preview"), 0);
 }
 
 #[test]
@@ -3696,6 +3821,38 @@ fn verify_names_the_skill_it_updates() {
     assert_ne!(std::fs::read_to_string(root.join(SKILL)).unwrap(), "my rules");
 }
 
+#[test]
+fn verify_picks_the_tab_the_app_picks() {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR"));
+    // Prints the cases of the config crate's own test that verify gets wrong, and the bad patterns.
+    let script = r#"
+        import { readFileSync } from 'node:fs';
+        const { parameters, readRules, ruleFor, tabOf } = await import('./verify/navigation.mjs');
+        const cases = JSON.parse(readFileSync('../config/tests/tabs.json', 'utf8'));
+        const wrong = cases.flatMap(({ tabs, pages }) =>
+            Object.entries(pages).filter(([page, tab]) => tabOf(tabs, page) !== tab).map(([page]) => page));
+        const unreadable = [];
+        const rules = readRules([
+            { patterns: ['(?i)^/a', '^/settings'], properties: { header: false } },
+            { patterns: ['^/settings$'], properties: { presentation: 'modal' } },
+        ], (pattern) => unreadable.push(pattern));
+        const values = parameters('/{household}/lists', '/sunny-house/lists/7');
+        console.log(JSON.stringify([cases.length, wrong, unreadable, ruleFor(rules, '/settings'), ruleFor(rules, '/a'), values]));
+    "#;
+    let output = std::process::Command::new("node")
+        .args(["--input-type=module", "--eval", script])
+        .current_dir(folder)
+        .output()
+        .expect("node runs");
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let found: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_ne!(found[0], 0);
+    let rest = serde_json::json!([
+        [], ["(?i)^/a"], { "header": false, "presentation": "modal" }, {}, { "household": "sunny-house" }
+    ]);
+    assert_eq!(found.as_array().unwrap()[1..], rest.as_array().unwrap()[..]);
+}
+
 /// `lairport verify browser` with a login, where `node` and the other programs come from `bin`.
 #[cfg(unix)]
 fn verify_with_login(root: &Path, bin: &Path) -> Command {
@@ -4114,6 +4271,40 @@ fn git_status(root: &Path) -> String {
 
 #[cfg(unix)]
 const PUT_BACK: &str = "Put the native files back to lairport.toml's own values.";
+
+#[cfg(unix)]
+#[test]
+fn commands_that_sync_show_each_warning_once() {
+    const WARNING: &str = "Push notifications need your Firebase project's google-services.json";
+    // `init` syncs again for each plugin.
+    let app = laravel_app();
+    let root = app.path();
+    cli(root)
+        .args(["init", "--yes", "--no-install", "--id", "com.acme.app", "--url", "https://acme.com"])
+        .args(["--with", "push-notifications,camera"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains(WARNING).count(1));
+    let output = dev_until(
+        root,
+        cli(root).args(["dev", "--no-server", "--host", "127.0.0.1", "--port", "18437"]),
+        "Press Ctrl+C to stop.",
+    );
+    assert_eq!(output.matches(WARNING).count(), 1, "{output}");
+    cli(root).args(["install", "offline"]).assert().success().stderr(predicate::str::contains(WARNING).count(1));
+
+    // `build` syncs before and after it makes the native project.
+    let app = committed_app_with_a_tauri_that("true");
+    let root = app.path();
+    edit_config(root, "[plugins]\n", "[plugins]\npush-notifications = true\n");
+    edit_config(root, "[server]\n", "[permissions]\nnotifications = true\n\n[server]\n");
+    cli(root)
+        .args(["build", "android", "--aab"])
+        .env("ANDROID_HOME", root.join("sdk"))
+        .assert()
+        .success()
+        .stderr(predicate::str::contains(WARNING).count(1));
+}
 
 #[cfg(unix)]
 #[test]
@@ -5853,6 +6044,15 @@ fn android_meta_data_fills_in_variables_from_the_environment_and_env() {
     let doctor: serde_json::Value = serde_json::from_slice(&doctor).unwrap();
     let check = doctor["checks"].as_array().unwrap().iter().find(|check| check["name"] == "Android variables").unwrap();
     assert_eq!(check["status"], "warn", "{check}");
+    // `verify` syncs too, and stops after it at this folder.
+    std::fs::create_dir_all(root.join("docs/browser")).unwrap();
+    std::fs::write(root.join("docs/browser/keep.md"), "keep").unwrap();
+    cli(root)
+        .args(["verify", "browser", "--output", "docs"])
+        .env_remove("GOOGLE_MAPS_KEY")
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("uses `GOOGLE_MAPS_KEY`, which is not set.").count(1));
     cli(root)
         .args(["build", "android"])
         .env_remove("GOOGLE_MAPS_KEY")

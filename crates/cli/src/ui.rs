@@ -6,6 +6,7 @@
 //! With `--json`, every command prints one JSON document to stdout when it ends: `ok`, the
 //! command's own data from [`data`], every message it showed, and its next steps.
 
+use std::collections::BTreeSet;
 use std::fmt::Display;
 use std::io::{ErrorKind, IsTerminal, Write as _};
 use std::sync::Mutex;
@@ -146,6 +147,14 @@ pub fn step(message: impl Display) {
 
 pub fn warn(message: impl Display) {
     marked("warn", "▲", AnsiColors::Yellow, message);
+}
+
+/// A warning that shows once in a run, because `build` and `dev` work out the native files twice.
+pub fn warn_once(message: &str) {
+    static SHOWN: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+    if SHOWN.lock().expect("one thread prints").insert(message.to_owned()) {
+        warn(message);
+    }
 }
 
 pub fn error(message: impl Display) {

@@ -8,6 +8,7 @@ use serde_json::Value;
 use toml_edit::{Item, Table};
 
 use crate::ConfigCommand;
+use crate::commands::sync;
 use crate::project::Project;
 use crate::ui;
 
@@ -30,6 +31,7 @@ pub fn run(cwd: &Path, command: ConfigCommand) -> Result<u8> {
             for warning in config.material_icon_warnings() {
                 ui::warn(warning);
             }
+            sync::show_config_warnings(&project, &config);
             ui::data("config", &config);
             let mut plugins: Vec<&str> = config.enabled_plugins().iter().map(|plugin| plugin.key).collect();
             plugins.extend(config.plugins.custom.keys().map(String::as_str));
