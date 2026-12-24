@@ -2290,7 +2290,8 @@ mod tests {
     #[test]
     fn vite_denies_the_same_files_as_the_starter_kit() {
         let kit = concat!(env!("CARGO_MANIFEST_DIR"), "/../../starter-kit/vite.config.ts");
-        let kit = std::fs::read_to_string(kit).unwrap();
+        // Neither the published crate nor the public repository has the starter kit.
+        let Ok(kit) = std::fs::read_to_string(kit) else { return };
         let (_, list) = kit.split_once("deny: [").unwrap();
         let (list, _) = list.split_once(']').unwrap();
         let globs: Vec<&str> =
