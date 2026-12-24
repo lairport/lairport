@@ -284,11 +284,16 @@ export function iosDriver({ axe, sleep, log }) {
             must('key-combo', '--modifiers', '227', '--key', '4');
             must('key', '42');
             if (value) must('type', value);
-            await sleep(500);
-            // A screen behind this one can keep a field of the same name in the tree.
-            const held = nodes().filter((node) => node.AXUniqueId === name).map((node) => node.AXValue ?? '');
-            // A password field holds a dot for each character.
-            if (held.some((text) => text === value || (/^•+$/.test(text) && [...text].length === [...value].length))) return;
+            // AXe returns before iOS has taken every key, so a long text takes a moment to arrive.
+            // iOS may capitalize its first letter, and a password field holds a dot for each one.
+            const holds = (text) => text.toLowerCase() === value.toLowerCase() || (/^•+$/.test(text) && [...text].length === [...value].length);
+            let held = [];
+            for (let reads = 0; reads < 10; reads++) {
+                await sleep(500);
+                // A screen behind this one can keep a field of the same name in the tree.
+                held = nodes().filter((node) => node.AXUniqueId === name).map((node) => node.AXValue ?? '');
+                if (held.some(holds)) return;
+            }
             throw new Error(`The ${name} field held ${held.map((text) => JSON.stringify(text)).join(' or ') || 'nothing'} after typing.`);
         },
         scrollTo,
