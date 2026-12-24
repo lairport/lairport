@@ -61,6 +61,12 @@ router.on('before', (event) => {
     }
 });
 router.on('finish', () => (opening = null));
+// The page is loading already, so the app's own page script mustn't load it a second time.
+router.on('networkError', (event) => {
+    if (reloading) {
+        event.preventDefault();
+    }
+});
 
 function reloadOnce(): boolean {
     try {
