@@ -268,6 +268,18 @@ What `lairport.toml` has no key for. Never edit `apps/native/gen`: the next `syn
   "com.apple.security.application-groups" = ["group.com.acme.receipts"]
   ```
 
+- `[ios.privacy]` adds to the privacy manifest that `sync` writes. Lairport already declares the APIs that it and its plugins use, so add only the reasons for your own Swift code, and the data the app or its server collects:
+
+  ```toml
+  [ios.privacy.accessed_apis]
+  DiskSpace = ["E174.1"]
+
+  [[ios.privacy.collected_data]]
+  type = "EmailAddress"
+  linked = true
+  purposes = ["AppFunctionality"]
+  ```
+
 - `[android.meta_data]` values may read `${NAME}` from the environment or `.env`, so an API key stays out of `lairport.toml`. Android builds stop when the variable is not set.
 - `[android] target_sdk` and `compile_sdk` override Tauri's SDK levels. Google Play needs `target_sdk` 36 or higher for a new upload.
 - `resources/native/android/manifest.xml` holds elements for the Android manifest, inside `<manifest>` or its `<application>`:

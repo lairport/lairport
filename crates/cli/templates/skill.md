@@ -59,7 +59,7 @@ Start with `configuration` for every `lairport.toml` key, `cli-reference` for co
 - `lairport sync --check` fails when generated files are stale or the app's packages are from another Lairport release. `init` adds `.github/workflows/lairport.yml` to an app that uses GitHub Actions, which runs it with `cargo test -p shared` and `cd apps/native && cargo check` when a push changes native files; keep those passing.
 - `lairport upgrade` moves the app to the installed CLI's version: `lairport-laravel`, `@lairport/core`, the native files, and the version workflows install. It then installs the npm packages. With `--no-install` it only edits `package.json`, so run the install yourself.
 - `lairport diff`, before a deploy, says whether the changes since the newest `app-v*` tag need a store release. Pages, server code, and `[[rules]]` don't; an app reads new rules at its next start.
-- To take the app to Google Play or TestFlight, load the `releasing-to-the-stores` skill. It covers `lairport doctor --release`, `credentials`, `build --release`, and `submit`.
+- For Google Play or TestFlight, load the `releasing-to-the-stores` skill. It covers `lairport doctor --release`, `credentials`, `build --release`, and `submit`.
 - Every command takes `--json`: one JSON document on stdout with `ok`, the command's data, its `messages`, `next_steps`, and on failure an `error` with a stable `code`, `help`, and every `lairport.toml` problem in `issues`, with its line. Nothing prompts under `--json`. Without it, messages go to stderr; when that isn't a terminal, each starts with `DONE`, `STEP`, `INFO`, `WARN`, or `ERROR`. Read every `WARN` line: each names its fix.
 - Stable: Android builds, on Linux and on Lairport Cloud, and `submit android`. Beta: the CLI on Linux, and iOS. Alpha: push notifications on iOS, desktop, the CLI on macOS and Windows, biometric login, secure storage, `submit ios`, and Destinations (`build android --cloud --submit`, `submit android --build`, `destinations`, `promote`, `rollout`). The CLI prints one warning line when a command uses an alpha feature, except for Destinations. When you suggest an alpha feature, say it is in alpha.
 
@@ -84,7 +84,7 @@ Start with `configuration` for every `lairport.toml` key, `cli-reference` for co
 
 ### Native settings and plugins
 
-- A setting that `lairport.toml` has no key for goes in `[ios.info_plist]`, `[ios.entitlements]`, `[android.meta_data]`, or the files in `resources/native/android`, never in a generated file. Read [native settings](references/device-apis.md#native-settings) first.
+- A setting that `lairport.toml` has no key for goes in `[ios.info_plist]`, `[ios.entitlements]`, `[ios.privacy]`, `[android.meta_data]`, or the files in `resources/native/android`, never in a generated file. Read [native settings](references/device-apis.md#native-settings) first.
 - Ask the user before you turn on `shell`, `http`, or `fs`. Every script on your pages can then use it.
 - A community plugin, one you write yourself, or an extra Tauri permission goes in `[plugins.custom.<name>]`. Read [custom plugins](references/device-apis.md#custom-plugins).
 - In-app purchases, Sign in with Apple, and Google sign-in have no key in this version. Follow [their recipes](references/device-apis.md#purchases-and-social-sign-in).
