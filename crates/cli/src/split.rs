@@ -294,12 +294,14 @@ fn prune_native_lock(project: &Project) -> bool {
     let Ok(before) = std::fs::read_to_string(&path) else { return false };
     let args = ["metadata", "--format-version", "1", "--offline"];
     let mut metadata = Process::new("cargo", "cargo", &args, NATIVE_DIR).command(project);
-    if !metadata.output().is_ok_and(|output| output.status.success()) {
-        return false;
-    }
+    let finished = metadata.output().is_ok_and(|output| output.status.success());
     let Ok(after) = std::fs::read_to_string(&path) else { return false };
-    let known = packages(&before);
-    if packages(&after).is_subset(&known) {
+    // Cargo writes the file before it looks for each crate's source, and fails when one was never
+    // downloaded here, such as one for another system.
+    if after == before {
+        return finished;
+    }
+    if packages(&after).is_subset(&packages(&before)) {
         return true;
     }
     if let Err(error) = write_atomic(&path, before) {
@@ -402,5 +404,51 @@ mod tests {
         std::fs::write(native.join("Cargo.toml"), manifest).unwrap();
         assert!(!prune_native_lock(&project));
         assert_eq!(std::fs::read_to_string(&lock).unwrap(), copy);
+    }
+
+    #[test]
+    fn a_crate_that_was_never_downloaded_does_not_spoil_the_native_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = Project { root: dir.path().to_path_buf(), package_name: "app".into() };
+        let native = project.path(NATIVE_DIR);
+        let write = |path: &str, text: &str| {
+            let path = native.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        let manifest = "[package]\nname = \"native\"\nversion = \"0.1.0\"\n\n[dependencies]\nwinapi = \"1\"\n";
+        write("src/lib.rs", "");
+        write("Cargo.toml", &format!("{manifest}\n[workspace]\n"));
+        // A registry that names the crate, but whose file Cargo can't use.
+        write(
+            ".cargo/config.toml",
+            "[source.crates-io]\nreplace-with = \"here\"\n\n[source.here]\nlocal-registry = \"registry\"\n",
+        );
+        let checksum = "0".repeat(64);
+        let entry = |name: &str| {
+            format!(
+                r#"{{"name":"{name}","vers":"1.0.0","deps":[],"cksum":"{checksum}","features":{{}},"yanked":false}}"#
+            )
+        };
+        write("registry/index/wi/na/winapi", &entry("winapi"));
+        write("registry/winapi-1.0.0.crate", "");
+        write("registry/index/ad/de/added1", &entry("added1"));
+        write("registry/added1-1.0.0.crate", "");
+        let copy = format!(
+            "version = 4\n\n[[package]]\nname = \"native\"\nversion = \"0.1.0\"\ndependencies = [\n \"winapi\",\n]\n\n\
+             [[package]]\nname = \"server\"\nversion = \"0.1.0\"\n\n\
+             [[package]]\nname = \"winapi\"\nversion = \"1.0.0\"\n\
+             source = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"{checksum}\"\n"
+        );
+        let lock = native.join("Cargo.lock");
+        std::fs::write(&lock, &copy).unwrap();
+        assert!(prune_native_lock(&project), "Cargo took the server's crates out before it failed");
+        let pruned = std::fs::read_to_string(&lock).unwrap();
+        assert!(pruned.contains("\"winapi\"") && !pruned.contains("\"server\""), "{pruned}");
+
+        std::fs::write(&lock, &copy).unwrap();
+        write("Cargo.toml", &format!("{manifest}added1 = \"1\"\n\n[workspace]\n"));
+        assert!(!prune_native_lock(&project));
+        assert_eq!(std::fs::read_to_string(&lock).unwrap(), copy, "a new crate waits for a build");
     }
 }
