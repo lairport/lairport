@@ -5525,7 +5525,10 @@ route.get("/settings/password", passwords::edit);
     for kit in ["Dashboard", "Login", "Register", "Profile", "Password", "Appearance"] {
         assert!(!swift.contains(&format!("{kit}Screen")) && !kotlin.contains(&format!("{kit}Screen")), "{kit}");
     }
-    assert!(swift.contains("default: return nil") && kotlin.contains("val screens = mapOf"), "{swift}{kotlin}");
+    assert!(
+        swift.contains("static let all: [String: NativeScreen] = [:]") && kotlin.contains("val screens = mapOf"),
+        "{swift}{kotlin}"
+    );
     assert_eq!(mobile(), before, "it adds no rule");
     let host = std::fs::read_to_string(root.join("apps/native/ios/LairportScreens.swift")).unwrap();
     assert!(host.contains("final class LairportScreens"), "{host}");

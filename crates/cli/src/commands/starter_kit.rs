@@ -256,7 +256,10 @@ pub fn screen_registries() -> [(&'static str, String); 2] {
     ["ios/Screens/Screens.swift", "android/screens/Screens.kt"].map(|path| {
         let kit = NATIVE.get_file(format!("apps/native/{path}")).and_then(|file| file.contents_utf8());
         let kit = kit.expect("the native kit has both registries");
-        (path, kit.lines().filter(|line| !line.contains("Screen(props")).map(|line| format!("{line}\n")).collect())
+        let empty: String =
+            kit.lines().filter(|line| !line.contains("Screen(props")).map(|line| format!("{line}\n")).collect();
+        // Swift refuses `[ ]` as an empty dictionary.
+        (path, empty.replace("= [\n    ]", "= [:]"))
     })
 }
 
