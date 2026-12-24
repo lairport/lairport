@@ -496,6 +496,7 @@ Uploads the newest store build of the profile, production by default, from targe
 * `--notes <TEXT>` — What's new in this release, shown in Google Play in your store listing's language
 * `--notes-file <FILE>` — Read the release notes from this file, such as --notes-file=CHANGELOG-latest.md
 * `--force` — Android only: release to production without asking. Without it, a release to the production track asks first, or stops where nobody can answer, such as in CI
+* `--no-wait` — iOS only: finish after the upload, and leave the build out of release.testflight_groups. Without it, submit waits up to an hour for Apple to process the build, then adds it
 * `--dry-run` — Print what would be uploaded, then exit
 
 

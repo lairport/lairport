@@ -37,6 +37,7 @@ libc = "0.2.191"
 local-ip-address = "0.6.13"
 miette = { version = "7.6.0", features = ["fancy"] }
 owo-colors = { version = "4.4.2", features = ["supports-colors"] }
+plist = "1.11.0"
 qrcode = "0.15.0"
 roxmltree = "0.21.3"
 semver = "1.0.28"
@@ -49,6 +50,8 @@ toml = "1.2.3"
 toml_edit = "0.25.21"
 ureq = { version = "3.5.2", features = ["json"] }
 url = "2.5.9"
+# 9.8 needs Rust 1.89.
+zip = { version = "~9.7.3", default-features = false, features = ["deflate-flate2"] }
 clap_complete = { version = "4.6.12", features = ["unstable-dynamic"] }
 
 [dev-dependencies]

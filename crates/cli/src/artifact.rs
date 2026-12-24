@@ -2,14 +2,16 @@
 //! `build` keeps them there and `submit` picks from them, since a file alone doesn't say which
 //! profile or server it was built for.
 
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use miette::{Result, miette};
+use miette::{Report, Result, miette};
+use plist::{Dictionary, Value};
 use serde::{Deserialize, Serialize};
 
 use crate::cloud::sha256;
-use crate::project::{Project, write_atomic};
+use crate::project::{Project, cannot_read, write_atomic};
 use crate::ui;
 
 /// Where finished phone builds go, relative to the project root, as `<profile>/<version>-<build>/`.
@@ -98,9 +100,185 @@ fn records(dir: &Path) -> Vec<BuildRecord> {
         .unwrap_or_default()
 }
 
+/// What an .ipa says about itself, which is what App Store Connect reads.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Ipa {
+    pub app_id: String,
+    pub version: String,
+    pub build: String,
+    /// The iOS SDK it was built with, such as `26.1`.
+    pub sdk: String,
+    /// Whether the app has a `PrivacyInfo.xcprivacy`.
+    pub privacy_manifest: bool,
+    /// The app's answer to Apple's export compliance question, when it has one.
+    pub encryption: Option<bool>,
+    /// Whether the app may load plain http from any server.
+    pub arbitrary_loads: bool,
+    /// The embedded provisioning profile, which an unsigned app lacks.
+    pub profile: Option<Profile>,
+}
+
+/// The provisioning profile an .ipa was signed with.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Profile {
+    /// Whether it is for the App Store, not for certain iPhones or a company's own.
+    pub store: bool,
+    /// Whether the app may receive push notifications.
+    pub push: bool,
+}
+
+/// Reads an .ipa, on any system. Xcode writes its `Info.plist` as a binary property list.
+pub fn read_ipa(path: &Path) -> Result<Ipa> {
+    let file = path.file_name().unwrap_or_default().to_string_lossy();
+    let unreadable = |what: &str| -> Report {
+        miette!(
+            code = "submit::unreadable_ipa",
+            help = "build again with `lairport build ios --release`",
+            "cannot read the app's {what} from `{file}`"
+        )
+    };
+    let mut zip = zip::ZipArchive::new(std::fs::File::open(path).map_err(cannot_read(path))?)
+        .map_err(|_| unreadable("version"))?;
+    let app = zip
+        .file_names()
+        .find_map(|name| {
+            let name = name.ok()?;
+            let app = name.strip_suffix("Info.plist")?;
+            let name = app.strip_prefix("Payload/")?.strip_suffix(".app/")?;
+            (!name.contains('/')).then(|| app.to_owned())
+        })
+        .ok_or_else(|| unreadable("version"))?;
+    let mut read = |name: &str| {
+        let mut bytes = Vec::new();
+        zip.by_name(&format!("{app}{name}")).ok()?.read_to_end(&mut bytes).ok()?;
+        Some(bytes)
+    };
+
+    let info: Dictionary =
+        read("Info.plist").and_then(|bytes| plist::from_bytes(&bytes).ok()).ok_or_else(|| unreadable("version"))?;
+    let text = |key: &str, what: &str| {
+        info.get(key).and_then(Value::as_string).map(str::to_owned).ok_or_else(|| unreadable(what))
+    };
+    let transport = info.get("NSAppTransportSecurity").and_then(Value::as_dictionary);
+    let profile = read("embedded.mobileprovision")
+        .map(|signed| profile(&signed).ok_or_else(|| unreadable("provisioning profile")))
+        .transpose()?;
+    Ok(Ipa {
+        app_id: text("CFBundleIdentifier", "ID")?,
+        version: text("CFBundleShortVersionString", "version")?,
+        build: text("CFBundleVersion", "build number")?,
+        sdk: text("DTPlatformVersion", "iOS SDK")?,
+        privacy_manifest: read("PrivacyInfo.xcprivacy").is_some(),
+        encryption: info.get("ITSAppUsesNonExemptEncryption").and_then(Value::as_boolean),
+        arbitrary_loads: transport.and_then(|keys| keys.get("NSAllowsArbitraryLoads")?.as_boolean()) == Some(true),
+        profile,
+    })
+}
+
+/// Reads a provisioning profile: signed data around a plain XML property list.
+fn profile(signed: &[u8]) -> Option<Profile> {
+    const END: &[u8] = b"</plist>";
+    let find = |part: &[u8]| signed.windows(part.len()).position(|bytes| bytes == part);
+    let xml = signed.get(find(b"<?xml")?..find(END)? + END.len())?;
+    let keys: Dictionary = plist::from_bytes(xml).ok()?;
+    Some(Profile {
+        store: !keys.contains_key("ProvisionedDevices") && !keys.contains_key("ProvisionsAllDevices"),
+        push: keys.get("Entitlements")?.as_dictionary()?.contains_key("aps-environment"),
+    })
+}
+
 #[cfg(test)]
 mod tests {
+    use std::io::Write as _;
+
+    use serde_json::json;
+
     use super::*;
+
+    /// An .ipa whose app holds these files.
+    fn ipa(files: &[(&str, &[u8])]) -> tempfile::NamedTempFile {
+        let file = tempfile::Builder::new().prefix("Acme").suffix(".ipa").tempfile().unwrap();
+        let mut zip = zip::ZipWriter::new(file.reopen().unwrap());
+        for (name, bytes) in files {
+            zip.start_file(format!("Payload/Acme.app/{name}"), zip::write::SimpleFileOptions::default()).unwrap();
+            zip.write_all(bytes).unwrap();
+        }
+        zip.finish().unwrap();
+        file
+    }
+
+    /// The app's `Info.plist` as Xcode writes it, with `more` keys.
+    fn info(more: serde_json::Value) -> Vec<u8> {
+        let mut keys = json!({
+            "CFBundleIdentifier": "com.acme.app", "CFBundleShortVersionString": "1.2.0", "CFBundleVersion": "42",
+            "DTPlatformVersion": "26.1",
+        });
+        keys.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        let mut binary = Vec::new();
+        plist::to_writer_binary(&mut binary, &keys).unwrap();
+        assert!(binary.starts_with(b"bplist"));
+        binary
+    }
+
+    /// A provisioning profile, with bytes of its signature around the property list.
+    fn signed(keys: serde_json::Value) -> Vec<u8> {
+        let mut bytes = b"\x30\x82\xff<\x00".to_vec();
+        plist::to_writer_xml(&mut bytes, &keys).unwrap();
+        bytes.extend(b"\xa0\x82</\xfe");
+        bytes
+    }
+
+    #[test]
+    fn read_ipa_reads_a_store_build_with_a_binary_info_plist() {
+        let file = ipa(&[
+            ("Frameworks/Other.app/Info.plist", b"another app"),
+            ("Info.plist", &info(json!({ "ITSAppUsesNonExemptEncryption": false }))),
+            ("PrivacyInfo.xcprivacy", b""),
+            ("embedded.mobileprovision", &signed(json!({ "Entitlements": { "aps-environment": "production" } }))),
+        ]);
+        let expected = Ipa {
+            app_id: "com.acme.app".into(),
+            version: "1.2.0".into(),
+            build: "42".into(),
+            sdk: "26.1".into(),
+            privacy_manifest: true,
+            encryption: Some(false),
+            arbitrary_loads: false,
+            profile: Some(Profile { store: true, push: true }),
+        };
+        assert_eq!(read_ipa(file.path()).unwrap(), expected);
+    }
+
+    #[test]
+    fn read_ipa_sees_an_unsigned_app_open_to_any_server() {
+        let open = json!({ "NSAppTransportSecurity": { "NSAllowsArbitraryLoads": true }, "DTPlatformVersion": "18.5" });
+        let ipa = read_ipa(ipa(&[("Info.plist", &info(open))]).path()).unwrap();
+        assert!(ipa.arbitrary_loads && !ipa.privacy_manifest);
+        assert_eq!((ipa.sdk.as_str(), ipa.encryption, ipa.profile), ("18.5", None, None));
+    }
+
+    #[test]
+    fn read_ipa_tells_a_store_profile_from_the_others() {
+        for limit in [json!({ "ProvisionedDevices": ["00008110"] }), json!({ "ProvisionsAllDevices": true })] {
+            let mut keys = json!({ "Entitlements": {} });
+            keys.as_object_mut().unwrap().extend(limit.as_object().unwrap().clone());
+            assert_eq!(profile(&signed(keys)), Some(Profile { store: false, push: false }), "{limit}");
+        }
+        assert_eq!(profile(b"not a profile"), None);
+    }
+
+    #[test]
+    fn read_ipa_names_what_it_cannot_read() {
+        let zip = ipa(&[("Info.plist", b"not a plist")]);
+        let empty = ipa(&[]);
+        let unknown = ipa(&[("Info.plist", &info(json!({ "CFBundleVersion": 42 })))]);
+        let text = tempfile::NamedTempFile::new().unwrap();
+        for (file, what) in [(&zip, "version"), (&empty, "version"), (&unknown, "build number"), (&text, "version")] {
+            let error = read_ipa(file.path()).unwrap_err();
+            assert_eq!(error.code().unwrap().to_string(), "submit::unreadable_ipa");
+            assert!(error.to_string().starts_with(&format!("cannot read the app's {what} from `")), "{error}");
+        }
+    }
 
     #[test]
     fn a_build_not_for_the_stores_leaves_the_store_build_of_its_name() {

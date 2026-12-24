@@ -1037,6 +1037,11 @@ pub struct SubmitArgs {
     #[arg(long)]
     pub force: bool,
 
+    /// iOS only: finish after the upload, and leave the build out of release.testflight_groups.
+    /// Without it, submit waits up to an hour for Apple to process the build, then adds it.
+    #[arg(long)]
+    pub no_wait: bool,
+
     /// Print what would be uploaded, then exit.
     #[arg(long)]
     pub dry_run: bool,

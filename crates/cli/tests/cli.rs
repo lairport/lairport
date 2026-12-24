@@ -4048,12 +4048,13 @@ fn kept_build(root: &Path, number: u32, bundle: &[u8], change: impl Fn(&mut serd
     let dir =
         root.join("target/lairport/builds").join(record["profile"].as_str().unwrap()).join(format!("1.0.0-{number}"));
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("app.aab"), bundle).unwrap();
+    let file = dir.join(record["file"].as_str().unwrap());
+    std::fs::write(&file, bundle).unwrap();
     std::fs::write(dir.join("lairport-build.json"), serde_json::json!([record]).to_string()).unwrap();
     // Later calls make newer files, also where the file system's clock is coarse.
     let time = std::time::SystemTime::now() + std::time::Duration::from_secs(number.into());
-    std::fs::File::options().append(true).open(dir.join("app.aab")).unwrap().set_modified(time).unwrap();
-    dir.join("app.aab")
+    std::fs::File::options().append(true).open(&file).unwrap().set_modified(time).unwrap();
+    file
 }
 
 /// `lairport submit android --dry-run` with a service account key, which a dry run only reads.
@@ -4209,6 +4210,79 @@ fn submit_path_without_a_record_warns() {
     submit_dry_run(root, &["--path", bundle.to_str().unwrap()]).assert().success().stderr(predicate::str::contains(
         "Lairport has no record of this file, so it can't tell which server it loads.",
     ));
+}
+
+/// The bytes of a signed .ipa with version 1.2.0 (build 42), whose profile has these keys.
+fn signed_ipa(profile: serde_json::Value) -> Vec<u8> {
+    let info = serde_json::json!({
+        "CFBundleIdentifier": "com.acme.app", "CFBundleShortVersionString": "1.2.0", "CFBundleVersion": "42",
+        "DTPlatformVersion": "26.1",
+    });
+    let (mut binary, mut xml) = (Vec::new(), Vec::new());
+    plist::to_writer_binary(&mut binary, &info).unwrap();
+    plist::to_writer_xml(&mut xml, &profile).unwrap();
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for (name, bytes) in [("Info.plist", binary), ("PrivacyInfo.xcprivacy", vec![]), ("embedded.mobileprovision", xml)]
+    {
+        zip.start_file(format!("Payload/Acme.app/{name}"), zip::write::SimpleFileOptions::default()).unwrap();
+        std::io::Write::write_all(&mut zip, &bytes).unwrap();
+    }
+    zip.finish().unwrap().into_inner()
+}
+
+#[test]
+fn submit_ios_dry_run_checks_the_ipa_and_prints_the_upload() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let path = root.join("lairport.toml");
+    let config = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(&path, format!("{config}\n[release]\ntestflight_groups = [\"Team\"]\n")).unwrap();
+    let submit = |args: &[&str]| {
+        let mut command = cli(root);
+        command
+            .args(["submit", "ios", "--dry-run"])
+            .args(args)
+            .env("APPLE_API_KEY", "KEY1234567")
+            .env("APPLE_API_ISSUER", "issuer-uuid");
+        command.assert()
+    };
+    let store = signed_ipa(serde_json::json!({ "Entitlements": {} }));
+    kept_build(root, 42, &store, |record| {
+        record["file"] = "Acme.ipa".into();
+        record["platform"] = "ios".into();
+        record["version"] = "1.2.0".into();
+    });
+    submit(&[])
+        .success()
+        .stderr(predicate::str::contains("altool --upload-app --type ios --file"))
+        .stderr(predicate::str::contains("server https://acme.com"))
+        .stderr(predicate::str::contains("version 1.2.0 (build 42)"))
+        .stderr(predicate::str::contains("add build 42 to Team on TestFlight"))
+        .stderr(predicate::str::contains("ITSAppUsesNonExemptEncryption = false"));
+    submit(&["--no-wait"]).success().stderr(predicate::str::contains("on TestFlight").not());
+
+    let elsewhere = root.join("Elsewhere.ipa");
+    let elsewhere = |bytes: &[u8]| {
+        std::fs::write(&elsewhere, bytes).unwrap();
+        submit(&["--path", elsewhere.to_str().unwrap()])
+    };
+    elsewhere(&store).success().stderr(predicate::str::contains("version 1.2.0 (build 42)"));
+    elsewhere(&signed_ipa(serde_json::json!({ "Entitlements": {}, "ProvisionedDevices": ["00008110"] })))
+        .code(1)
+        .stderr(predicate::str::contains("submit::not_a_store_build"))
+        .stderr(predicate::str::contains("`Elsewhere.ipa` is not signed for the App Store"));
+    elsewhere(b"not an app").code(1).stderr(predicate::str::contains("submit::unreadable_ipa"));
+}
+
+#[test]
+fn submit_android_refuses_no_wait() {
+    let app = laravel_app();
+    init(app.path());
+    submit_dry_run(app.path(), &["--no-wait"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("submit::no_wait_ios_only"));
 }
 
 #[cfg(unix)]

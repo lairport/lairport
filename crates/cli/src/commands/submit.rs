@@ -8,7 +8,7 @@ use lairport_config::Config;
 use miette::{Report, Result, miette};
 
 use crate::app_store::{ApiKey, AppStore};
-use crate::artifact::{self, BuildRecord};
+use crate::artifact::{self, BuildRecord, Ipa};
 use crate::commands::profiles::confirm_production;
 use crate::play::{Play, Release, ServiceAccount};
 use crate::process::Process;
@@ -35,6 +35,13 @@ pub fn run(cwd: &Path, args: SubmitArgs) -> Result<u8> {
             code = "submit::release_android_only",
             help = "set what's new and phased release for the version in App Store Connect",
             "--rollout, --notes, and --notes-file go with Google Play releases"
+        ));
+    }
+    if args.no_wait && args.platform == Platform::Android {
+        return Err(miette!(
+            code = "submit::no_wait_ios_only",
+            help = "drop --no-wait; `submit android` has no TestFlight groups to wait for",
+            "--no-wait goes with `submit ios`"
         ));
     }
     let release = args.release.release()?;
@@ -84,12 +91,26 @@ pub fn run(cwd: &Path, args: SubmitArgs) -> Result<u8> {
     if let Some(record) = &record {
         check(record, &build, &config, profile, args.platform)?;
     }
+    let ipa = match args.platform {
+        Platform::Ios => {
+            let ipa = artifact::read_ipa(&build)?;
+            check_ipa(&ipa, &build, &config, profile)?;
+            Some(ipa)
+        }
+        _ => None,
+    };
     let mut about = vec![format!("app ID {}", config.app.id)];
     if let Some(record) = &record {
         about.push(format!("profile {}", record.profile));
         about.push(format!("server {}", record.server_url));
-        about.push(format!("version {} (build {})", record.version, record.build));
-        about.extend(record.commit.as_ref().map(|commit| format!("commit {commit}")));
+    }
+    match (&ipa, &record) {
+        (Some(ipa), _) => about.push(format!("version {} (build {})", ipa.version, ipa.build)),
+        (None, Some(record)) => about.push(format!("version {} (build {})", record.version, record.build)),
+        (None, None) => {}
+    }
+    if let Some(commit) = record.as_ref().and_then(|record| record.commit.as_ref()) {
+        about.push(format!("commit {commit}"));
     }
     if let Some(record) = &record {
         ui::data("bundle", record);
@@ -158,10 +179,12 @@ pub fn run(cwd: &Path, args: SubmitArgs) -> Result<u8> {
             Ok(0)
         }
         Platform::Ios => {
-            let key = ApiKey::find()?;
-            if let Some(warning) = compliance_warning(&config) {
+            let ipa = ipa.expect("an iOS build is read above");
+            let groups = &config.release.testflight_groups;
+            for warning in ipa_warnings(&ipa, &build, &config) {
                 ui::warn(warning);
             }
+            let key = ApiKey::find()?;
             let mut altool = Process::new(
                 "altool",
                 "xcrun",
@@ -193,6 +216,9 @@ pub fn run(cwd: &Path, args: SubmitArgs) -> Result<u8> {
             if args.dry_run {
                 let mut steps = vec![altool.display()];
                 steps.extend(about);
+                if !groups.is_empty() && !args.no_wait {
+                    steps.push(format!("add build {} to {} on TestFlight", ipa.build, groups.join(", ")));
+                }
                 ui::plan("lairport submit ios would:", &steps);
                 return Ok(0);
             }
@@ -230,15 +256,21 @@ pub fn run(cwd: &Path, args: SubmitArgs) -> Result<u8> {
             ui::success(format!(
                 "Uploaded {shown} to App Store Connect. It reaches TestFlight once Apple finishes processing it, usually within 30 minutes."
             ));
-            if !config.release.testflight_groups.is_empty() {
-                let (version, number) = match &record {
-                    Some(record) => (record.version.as_str(), record.build.to_string()),
-                    None => (config.app.version.as_str(), config.app.build.to_string()),
-                };
-                AppStore::sign_in(&key)
-                    .and_then(|store| add_to_testflight_groups(&store, &config, version, &number))
-                    .map_err(|error| groups_failed(&number, error))?;
+            if groups.is_empty() {
+                return Ok(0);
             }
+            if args.no_wait {
+                ui::info(format!(
+                    "Build {} is not in {} yet. Add it in App Store Connect under TestFlight once Apple finishes \
+                     processing it.",
+                    ipa.build,
+                    groups.join(", ")
+                ));
+                return Ok(0);
+            }
+            AppStore::sign_in(&key)
+                .and_then(|store| add_to_testflight_groups(&store, &config, &ipa))
+                .map_err(|error| groups_failed(&ipa.build, error))?;
             Ok(0)
         }
         Platform::Desktop => unreachable!("desktop is refused above"),
@@ -307,7 +339,7 @@ fn unfit_for_stores(record: &BuildRecord, config: &Config) -> String {
     } else if crate::tunnel::is_quick(url) {
         format!("loads {url}, a quick tunnel that stops working when `lairport dev` stops")
     } else if record.platform == Platform::Ios.tauri() {
-        "is not signed for the App Store".into()
+        "was not built for the App Store".into()
     } else {
         "is a debug build".into()
     }
@@ -335,6 +367,83 @@ fn check(record: &BuildRecord, build: &Path, config: &Config, profile: &str, pla
     let help =
         if record.profile == profile { again } else { format!("pass `--profile {}`, or {again}", record.profile) };
     Err(miette!(code = "submit::bundle_mismatch", help = help, "{problem}"))
+}
+
+/// The oldest iOS SDK App Store Connect takes, since 28 April 2026.
+const OLDEST_SDK: u32 = 26;
+
+/// Stops when App Store Connect would refuse the .ipa, or when it is another app's or not for everyone.
+fn check_ipa(ipa: &Ipa, build: &Path, config: &Config, profile: &str) -> Result<()> {
+    let file = build.file_name().unwrap_or_default().to_string_lossy();
+    let command = build_command(Platform::Ios, profile);
+    if ipa.app_id != config.app.id {
+        return Err(miette!(
+            code = "submit::bundle_mismatch",
+            help = format!("build again with `{command}`, or pass the `--profile` that has this app ID"),
+            "`{file}` was built for `{}`, but this app is `{}`",
+            ipa.app_id,
+            config.app.id
+        ));
+    }
+    if !ipa.profile.as_ref().is_some_and(|profile| profile.store) {
+        return Err(miette!(
+            code = "submit::not_a_store_build",
+            help = format!("build with `{command}`"),
+            "`{file}` is not signed for the App Store"
+        ));
+    }
+    if ipa.sdk.split('.').next().and_then(|major| major.parse().ok()).is_some_and(|major: u32| major < OLDEST_SDK) {
+        return Err(miette!(
+            code = "submit::old_sdk",
+            help = format!("update Xcode, then build again with `{command}`"),
+            "`{file}` was built with the iOS {} SDK, and Apple needs iOS {OLDEST_SDK} or later",
+            ipa.sdk
+        ));
+    }
+    if !ipa.privacy_manifest {
+        return Err(miette!(
+            code = "submit::no_privacy_manifest",
+            help = format!("run `{command}` again with this version of Lairport"),
+            "`{file}` has no privacy manifest, so App Store Connect refuses it"
+        ));
+    }
+    if ipa.arbitrary_loads && !asks_for_arbitrary_loads(config) {
+        return Err(miette!(
+            code = "submit::insecure_connections",
+            help = format!(
+                "build with your production profile (`{}`), or remove `NSAllowsArbitraryLoads`",
+                build_command(Platform::Ios, PRODUCTION)
+            ),
+            "`{file}` allows plain http to any server"
+        ));
+    }
+    Ok(())
+}
+
+/// Whether lairport.toml lets the app load plain http from any server.
+fn asks_for_arbitrary_loads(config: &Config) -> bool {
+    let transport = config.ios.info_plist.get("NSAppTransportSecurity");
+    config.server.preview || transport.is_some_and(|keys| keys["NSAllowsArbitraryLoads"] == true)
+}
+
+/// What an .ipa that App Store Connect takes may still get wrong.
+fn ipa_warnings(ipa: &Ipa, build: &Path, config: &Config) -> Vec<String> {
+    let file = build.file_name().unwrap_or_default().to_string_lossy();
+    let mut warnings = Vec::new();
+    if config.push_notifications() && !ipa.profile.as_ref().is_some_and(|profile| profile.push) {
+        warnings.push(format!(
+            "`{file}` is signed without push notifications, so its iPhones get none. Turn on Push Notifications for \
+             `{}` at https://developer.apple.com/account/resources/identifiers, then build again.",
+            ipa.app_id
+        ));
+    }
+    if ipa.arbitrary_loads {
+        warnings.push(format!(
+            "`{file}` allows plain http to any server, as lairport.toml asks. App Review may ask you why."
+        ));
+    }
+    warnings.extend(compliance_warning(ipa).map(str::to_owned));
+    warnings
 }
 
 /// Warns when the build may not hold the code that is checked out now.
@@ -378,7 +487,8 @@ pub(crate) fn confirm_release(what: &str, release: &Release, force: bool, about:
 }
 
 /// Waits for Apple to process the uploaded build, then gives it to `release.testflight_groups`.
-fn add_to_testflight_groups(store: &AppStore, config: &Config, version: &str, number: &str) -> Result<()> {
+fn add_to_testflight_groups(store: &AppStore, config: &Config, ipa: &Ipa) -> Result<()> {
+    let number = &ipa.build;
     let groups = &config.release.testflight_groups;
     let app = store.app_id(&config.app.id)?.ok_or_else(|| {
         miette!(
@@ -396,7 +506,7 @@ fn add_to_testflight_groups(store: &AppStore, config: &Config, version: &str, nu
     ));
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60 * 60);
     let build = loop {
-        if let Some(build) = store.processed_build(&app, version, number)? {
+        if let Some(build) = store.processed_build(&app, &ipa.version, number)? {
             break build;
         }
         if std::time::Instant::now() > deadline {
@@ -415,8 +525,8 @@ fn add_to_testflight_groups(store: &AppStore, config: &Config, version: &str, nu
 
 /// The warning for an app that leaves Apple's encryption question open. Lairport never answers it, as
 /// it is a legal answer that depends on the app.
-fn compliance_warning(config: &Config) -> Option<&'static str> {
-    (!config.info_plist_entries().contains_key("ITSAppUsesNonExemptEncryption")).then_some(
+fn compliance_warning(ipa: &Ipa) -> Option<&'static str> {
+    ipa.encryption.is_none().then_some(
         "TestFlight holds each build until you answer Apple's export compliance question in App Store Connect. To \
          answer it in the app, set ITSAppUsesNonExemptEncryption under [ios.info_plist] in lairport.toml, such as \
          `ITSAppUsesNonExemptEncryption = false` when the app only uses exempt encryption, then build again.",
@@ -497,6 +607,7 @@ pub(crate) fn play_key(app_id: &str) -> Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::artifact::Profile;
 
     /// Runs itself again as the command that gets interrupted, since an interrupt ends the process.
     #[cfg(unix)]
@@ -564,13 +675,69 @@ mod tests {
         Config::parse(&format!("{app}{more}"), "lairport.toml").unwrap()
     }
 
+    /// Build 42 of the app, which App Store Connect takes.
+    fn ipa() -> Ipa {
+        Ipa {
+            app_id: "com.acme.app".into(),
+            version: "1.2.0".into(),
+            build: "42".into(),
+            sdk: "26.1".into(),
+            privacy_manifest: true,
+            encryption: Some(false),
+            arbitrary_loads: false,
+            profile: Some(Profile { store: true, push: true }),
+        }
+    }
+
     #[test]
     fn an_app_without_an_encryption_answer_is_warned() {
-        assert!(compliance_warning(&config("")).unwrap().contains("ITSAppUsesNonExemptEncryption = false"));
-        for answer in ["true", "false"] {
-            let answered = config(&format!("[ios.info_plist]\nITSAppUsesNonExemptEncryption = {answer}"));
-            assert_eq!(compliance_warning(&answered), None);
+        let unanswered = Ipa { encryption: None, ..ipa() };
+        assert!(compliance_warning(&unanswered).unwrap().contains("ITSAppUsesNonExemptEncryption = false"));
+        for answer in [true, false] {
+            assert_eq!(compliance_warning(&Ipa { encryption: Some(answer), ..ipa() }), None);
         }
+    }
+
+    #[test]
+    fn an_ipa_app_store_connect_would_refuse_stops() {
+        let code = |ipa: Ipa, more: &str| {
+            let checked = check_ipa(&ipa, Path::new("Acme.ipa"), &config(more), PRODUCTION);
+            checked.err().map(|error| error.code().unwrap().to_string())
+        };
+        assert_eq!(code(ipa(), ""), None);
+        for (refused, expected) in [
+            (Ipa { app_id: "com.acme.staging".into(), ..ipa() }, "submit::bundle_mismatch"),
+            (Ipa { profile: None, ..ipa() }, "submit::not_a_store_build"),
+            (Ipa { profile: Some(Profile { store: false, push: true }), ..ipa() }, "submit::not_a_store_build"),
+            (Ipa { sdk: "18.5".into(), ..ipa() }, "submit::old_sdk"),
+            (Ipa { privacy_manifest: false, ..ipa() }, "submit::no_privacy_manifest"),
+            (Ipa { arbitrary_loads: true, ..ipa() }, "submit::insecure_connections"),
+        ] {
+            assert_eq!(code(refused, "").as_deref(), Some(expected));
+        }
+    }
+
+    #[test]
+    fn plain_http_the_app_asks_for_is_a_warning() {
+        let open = Ipa { arbitrary_loads: true, ..ipa() };
+        let build = Path::new("Acme.ipa");
+        for asks in ["preview = true", "[ios.info_plist.NSAppTransportSecurity]\nNSAllowsArbitraryLoads = true"] {
+            let config = config(asks);
+            check_ipa(&open, build, &config, PRODUCTION).unwrap();
+            let warnings = ipa_warnings(&open, build, &config);
+            assert!(matches!(&warnings[..], [one] if one.contains("allows plain http to any server")), "{warnings:?}");
+        }
+    }
+
+    #[test]
+    fn a_profile_without_push_is_a_warning_in_an_app_with_push() {
+        let without = Ipa { profile: Some(Profile { store: true, push: false }), ..ipa() };
+        let push = config("[plugins]\npush-notifications = true\n[permissions]\nnotifications = true");
+        let build = Path::new("Acme.ipa");
+        check_ipa(&without, build, &push, PRODUCTION).unwrap();
+        assert!(ipa_warnings(&without, build, &push)[0].contains("signed without push notifications"));
+        assert_eq!(ipa_warnings(&ipa(), build, &push), [""; 0]);
+        assert_eq!(ipa_warnings(&without, build, &config("")), [""; 0]);
     }
 
     /// Runs the TestFlight step against an App Store Connect whose build has this answer about
@@ -584,12 +751,20 @@ mod tests {
         get("/v1/apps", r#"{"data":[{"id":"app-1","attributes":{"bundleId":"com.acme.app"}}]}"#.into());
         get("/v1/betaGroups", r#"{"data":[{"id":"g-1","attributes":{"name":"Team"}}]}"#.into());
         let build = format!(r#"{{"processingState":"VALID","usesNonExemptEncryption":{encryption}}}"#);
-        get("/v1/builds", format!(r#"{{"data":[{{"id":"b-7","attributes":{build}}}]}}"#));
-        let added = server.mock("POST", "/v1/builds/b-7/relationships/betaGroups").with_status(status).create();
+        // Only the .ipa's own version and build find it: lairport.toml has build 7.
+        let query = [("filter[version]", "42"), ("filter[preReleaseVersion.version]", "1.2.0")]
+            .map(|(key, value)| mockito::Matcher::UrlEncoded(key.into(), value.into()));
+        server
+            .mock("GET", "/v1/builds")
+            .match_query(mockito::Matcher::AllOf(query.into()))
+            .with_body(format!(r#"{{"data":[{{"id":"b-42","attributes":{build}}}]}}"#))
+            .create();
+        let added = server.mock("POST", "/v1/builds/b-42/relationships/betaGroups").with_status(status).create();
 
-        let config = config("[release]\ntestflight_groups = [\"Team\"]");
-        let result = add_to_testflight_groups(&AppStore::at(&server.url()), &config, "1.2.0", "7");
-        (result.err().map(|error| groups_failed("7", error)), added.matched())
+        let mut config = config("[release]\ntestflight_groups = [\"Team\"]");
+        config.app.build = 7;
+        let result = add_to_testflight_groups(&AppStore::at(&server.url()), &config, &ipa());
+        (result.err().map(|error| groups_failed("42", error)), added.matched())
     }
 
     #[test]
@@ -597,7 +772,7 @@ mod tests {
         let (error, asked) = groups_step("null", 204);
         let error = error.unwrap();
         assert_eq!(error.code().unwrap().to_string(), "submit::missing_compliance");
-        assert!(error.to_string().contains("build 7 waits for an export compliance answer"), "{error}");
+        assert!(error.to_string().contains("build 42 waits for an export compliance answer"), "{error}");
         assert!(!asked);
 
         let (error, asked) = groups_step("false", 204);
@@ -610,7 +785,7 @@ mod tests {
         let (error, asked) = groups_step("true", 409);
         let error = error.unwrap();
         assert_eq!(error.code().unwrap().to_string(), "submit::groups_failed");
-        assert!(error.to_string().contains("the upload worked, but build 7 was not added"), "{error}");
+        assert!(error.to_string().contains("the upload worked, but build 42 was not added"), "{error}");
         assert!(asked);
     }
 }
