@@ -585,6 +585,9 @@ pub fn run(cwd: &Path, args: BuildArgs) -> Result<u8> {
         warn_when_taken(&project, &config, args.platform, number);
     }
 
+    // Read before the build, which can take long enough for another commit, and before the sync, whose
+    // own changes to the native files don't count.
+    let git = crate::cloud::commit(&project.root);
     let plan = sync::plan(&project, &config, Some(args.platform))?;
     let other_profile = args.profile.as_deref().is_some_and(|name| name != PRODUCTION);
     let _restore = other_profile.then(|| sync::Restore::new(&project, &plan)).transpose()?;
@@ -603,8 +606,6 @@ pub fn run(cwd: &Path, args: BuildArgs) -> Result<u8> {
              the app in Privacy & Security. `lairport doctor desktop --release` says what a release needs.",
         );
     }
-    // Read before the build, which can take long enough for another commit.
-    let commit = crate::cloud::commit(&project.root)["sha"].as_str().map(str::to_owned);
     let started = SystemTime::now();
     let log = format!("build-{}", args.platform.tauri());
     if args.platform == Platform::Android {
@@ -695,7 +696,8 @@ pub fn run(cwd: &Path, args: BuildArgs) -> Result<u8> {
             version: config.app.version.clone(),
             build: number,
             store: for_stores(&config, &args),
-            commit,
+            commit: git["sha"].as_str().map(str::to_owned),
+            dirty: git["dirty"] == true,
         };
         let kept = artifact::keep(&project, &finished, &record)?;
         ui::info(format!("Kept a copy in {}, with a record of this build.", ui::relative(&kept, &project.root)));

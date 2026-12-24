@@ -316,6 +316,12 @@ impl ReleaseTag {
                 "this build has no recorded commit to tag".into(),
             ));
         };
+        if record.dirty {
+            return Err(cannot_tag(
+                "submit without `--tag`, or commit your changes and build again".into(),
+                format!("this build had uncommitted changes, so commit {} is not all of it", short(built)),
+            ));
+        }
         let name = format!("app-v{}+{}", record.version, record.build);
         let commit_of = |revision: &str| {
             let id = format!("{revision}^{{commit}}");
@@ -625,6 +631,9 @@ fn warn_about_commit(record: &BuildRecord, root: &Path) {
             short(built),
             short(head)
         ));
+    }
+    if record.dirty {
+        return ui::warn(format!("This build had uncommitted changes, so it doesn't match commit {}.", short(built)));
     }
     let status =
         std::process::Command::new("git").args(["status", "--porcelain", "--", "."]).current_dir(root).output();

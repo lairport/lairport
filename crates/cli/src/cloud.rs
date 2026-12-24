@@ -1599,8 +1599,7 @@ fn save(
     let test_key = build["signing"] == "test_key";
     let profile = profile_of(build);
     if format == "aab" {
-        artifact::record_cloud_aab(&path, profile, build["git"]["sha"].as_str(), signed && !test_key)
-            .map_err(cannot_write(&dir))?;
+        artifact::record_cloud_aab(&path, profile, &build["git"], signed && !test_key).map_err(cannot_write(&dir))?;
     }
 
     let shown = ui::relative(&path, &project.root);

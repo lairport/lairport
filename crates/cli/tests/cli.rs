@@ -4765,6 +4765,19 @@ esac
     std::fs::remove_dir_all(root.join("target/lairport/builds")).unwrap();
     build(&["--aab"]);
     assert_eq!(records("production/1.0.0-1")[0]["sha256"], production[0]["sha256"]);
+
+    // The record says whether the commit is all of the build. What the build itself writes for
+    // another profile doesn't count.
+    std::fs::write(root.join(".gitignore"), "/target\n/sdk\n/node_modules\n/google-play.json\n").unwrap();
+    git(root, &["init", "--quiet"]);
+    git(root, &["add", "--all"]);
+    git(root, &["commit", "--quiet", "--message", "First"]);
+    build(&["--aab", "--profile", "staging", "--build-number", "6"]);
+    let clean = records("staging/1.0.0-6");
+    assert_eq!((&clean[0]["commit"], &clean[0]["dirty"]), (&revision(root, "HEAD").into(), &false.into()));
+    std::fs::write(root.join("notes.md"), "").unwrap();
+    build(&["--aab", "--build-number", "7"]);
+    assert_eq!(records("production/1.0.0-7")[0]["dirty"], true);
 }
 
 /// Shell lines that write the files of Tauri's Android project that Lairport adds to, apart from
@@ -8737,12 +8750,15 @@ fn a_cloud_aab_has_a_build_record() {
     let root = app.path();
     init(root);
     add_staging_profile(root);
-    let commit = "0a1b2c3d0a1b2c3d0a1b2c3d0a1b2c3d0a1b2c3d";
-    let download = |profile: &str, signed: bool, bundle: Vec<u8>| {
+    std::fs::write(root.join(".gitignore"), "*\n").unwrap();
+    git(root, &["init", "--quiet"]);
+    git(root, &["commit", "--quiet", "--allow-empty", "--message", "First"]);
+    let commit = revision(root, "HEAD");
+    let download_from = |dirty: serde_json::Value, profile: &str, signed: bool, bundle: Vec<u8>| {
         let mut server = mockito::Server::new();
         let build = serde_json::json!({
             "id": "b7", "number": 7, "state": "succeeded", "platform": "android", "format": "aab", "signed": signed,
-            "signing": if signed { "upload_key" } else { "" }, "git": { "sha": commit },
+            "signing": if signed { "upload_key" } else { "" }, "git": { "sha": commit, "dirty": dirty },
             "settings": { "profile": profile },
         });
         let list = serde_json::json!([build]).to_string();
@@ -8751,6 +8767,7 @@ fn a_cloud_aab_has_a_build_record() {
         server.mock("GET", "/v1/builds/b7/artifact").with_body(bundle).create();
         builds(root, &server, &["download", "7"]).success()
     };
+    let download = |profile: &str, signed: bool, bundle: Vec<u8>| download_from(false.into(), profile, signed, bundle);
     let no_record = "Lairport has no record of this file";
 
     // The cloud chose the build number, so only the bundle has it.
@@ -8790,6 +8807,21 @@ fn a_cloud_aab_has_a_build_record() {
         .assert()
         .success()
         .stderr(predicate::str::contains("Build 45 is unsigned, so Google Play won't take it."));
+
+    // The checkout is clean and at the same commit, but whoever built it had changes. A build from
+    // before 0.14 doesn't say.
+    let warning = format!("This build had uncommitted changes, so it doesn't match commit {}.", &commit[..7]);
+    download_from(true.into(), "production", true, aab("com.acme.app", "https://acme.com", 46));
+    submit_dry_run(root, &["--path", path]).assert().success().stderr(predicate::str::contains(&warning));
+    submit_dry_run(root, &["--path", path, "--tag"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("submit::cannot_tag"));
+    download_from(serde_json::Value::Null, "production", true, aab("com.acme.app", "https://acme.com", 47));
+    submit_dry_run(root, &["--path", path, "--tag"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("uncommitted changes").not());
 }
 
 #[test]
@@ -13497,6 +13529,11 @@ fn submit_tag_stops_before_a_double_upload() {
 
     kept_build(root, 7, b"bundle", |record| record["commit"] = "0a1b2c3d4e5f".into());
     stops("this build is from commit 0a1b2c3, which this checkout doesn't have", "git fetch");
+    kept_build(root, 7, b"bundle", |record| {
+        record["commit"] = built.clone().into();
+        record["dirty"] = true.into();
+    });
+    stops("this build had uncommitted changes, so commit", "commit your changes and build again");
     kept_build(root, 7, b"bundle", |_| {});
     stops("this build has no recorded commit to tag", "git tag app-v<version>+<build> <commit>");
 

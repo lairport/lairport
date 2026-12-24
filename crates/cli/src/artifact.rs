@@ -36,6 +36,9 @@ pub struct BuildRecord {
     pub store: bool,
     /// The commit that was checked out, when the project is a Git checkout.
     pub commit: Option<String>,
+    /// Whether the app had changes that weren't in that commit. Records from before 0.14 don't say.
+    #[serde(default)]
+    pub dirty: bool,
 }
 
 impl BuildRecord {
@@ -96,8 +99,8 @@ pub fn builds(project: &Project, profile: &str, extension: &str) -> Vec<(PathBuf
 
 /// Writes a record beside an .aab that Lairport Cloud built. What the cloud chose for it, such as its
 /// build number and what a dashboard profile changes, is read from the .aab itself. One that doesn't
-/// say gets no record.
-pub fn record_cloud_aab(path: &Path, profile: &str, commit: Option<&str>, signed: bool) -> std::io::Result<()> {
+/// say gets no record. `git` is the cloud's answer about the commit.
+pub fn record_cloud_aab(path: &Path, profile: &str, git: &serde_json::Value, signed: bool) -> std::io::Result<()> {
     let dir = path.parent().unwrap_or(Path::new(""));
     let file = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
     let before = records(dir);
@@ -116,7 +119,8 @@ pub fn record_cloud_aab(path: &Path, profile: &str, commit: Option<&str>, signed
             version: app.version,
             build: app.build,
             store,
-            commit: commit.map(str::to_owned),
+            commit: git["sha"].as_str().map(str::to_owned),
+            dirty: git["dirty"] == true,
         });
     }
     if kept == before {
@@ -391,6 +395,7 @@ mod tests {
                 build: 7,
                 store,
                 commit: None,
+                dirty: false,
             };
             super::keep(&project, &[&output], &record).unwrap()
         };
