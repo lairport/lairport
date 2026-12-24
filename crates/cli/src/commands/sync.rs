@@ -512,16 +512,35 @@ fn template_info_plist() -> [(&'static str, serde_json::Value); 6] {
 /// Whether the Xcode project lost the app's own `CFBundleURLTypes`. The deep-link plugin's build
 /// script replaces the whole list with the schemes in `deep_links`, each time Cargo runs it.
 pub fn lost_url_types(project: &Project, config: &Config) -> bool {
+    !with_url_types(project, config).is_empty()
+}
+
+/// Puts the app's own `CFBundleURLTypes` back in the Xcode project, and returns whether it had
+/// lost them. Changes nothing else, so it can run beside `dev ios`.
+pub fn put_back_url_types(project: &Project, config: &Config) -> Result<bool> {
+    let files = with_url_types(project, config);
+    for (path, contents) in &files {
+        write_atomic(path, contents).map_err(cannot_write(path))?;
+    }
+    Ok(!files.is_empty())
+}
+
+/// Each `Info.plist` that lost the app's own `CFBundleURLTypes`, with them in it again.
+fn with_url_types(project: &Project, config: &Config) -> Vec<(PathBuf, Vec<u8>)> {
     const KEY: &str = "CFBundleURLTypes";
     if !config.ios.info_plist.contains_key(KEY) {
-        return false;
+        return Vec::new();
     }
     let mut wanted = config.info_plist_entries();
     wanted.retain(|key, _| key == KEY);
-    ios_folders(project).iter().any(|folder| {
-        std::fs::read(folder.join("Info.plist"))
-            .is_ok_and(|current| plist::merge(&current, &wanted, &[], &[]).is_ok_and(|merged| merged != current))
-    })
+    let infos = ios_folders(project).into_iter().map(|folder| folder.join("Info.plist"));
+    infos
+        .filter_map(|path| {
+            let current = std::fs::read(&path).ok()?;
+            let merged = plist::merge(&current, &wanted, &[], &[]).ok()?;
+            (merged != current).then_some((path, merged))
+        })
+        .collect()
 }
 
 /// Where the Android project lacks a place that `sync` adds to. Stops when a file has lost the end
@@ -936,7 +955,7 @@ pub struct Manifest {
 
 /// Whether the `src/plugins.rs` text registers `plugin` itself, which means `sync` added its crate.
 fn registers(plugins_rs: &str, plugin: &Plugin) -> bool {
-    let path = crate_path(plugin);
+    let path = crate_path(plugin.crate_name);
     // A plugin with guarded paths is built on the line before `.plugin(`.
     let builds = |line: &str| line.contains(".plugin(") || line.contains("let plugin = ");
     let mut above = "";
@@ -947,15 +966,15 @@ fn registers(plugins_rs: &str, plugin: &Plugin) -> bool {
     })
 }
 
-/// Whether a plugin under `[plugins.custom]` is built with the crate of `plugin`.
-fn custom_uses(config: &Config, plugin: &Plugin) -> bool {
-    let path = crate_path(plugin);
+/// Whether the code that builds a plugin under `[plugins.custom]` names this crate.
+fn custom_uses(config: &Config, crate_name: &str) -> bool {
+    let path = crate_path(crate_name);
     config.plugins.custom.iter().any(|(name, custom)| custom.init_code(name).is_some_and(|init| init.contains(&path)))
 }
 
 /// How Rust code names a plugin's crate, such as `tauri_plugin_store::`.
-fn crate_path(plugin: &Plugin) -> String {
-    format!("{}::", plugin.crate_name.replace('-', "_"))
+fn crate_path(crate_name: &str) -> String {
+    format!("{}::", crate_name.replace('-', "_"))
 }
 
 /// Stops at a plugin of the developer's own whose folder has no crate, which Cargo reports without
@@ -992,6 +1011,30 @@ fn cargo_target(systems: &[Os]) -> Option<String> {
     names.dedup();
     let systems = names.iter().map(|name| format!("target_os = \"{name}\"")).collect::<Vec<_>>().join(", ");
     Some(if names.len() == 1 { format!("cfg({systems})") } else { format!("cfg(any({systems}))") })
+}
+
+/// The systems that a table [`cargo_target`] can name is for, or `None` for another one.
+fn systems_of(target: &str) -> Option<Vec<Os>> {
+    let plain = |target: &str| target.replace(char::is_whitespace, "");
+    (1..1_u32 << EVERYWHERE.len())
+        .map(|set| (0..).zip(EVERYWHERE).filter(|(at, _)| set & (1 << at) != 0).map(|(_, os)| *os).collect())
+        .find(|systems: &Vec<Os>| cargo_target(systems).is_some_and(|name| plain(&name) == plain(target)))
+}
+
+/// The names of those of `systems` that no table with this crate is for. None when one of the
+/// tables has a condition that Lairport doesn't write, which may cover them.
+fn systems_without(doc: &DocumentMut, crate_name: &str, systems: &[Os]) -> Vec<&'static str> {
+    if has_dependency(doc, None, crate_name) {
+        return Vec::new();
+    }
+    let targets = doc.get("target").and_then(Item::as_table_like).into_iter().flat_map(|targets| targets.iter());
+    let covered: Option<Vec<Vec<Os>>> = targets
+        .filter(|(target, _)| has_dependency(doc, Some(target), crate_name))
+        .map(|(target, _)| systems_of(target))
+        .collect();
+    let Some(covered) = covered.map(|covered| covered.concat()) else { return Vec::new() };
+    let left_out = EVERYWHERE.iter().filter(|os| systems.contains(os) && !covered.contains(os));
+    left_out.map(|os| os.name()).collect()
 }
 
 /// Adds the enabled plugin crates to `apps/native/Cargo.toml`, raises those older than this CLI
@@ -1038,9 +1081,9 @@ pub fn update_manifest(text: &str, config: &Config, plugins_rs: &str) -> Result<
         }
     }
     let is_enabled = |plugin: &Plugin| enabled.contains(&plugin.crate_name);
-    let (managed, own): (Vec<&Plugin>, Vec<&Plugin>) = PLUGINS
-        .iter()
-        .partition(|plugin| is_enabled(plugin) || (registers(plugins_rs, plugin) && !custom_uses(config, plugin)));
+    let (managed, own): (Vec<&Plugin>, Vec<&Plugin>) = PLUGINS.iter().partition(|plugin| {
+        is_enabled(plugin) || (registers(plugins_rs, plugin) && !custom_uses(config, plugin.crate_name))
+    });
     let mut moving: Vec<(&str, Item)> = Vec::new();
     for plugin in &managed {
         let own_table = table(plugin);
@@ -1076,7 +1119,7 @@ pub fn update_manifest(text: &str, config: &Config, plugins_rs: &str) -> Result<
         }
     }
     for plugin in own {
-        if plugin_item(&doc, plugin.crate_name).is_some() && !custom_uses(config, plugin) {
+        if plugin_item(&doc, plugin.crate_name).is_some() && !custom_uses(config, plugin.crate_name) {
             warnings.push(format!(
                 "{NATIVE_DIR}/Cargo.toml has `{}`, which you added. To use it from pages, run `lairport install {}`.",
                 plugin.crate_name, plugin.key
@@ -1165,20 +1208,39 @@ const REGULAR: &str = "dependencies";
 const SOURCE_KEYS: [&str; 7] = ["version", "path", "git", "rev", "tag", "branch", "features"];
 
 /// Writes the crates under `[plugins.custom]`, each in the table for its systems, and removes those
-/// `sync` wrote for an entry that is gone. A line that the developer wrote stays as it is.
+/// `sync` wrote for an entry that is gone. A line that the developer wrote stays as it is, and so
+/// does one that an entry without a source still builds its plugin with: it is theirs from then on.
 fn update_custom_crates(
     doc: &mut DocumentMut,
     config: &Config,
     changes: &mut Vec<String>,
     warnings: &mut Vec<String>,
 ) -> Result<()> {
-    // Two entries can build plugins of one crate, each for its own systems.
-    let mut wanted: Vec<(String, &str, &CustomPlugin, Vec<Os>)> = Vec::new();
+    // Two entries can build plugins of one crate, each for its own systems and with its own features.
+    let mut wanted: Vec<(String, &str, CustomPlugin)> = Vec::new();
     for (name, plugin) in &config.plugins.custom {
         let Some(package) = plugin.package(name) else { continue };
-        match wanted.iter_mut().find(|(other, ..)| *other == package) {
-            Some((.., systems)) => systems.extend(&plugin.platforms),
-            None => wanted.push((package, name, plugin, plugin.platforms.clone())),
+        let Some((_, first, joined)) = wanted.iter_mut().find(|(other, ..)| *other == package) else {
+            wanted.push((package, name, plugin.clone()));
+            continue;
+        };
+        let source = |plugin: &CustomPlugin| {
+            let mut source = custom_source(plugin);
+            source.remove("features");
+            source
+        };
+        if !has_source(&value(source(joined)), &source(plugin)) {
+            return Err(miette!(
+                code = "sync::custom_sources_differ",
+                help = "give both entries the same `version`, `path` or `git`, with the same `rev` or `tag`",
+                "[plugins.custom.{first}] and [plugins.custom.{name}] both use the crate `{package}`, but not from the same source"
+            ));
+        }
+        joined.platforms.extend(&plugin.platforms);
+        for feature in &plugin.features {
+            if !joined.features.contains(feature) {
+                joined.features.push(feature.clone());
+            }
         }
     }
 
@@ -1194,12 +1256,16 @@ fn update_custom_crates(
         let target = (table != REGULAR).then_some(table.as_str());
         let stays = wanted
             .iter()
-            .any(|(wanted, _, _, systems)| wanted == package && cargo_target(systems).as_deref() == target);
+            .any(|(wanted, _, plugin)| wanted == package && cargo_target(&plugin.platforms).as_deref() == target);
+        let unwanted = !wanted.iter().any(|(wanted, ..)| wanted == package);
+        if unwanted && custom_uses(config, package) {
+            continue;
+        }
         if stays && has_dependency(doc, target, package) {
             continue;
         }
         let Some(item) = take_dependency(doc, target, package) else { continue };
-        if !wanted.iter().any(|(wanted, ..)| wanted == package) {
+        if unwanted {
             changes.push(format!(
                 "Removed `{package}` from {NATIVE_DIR}/Cargo.toml, because no [plugins.custom] entry in lairport.toml uses it."
             ));
@@ -1208,9 +1274,9 @@ fn update_custom_crates(
     }
 
     let mut written: Vec<(String, String)> = Vec::new();
-    for (package, name, plugin, systems) in wanted {
-        let source = custom_source(plugin);
-        let target = cargo_target(&systems);
+    for (package, name, plugin) in wanted {
+        let source = custom_source(&plugin);
+        let target = cargo_target(&plugin.platforms);
         let table = target.clone().unwrap_or_else(|| REGULAR.to_owned());
         let is_written = before.contains(&(package.clone(), table.clone()));
         if let Some(own) = plugin_item(doc, &package)
@@ -1219,6 +1285,17 @@ fn update_custom_crates(
             if !has_source(own, &source) {
                 warnings.push(format!(
                     "{NATIVE_DIR}/Cargo.toml has your own line for `{package}`, which differs from [plugins.custom.{name}] in lairport.toml. The app uses yours. To use the one in lairport.toml, delete the line and run `lairport sync`."
+                ));
+            }
+            let left_out = systems_without(doc, &package, &plugin.platforms);
+            if !left_out.is_empty() {
+                let table = match &target {
+                    Some(target) => format!("[target.'{target}'.dependencies]"),
+                    None => format!("[{REGULAR}]"),
+                };
+                warnings.push(format!(
+                    "{NATIVE_DIR}/Cargo.toml has your own line for `{package}` in a table that leaves out {}, where [plugins.custom.{name}] in lairport.toml uses it. Move the line to {table}.",
+                    left_out.join(" and ")
                 ));
             }
             continue;
@@ -1935,6 +2012,59 @@ mod tests {
         let table = "[target.'cfg(any(target_os = \"ios\", target_os = \"macos\"))'.dependencies]\ntauri-plugin-hello = \"=1.0.0\"\n";
         assert!(manifest.contains(table), "{manifest}");
         assert_eq!(update_manifest(&manifest, &config, "").unwrap().text, manifest);
+    }
+
+    #[test]
+    fn custom_plugins_that_share_a_crate_join_their_features() {
+        let two = |second: &str| {
+            config(&format!(
+                "[plugins.custom.a]\ncrate = \"tauri-plugin-x\"\nversion = \"=1.0.0\"\nfeatures = [\"a\", \"both\"]\n[plugins.custom.b]\ncrate = \"tauri-plugin-x\"\n{second}\nfeatures = [\"both\", \"b\"]\n"
+            ))
+        };
+        let manifest = update_manifest(NATIVE, &two("version = \"=1.0.0\""), "").unwrap().text;
+        let line = "tauri-plugin-x = { version = \"=1.0.0\", features = [\"a\", \"both\", \"b\"] }\n";
+        assert!(manifest.contains(line), "{manifest}");
+
+        for other in ["version = \"=2.0.0\"", "path = \"plugins/x\""] {
+            let error = update_manifest(NATIVE, &two(other), "").err().expect("one crate has one source");
+            assert_eq!(error.code().unwrap().to_string(), "sync::custom_sources_differ");
+            let text = error.to_string();
+            assert!(text.contains("[plugins.custom.a]") && text.contains("[plugins.custom.b]"), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_line_of_your_own_must_cover_the_plugins_systems() {
+        let entry = custom("version = \"=1.0.0\"\nplatforms = [\"ios\", \"macos\"]\n");
+        let warnings = |targets: &[&str]| {
+            let tables: String = targets
+                .iter()
+                .map(|target| format!("\n[target.'{target}'.dependencies]\ntauri-plugin-hello = \"=1.0.0\"\n"))
+                .collect();
+            update_manifest(&format!("{NATIVE}{tables}"), &entry, "").unwrap().warnings
+        };
+        let warned = warnings(&[MOBILE_TARGET]);
+        assert_eq!(warned.len(), 1, "{warned:?}");
+        assert!(warned[0].contains("leaves out macos, where [plugins.custom.hello]"), "{warned:?}");
+        let table = "Move the line to [target.'cfg(any(target_os = \"ios\", target_os = \"macos\"))'.dependencies].";
+        assert!(warned[0].ends_with(table), "{warned:?}");
+
+        assert!(warnings(&[MOBILE_TARGET, "cfg(target_os=\"macos\")"]).is_empty());
+        assert!(warnings(&[MOBILE_TARGET, DESKTOP_TARGET]).is_empty());
+        // One that Lairport can't read may cover them.
+        assert!(warnings(&["cfg(target_vendor = \"apple\")"]).is_empty());
+    }
+
+    #[test]
+    fn a_crate_that_init_still_names_becomes_your_own() {
+        let written = update_manifest(NATIVE, &custom("version = \"=1.0.0\"\n"), "").unwrap().text;
+        let fork = "tauri-plugin-hello = { path = \"../../../hello\" }\n";
+        let edited = written.replace("tauri-plugin-hello = \"=1.0.0\"\n", fork);
+        let manifest = update_manifest(&edited, &custom("init = \"tauri_plugin_hello::init()\"\n"), "").unwrap();
+        assert!(manifest.text.contains(fork) && !manifest.text.contains("metadata"), "{}", manifest.text);
+        assert!(manifest.changes.is_empty(), "{:?}", manifest.changes);
+        let after = update_manifest(&manifest.text, &config_without_custom(), "").unwrap().text;
+        assert!(after.contains(fork), "{after}");
     }
 
     #[test]

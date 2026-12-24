@@ -971,6 +971,10 @@ pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
             ui::step(format!("Running {}...", ui::cyan(tauri.display())));
         }
     }
+    let stop_watching = Arc::new(AtomicBool::new(false));
+    if ios.is_some() {
+        watch_url_types(project.clone(), stop_watching.clone());
+    }
     let several = args.platforms.len() > 1;
     let desktop = args.platforms.contains(&Platform::Desktop);
     let android = args.platforms.contains(&Platform::Android);
@@ -1006,7 +1010,6 @@ pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
     let app_id = config.app.id.clone();
     let installed_before = watched.as_ref().and_then(|device| android::last_installed(&device.serial, &app_id));
     let process_before = simulator.as_ref().and_then(|udid| ios::app_process(udid, &app_id));
-    let stop_watching = Arc::new(AtomicBool::new(false));
     // The desktop app can open before the server is seen to answer.
     let (waiting, opened) = (Cell::new(false), Cell::new(false));
     let ready = || {
@@ -1194,6 +1197,24 @@ fn watch_for_launch(running: impl Fn() -> bool + Send + 'static, stop: Arc<Atomi
             }
         }
     });
+}
+
+/// Puts the app's own `CFBundleURLTypes` back while `dev ios` runs, each time the deep-link plugin's
+/// build script takes them out. Xcode may have read the file by then, so it says what to do.
+// Upstream: not reported yet. Remove when tauri-plugin-deep-link keeps the app's entries.
+fn watch_url_types(project: Project, stop: Arc<AtomicBool>) -> std::thread::JoinHandle<()> {
+    std::thread::spawn(move || {
+        while !stop.load(Ordering::SeqCst) {
+            // Read each time: `lairport sync` may write new entries while dev runs.
+            let put_back = project.config().and_then(|config| sync::put_back_url_types(&project, &config));
+            if put_back.is_ok_and(|lost| lost) {
+                ui::warn(
+                    "The deep-link plugin's build replaced your CFBundleURLTypes in the Xcode project. They are back, but this app may not open those links yet. If it doesn't, stop dev with Ctrl+C and run `lairport dev ios` again.",
+                );
+            }
+            std::thread::sleep(Duration::from_secs(1));
+        }
+    })
 }
 
 /// Hides Gradle's warnings about Tauri's template and the device's own logs, keeping the app's
@@ -2023,6 +2044,48 @@ mod tests {
     use crate::android::Device;
     use crate::process::{Log, Process};
     use crate::project::Project;
+
+    #[test]
+    fn dev_puts_back_url_types_a_plugins_build_replaced() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let root = tempfile::tempdir().unwrap();
+        let project = Project { root: root.path().into(), package_name: "acme".into() };
+        let folder = project.native_dir().join("gen/apple/acme_iOS");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(project.native_dir().join("Cargo.toml"), "[package]\nname = \"acme-native\"\n").unwrap();
+        std::fs::write(
+            root.path().join("lairport.toml"),
+            "[app]\nid = \"com.acme.app\"\nname = \"Acme\"\n[server]\nurl = \"https://acme.com\"\n[deep_links]\nschemes = [\"acme\"]\n[ios.info_plist]\nCFBundleURLTypes = [{ CFBundleURLSchemes = [\"fb123\"] }]\n",
+        )
+        .unwrap();
+        let info = folder.join("Info.plist");
+        let types = || -> usize {
+            let info = plist::from_file::<_, serde_json::Value>(&info).unwrap();
+            info["CFBundleURLTypes"].as_array().unwrap().len()
+        };
+        // As the plugin's build script leaves it, with a key that Tauri added for dev.
+        let schemes = serde_json::json!({
+            "CFBundleURLTypes": [{ "CFBundleURLSchemes": ["acme"] }],
+            "NSLocalNetworkUsageDescription": "Loads the app.",
+        });
+        let stop = Arc::new(AtomicBool::new(false));
+        plist::to_file_xml(&info, &schemes).unwrap();
+        let watcher = super::watch_url_types(project, stop.clone());
+        for _ in 0..200 {
+            if types() == 2 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        stop.store(true, Ordering::SeqCst);
+        watcher.join().unwrap();
+        assert_eq!(types(), 2);
+        let after = plist::from_file::<_, serde_json::Value>(&info).unwrap();
+        assert_eq!(after["CFBundleURLTypes"][1]["CFBundleURLSchemes"][0], "fb123");
+        assert_eq!(after["NSLocalNetworkUsageDescription"], "Loads the app.");
+    }
 
     #[test]
     fn a_tunnel_has_a_problem_only_when_the_app_does_not_answer() {

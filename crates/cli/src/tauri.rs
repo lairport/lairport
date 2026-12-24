@@ -106,6 +106,15 @@ pub fn apart(process: &mut Process, project: &Project, platform: &str) {
     }
 }
 
+/// The build folders that [`process`] and [`apart`] give the app for `platform`.
+pub fn build_dirs(project: &Project, platform: &str) -> Vec<PathBuf> {
+    match std::env::var_os("CARGO_BUILD_BUILD_DIR") {
+        // Cargo runs in `apps/native`.
+        Some(dir) => vec![project.native_dir().join(dir)],
+        None => vec![project.path(BUILD_DIR), project.path(&format!("{BUILD_DIR}/{platform}"))],
+    }
+}
+
 /// What `tauri --version` says about the Tauri CLI.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Probe {

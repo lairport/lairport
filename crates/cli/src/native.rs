@@ -277,7 +277,8 @@ fn project_yml_hash(apple: &Path, config: &Config) -> Option<String> {
 }
 
 /// Runs `xcodegen`, records the `project.yml` it read, and syncs again, because it also writes
-/// `Info.plist` and the entitlements.
+/// `Info.plist` and the entitlements. The build scripts of plugins write their keys there too, and
+/// run again in the next build.
 fn update_xcode_project(project: &Project, config: &Config, xcodegen: &Process) -> Result<()> {
     xcodegen.run(project).map_err(|error| {
         miette!(
@@ -286,11 +287,43 @@ fn update_xcode_project(project: &Project, config: &Config, xcodegen: &Process) 
             "cannot add the privacy manifest and settings to the Xcode project: {error}"
         )
     })?;
+    // Before the stamp, so a failure here runs both again.
+    for dir in tauri::build_dirs(project, Platform::Ios.tauri()) {
+        forget_plugin_builds(&dir, &project.native_locked_with("tauri-plugin"))?;
+    }
     let apple = project.native_dir().join("gen/apple");
     if let Some(stamp) = Stamp::read(&apple) {
         Stamp { project: project_yml_hash(&apple, config), ..stamp }.write(&apple)?;
     }
     sync::write(&sync::plan(project, config, Some(Platform::Ios))?)
+}
+
+/// Makes Cargo run the build scripts of `plugins` again for iOS, by removing what it saved of their
+/// output in `build_dir`. A plugin's script adds its keys to `Info.plist` and the entitlements, but
+/// Cargo doesn't watch those files, so a new Xcode project would stay without the keys.
+// Upstream: not reported yet. Remove when tauri-plugin emits `rerun-if-changed` for those files.
+fn forget_plugin_builds(build_dir: &Path, plugins: &[String]) -> Result<()> {
+    let folders = |dir: &Path| {
+        let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
+        entries.map(|entry| entry.path()).filter(|path| path.is_dir()).collect::<Vec<_>>()
+    };
+    let name = |path: &Path| path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let targets = folders(build_dir).into_iter().filter(|dir| name(dir).contains("-apple-ios"));
+    for package in targets.flat_map(|target| folders(&target)).flat_map(|profile| folders(&profile.join("build"))) {
+        let named = name(&package);
+        // Newer Cargo versions write `<crate>/<hash>/run/stdout`, older ones `<crate>-<hash>/output`.
+        let outputs = if plugins.contains(&named) {
+            folders(&package).iter().map(|unit| unit.join("run/stdout")).collect()
+        } else if named.rsplit_once('-').is_some_and(|(plugin, _)| plugins.iter().any(|name| name == plugin)) {
+            vec![package.join("output")]
+        } else {
+            Vec::new()
+        };
+        for output in outputs.iter().filter(|output| output.exists()) {
+            std::fs::remove_file(output).map_err(cannot_remove(output))?;
+        }
+    }
+    Ok(())
 }
 
 /// The App Store refuses an app icon with an alpha channel, which `tauri icon` keeps from a
@@ -568,9 +601,33 @@ mod project_tests {
         command.program = stub.display().to_string();
         let sync = |config: &Config| sync::write(&sync::plan(&project, config, Some(Platform::Ios)).unwrap()).unwrap();
 
+        std::fs::write(
+            project.path("Cargo.lock"),
+            "[[package]]\nname = \"tauri-plugin-ble\"\nversion = \"1.0.0\"\ndependencies = [\"tauri\", \"tauri-plugin 2.8.1\"]\n\n[[package]]\nname = \"ring\"\nversion = \"0.17.0\"\ndependencies = [\"cc\"]\n",
+        )
+        .unwrap();
+        let output = |path: &str| {
+            let path = project.path("target/mobile-build").join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, "").unwrap();
+            path
+        };
+        let plugins = [
+            "aarch64-apple-ios/release/build/tauri-plugin-ble-0a1b/output",
+            "ios/aarch64-apple-ios-sim/debug/build/tauri-plugin-ble/0a1b/run/stdout",
+        ]
+        .map(output);
+        let others = [
+            "aarch64-apple-ios/release/build/ring-0a1b/output",
+            "aarch64-linux-android/debug/build/tauri-plugin-ble-0a1b/output",
+        ]
+        .map(output);
+
         sync(&config);
         assert!(needs_xcodegen(&project, &config));
         update_xcode_project(&project, &config, &command).unwrap();
+        assert!(plugins.iter().all(|path| !path.exists()), "the build scripts of plugins run again");
+        assert!(others.iter().all(|path| path.exists()), "the others don't");
         assert!(!needs_xcodegen(&project, &config));
         let info: serde_json::Value = plist::from_file(app.join("Info.plist")).unwrap();
         assert!(info.get("UISupportedInterfaceOrientations").is_some(), "synced after xcodegen: {info}");

@@ -860,6 +860,20 @@ impl Project {
         locked_in(&self.native_lock(), crate_name)
     }
 
+    /// The crates of the native app that depend on `crate_name`.
+    pub fn native_locked_with(&self, crate_name: &str) -> Vec<String> {
+        let lock = std::fs::read_to_string(self.native_lock()).ok().and_then(|text| text.parse::<DocumentMut>().ok());
+        let packages = lock.as_ref().and_then(|lock| lock.get("package")?.as_array_of_tables());
+        let depends = |package: &&toml_edit::Table| {
+            let crates = package.get("dependencies").and_then(|crates| crates.as_array());
+            // Such as `tauri-plugin 2.8.1` when the app has two versions of it.
+            let mut names = crates.into_iter().flatten().filter_map(|name| name.as_str()?.split(' ').next());
+            names.any(|name| name == crate_name)
+        };
+        let users = packages.into_iter().flatten().filter(depends);
+        users.filter_map(|package| Some(package.get("name")?.as_str()?.to_owned())).collect()
+    }
+
     /// The app's `laravel-rust` version when it is older than the oldest Lairport works with.
     pub fn outdated_laravel_rust(&self) -> Option<String> {
         self.laravel_rust_version().filter(|version| minor_version(version).is_some_and(|v| v < LARAVEL_RUST.0))
