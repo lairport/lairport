@@ -2277,6 +2277,10 @@ fn generated_docs_are_up_to_date() {
 #[test]
 fn plugin_docs_match_the_registry() {
     let repository = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    // Neither the published crate nor the public repository has the guides.
+    if !repository.join("docs-site").exists() {
+        return;
+    }
     let page = |name: &str| std::fs::read_to_string(repository.join("docs-site/src/content/docs").join(name)).unwrap();
     let (table, status, licensing) = (page("native-plugins.mdx"), page("status.mdx"), page("licensing.mdx"));
 
@@ -13543,7 +13547,8 @@ fn every_dry_run_lists_its_steps_as_json() {
         (root, &["dev", "android", "--tunnel", "cloudflared"], "open a tunnel to port 8080 with cloudflared"),
         (root, &["build", "android"], "lairport sync"),
         (root, &["submit", "android"], "to the internal track of com.acme.app on Google Play"),
-        (root, &["credentials", "android", "create"], "keytool -genkeypair"),
+        // Windows names keytool.exe by its full path.
+        (root, &["credentials", "android", "create"], " -genkeypair "),
         (root, &["credentials", "android", "setup", "--project", "acme"], "gcloud services enable"),
     ] {
         let report = report(dir, args);
