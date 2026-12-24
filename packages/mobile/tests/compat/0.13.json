@@ -1,0 +1,1315 @@
+{
+    "version": "0.13.1",
+    "plugins": {
+        "barcode-scanner": ["android", "ios"],
+        "biometric": ["android", "ios"],
+        "biometric-login": ["android", "ios"],
+        "browser": ["android", "ios"],
+        "camera": ["android", "ios"],
+        "clipboard-manager": ["android", "ios", "macos"],
+        "deep-link": ["android", "ios", "macos"],
+        "device": ["android", "ios"],
+        "dialog": ["android", "ios", "macos"],
+        "geolocation": ["android", "ios"],
+        "haptics": ["android", "ios"],
+        "keyboard": ["android", "ios"],
+        "media": ["android", "ios"],
+        "microphone": ["android", "ios"],
+        "notification": ["android", "ios", "macos"],
+        "oauth": ["android", "ios"],
+        "offline": ["android", "ios"],
+        "opener": ["android", "ios", "macos"],
+        "os": ["android", "ios", "macos"],
+        "privacy-screen": ["android", "ios"],
+        "push-notifications": ["android", "ios"],
+        "review": ["android", "ios"],
+        "secure-storage": ["android", "ios"],
+        "share": ["android", "ios"],
+        "sqlite": ["android", "ios"],
+        "store": ["android", "ios", "macos"],
+        "transfer": ["android", "ios", "macos"]
+    },
+    "commands": {
+        "plugin:barcode-scanner|cancel": {
+            "platforms": ["android", "ios"],
+            "arguments": {}
+        },
+        "plugin:barcode-scanner|check_permissions": {
+            "platforms": ["android", "ios"],
+            "arguments": {}
+        },
+        "plugin:barcode-scanner|open_app_settings": {
+            "platforms": ["android", "ios"]
+        },
+        "plugin:barcode-scanner|request_permissions": {
+            "platforms": ["android", "ios"],
+            "arguments": {}
+        },
+        "plugin:barcode-scanner|scan": {
+            "platforms": ["android", "ios"],
+            "arguments": {
+                "cameraDirection": "string",
+                "windowed": "boolean"
+            }
+        },
+        "plugin:barcode-scanner|vibrate": {
+            "platforms": ["android", "ios"]
+        },
+        "plugin:biometric-login|disable": {
+            "platforms": ["android", "ios"],
+            "arguments": {}
+        },
+        "plugin:biometric-login|enable": {
+            "platforms": ["android", "ios"],
+            "arguments": {
+                "account?": "string",
+                "reason": "string",
+                "title?": "string"
+            }
+        },
+        "plugin:biometric-login|restore": {
+            "platforms": ["android", "ios"],
+            "arguments": {
+                "reason": "string",
+                "title?": "string",
+                "verify?": "string"
+            }
+        },
+        "plugin:biometric-login|status": {
+            "platforms": ["android", "ios"],
+            "arguments": {}
+        },
+        "plugin:biometric|authenticate": {
+            "platforms": ["android", "ios"],
+            "arguments": {
+                "allowDeviceCredential": "boolean",
+                "cancelTitle?": "string",
+                "reason": "string",
+                "title": "string"
+            }
+        },
+        "plugin:biometric|status": {
+            "platforms": ["android", "ios"],
+            "arguments": {}
+        },
+        "plugin:browser|open": {
+            "platforms": ["android", "ios"],
+            "arguments": {
+                "url": "string"
+            }
+        },
+        "plugin:camera|pick": {
+            "platforms": ["android", "ios"],
+            "arguments": {
+                "options": "object",
+                "options.keepLocation?": "boolean",
+                "options.limit?": "number",
+                "options.maxSize?": "number",
+                "options.multiple": "boolean",
+                "options.quality?": "number",
+                "options.type?": "string"
+            }
+        },
+        "plugin:camera|read": {
+            "platforms": ["android", "ios"],
+            "arguments": {
+                "id": "string"
+            }
+        },
+        "plugin:camera|record_video": {
+            "platforms": ["android", "ios"],
+            "arguments": {
+                "options": "object",
+                "options.camera?": "string",
+                "options.maxDuration?": "number"
+            }
+        },
+        "plugin:camera|save": {
+            "platforms": ["android", "ios"],
+            "arguments": {
+                "file": "object",
+                "file.data?": "string",
+                "file.name?": "string",
+                "file.path?": "string",
+                "file.type?": "string"
+            }
+        },
+        "plugin:camera|take_photo": {
+            "platforms": ["android", "ios"],
+            "arguments": {
+                "options": "object",
+                "options.as?": "string",
+                "options.camera?": "string",
+                "options.keepLocation?": "boolean",
+                "options.maxSize?": "number",
+                "options.quality?": "number"
+            }
+        },
+        "plugin:clipboard-manager|read_text": {
+            "platforms": ["android", "ios", "macos"],
+            "arguments": {}
+        },
+        "plugin:clipboard-manager|write_text": {
+            "platforms": ["android", "ios", "macos"],
+            "arguments": {
+                "text": "string"
+            }
+        },
+        "plugin:deep-link|get_current": {
+            "platforms": ["android", "ios", "macos"]
+        },
+        "plugin:device|battery": {
+            "platforms": ["android", "ios"],
+            "arguments": {}
+        },
+        "plugin:device|flashlight": {
+            "platforms": ["android", "ios"],
+            "arguments": {
+                "on": "boolean"
+            }
+        },
+        "plugin:device|install_id": {
+            "platforms": ["android", "ios"],
+            "arguments": {}
+        },
+        "plugin:device|model": {
+            "platforms": ["android", "ios"],
+            "arguments": {}
+        },
+        "plugin:device|open_settings": {
+            "platforms": ["android", "ios"],
+            "arguments": {}
+        },
+        "plugin:dialog|message": {
+            "platforms": ["android", "ios", "macos"],
+            "arguments": {
+                "buttons": "object | string",
+                "buttons.OkCancelCustom": "array",
+                "buttons.OkCancelCustom[]": "string",
+                "kind?": "string",
+                "message": "string",
+                "title?": "string"
+            }
+        },
+        "plugin:dialog|open": {
+            "platforms": ["android", "ios", "macos"]
+        },
+        "plugin:dialog|save": {
+            "platforms": ["android", "ios", "macos"]
+        },
+        "plugin:event|listen": {
+            "platforms": ["android", "ios", "macos"],
+            "arguments": {
+                "event": "string",
+                "handler": "number",
+                "target": "object",
+                "target.kind": "string"
+            }
+        },
+        "plugin:event|unlisten": {
+            "platforms": ["android", "ios", "macos"],
+            "arguments": {
+                "event": "string",
+                "eventId": "number"
+            }
+        },
+        "plugin:geolocation|check_permissions": {
+            "platforms": ["android", "ios"],
+            "arguments": {}
+        },
+        "plugin:geolocation|clear_watch": {
+            "platforms": ["android", "ios"],
+            "arguments": {
+                "channelId": "number"
+            }
+        },
+        "plugin:geolocation|get_current_position": {
+            "platforms": ["android", "ios"],
+            "arguments": {
+                "options": "object",
+                "options.enableHighAccuracy": "boolean",
+                "options.maximumAge": "number",
+                "options.timeout": "number"
+            }
+        },
+        "plugin:geolocation|request_permissions": {
+            "platforms": ["android", "ios"],
+            "arguments": {
+                "permissions": "array",
+                "permissions[]": "string"
+            }
+        },
+        "plugin:geolocation|watch_position": {
+            "platforms": ["android", "ios"],
+            "arguments": {
+                "channel": "string",
+                "options": "object",
+                "options.enableHighAccuracy": "boolean",
+                "options.maximumAge": "number",
+                "options.timeout": "number"
+            }
+        },
+        "plugin:haptics|impact_feedback": {
+            "platforms": ["android", "ios"],
+            "arguments": {
+                "style": "string"
+            }
+        },
+        "plugin:haptics|notification_feedback": {
+            "platforms": ["android", "ios"],
+            "arguments": {
+                "type": "string"
+            }
+        },
+        "plugin:haptics|selection_feedback": {
+            "platforms": ["android", "ios"],
+            "arguments": {}
+        },
+        "plugin:haptics|vibrate": {
+            "platforms": ["android", "ios"],
+            "arguments": {
+                "duration": "number"
+            }
+        },
+        "plugin:keyboard|accessory_bar": {
+            "platforms": ["android", "ios"],
+            "arguments": {
+                "visible": "boolean"
+            }
+        },
+        "plugin:keyboard|hide": {
+            "platforms": ["android", "ios"],
+            "arguments": {}
+        },
+        "plugin:keyboard|register_listener": {
+            "platforms": ["android", "ios"],
+            "arguments": {
+                "event": "string",
+                "handler": "string"
+            }
+        },
+        "plugin:keyboard|remove_listener": {
+            "platforms": ["android", "ios"]
+        },
+        "plugin:lairport-files|copy_file": {
+            "platforms": ["android", "ios", "macos"],
+            "arguments": {
+                "from": "string",
+                "overwrite": "boolean",
+                "to": "string"
+            }
+        },
+        "plugin:lairport-files|list": {
+            "platforms": ["android", "ios", "macos"],
+            "arguments": {
+                "folder?": "string"
+            }
+        },
+        "plugin:lairport-files|move_file": {
+            "platforms": ["android", "ios", "macos"],
+            "arguments": {
+                "from": "string",
+                "overwrite": "boolean",
+                "to": "string"
+            }
+        },
+        "plugin:lairport|action_sheet": {
+            "platforms": ["android", "ios", "macos"],
+            "arguments": {
+                "actions": "array",
+                "actions[]": "object",
+                "actions[].destructive": "boolean",
+                "actions[].label": "string",
+                "cancelLabel?": "string",
+                "message?": "string",
+                "title?": "string"
+            }
+        },
+        "plugin:lairport|connect_bars": {
+            "platforms": ["android", "ios", "macos"]
+        },
+        "plugin:lairport|device_secure": {
+            "platforms": ["android", "ios", "macos"],
+            "arguments": {}
+        },
+        "plugin:lairport|local_network": {
+            "platforms": ["android", "ios", "macos"]
+        },
+        "plugin:lairport|lock_orientation": {
+            "platforms": ["android", "ios", "macos"],
+            "arguments": {
+                "orientation?": "string"
+            }
+        },
+        "plugin:lairport|page_dialog": {
+            "platforms": ["android", "ios", "macos"]
+        },
+        "plugin:lairport|register_listener": {
+            "platforms": ["android", "ios", "macos"],
+            "arguments": {
+                "event": "string",
+                "handler": "string"
+            }
+        },
+        "plugin:lairport|set_theme": {
+            "platforms": ["android", "ios", "macos"],
+            "arguments": {
+                "theme": "string"
+            }
+        },
+        "plugin:lairport|share": {
+            "platforms": ["android", "ios", "macos"],
+            "arguments": {
+                "text": "string",
+                "title": "string",
+                "url": "string"
+            }
+        },
+        "plugin:lairport|title": {
+            "platforms": ["android", "ios", "macos"]
+        },
+        "plugin:lairport|toast": {
+            "platforms": ["android", "ios", "macos"],
+            "arguments": {
+                "duration": "string",
+                "message": "string"
+            }
+        },
+        "plugin:lairport|visiting": {
+            "platforms": ["android", "ios", "macos"],
+            "arguments": {
+                "url": "string"
+            }
+        },
+        "plugin:media|pause": {
+            "platforms": ["android", "ios"],
+            "arguments": {}
+        },
+        "plugin:media|play": {
+            "platforms": ["android", "ios"],
+            "arguments": {
+                "item": "object",
+                "item.album?": "string",
+                "item.artist?": "string",
+                "item.artwork?": "string",
+                "item.title": "string",
+                "item.url": "string"
+            }
+        },
+        "plugin:media|register_listener": {
+            "platforms": ["android", "ios"],
+            "arguments": {
+                "event": "string",
+                "handler": "string"
+            }
+        },
+        "plugin:media|remove_listener": {
+            "platforms": ["android", "ios"]
+        },
+        "plugin:media|resume": {
+            "platforms": ["android", "ios"],
+            "arguments": {}
+        },
+        "plugin:media|seek": {
+            "platforms": ["android", "ios"],
+            "arguments": {
+                "seconds": "number"
+            }
+        },
+        "plugin:media|state": {
+            "platforms": ["android", "ios"],
+            "arguments": {}
+        },
+        "plugin:media|stop": {
+            "platforms": ["android", "ios"],
+            "arguments": {}
+        },
+        "plugin:microphone|pause": {
+            "platforms": ["android", "ios"],
+            "arguments": {}
+        },
+        "plugin:microphone|read": {
+            "platforms": ["android", "ios"],
+            "arguments": {
+                "path": "string"
+            }
+        },
+        "plugin:microphone|register_listener": {
+            "platforms": ["android", "ios"],
+            "arguments": {
+                "event": "string",
+                "handler": "string"
+            }
+        },
+        "plugin:microphone|remove_listener": {
+            "platforms": ["android", "ios"]
+        },
+        "plugin:microphone|resume": {
+            "platforms": ["android", "ios"],
+            "arguments": {}
+        },
+        "plugin:microphone|start": {
+            "platforms": ["android", "ios"],
+            "arguments": {}
+        },
+        "plugin:microphone|stop": {
+            "platforms": ["android", "ios"],
+            "arguments": {}
+        },
+        "plugin:notifications|batch": {
+            "platforms": ["android", "ios"]
+        },
+        "plugin:notifications|cancel": {
+            "platforms": ["android", "ios"]
+        },
+        "plugin:notifications|cancel_all": {
+            "platforms": ["android", "ios"]
+        },
+        "plugin:notifications|check_permissions": {
+            "platforms": ["android", "ios"]
+        },
+        "plugin:notifications|create_channel": {
+            "platforms": ["android", "ios"]
+        },
+        "plugin:notifications|delete_channel": {
+            "platforms": ["android", "ios"]
+        },
+        "plugin:notifications|get_active": {
+            "platforms": ["android", "ios"]
+        },
+        "plugin:notifications|get_pending": {
+            "platforms": ["android", "ios"]
+        },
+        "plugin:notifications|is_permission_granted": {
+            "platforms": ["android", "ios"],
+            "arguments": {}
+        },
+        "plugin:notifications|list_channels": {
+            "platforms": ["android", "ios"]
+        },
+        "plugin:notifications|notify": {
+            "platforms": ["android", "ios"],
+            "arguments": {
+                "options": "object",
+                "options.body?": "string",
+                "options.icon": "string",
+                "options.title": "string"
+            }
+        },
+        "plugin:notifications|permission_state": {
+            "platforms": ["android", "ios"]
+        },
+        "plugin:notifications|register_action_types": {
+            "platforms": ["android", "ios"]
+        },
+        "plugin:notifications|register_for_push_notifications": {
+            "platforms": ["android", "ios"],
+            "arguments": {}
+        },
+        "plugin:notifications|register_listener": {
+            "platforms": ["android", "ios"],
+            "arguments": {
+                "event": "string",
+                "handler": "string"
+            }
+        },
+        "plugin:notifications|remove_active": {
+            "platforms": ["android", "ios"]
+        },
+        "plugin:notifications|remove_listener": {
+            "platforms": ["android", "ios"]
+        },
+        "plugin:notifications|request_permission": {
+            "platforms": ["android", "ios"],
+            "arguments": {}
+        },
+        "plugin:notifications|set_click_listener_active": {
+            "platforms": ["android", "ios"],
+            "arguments": {
+                "active": "boolean"
+            }
+        },
+        "plugin:notifications|show": {
+            "platforms": ["android", "ios"]
+        },
+        "plugin:notifications|unregister_for_push_notifications": {
+            "platforms": ["android", "ios"],
+            "arguments": {}
+        },
+        "plugin:notification|batch": {
+            "platforms": ["android", "ios", "macos"]
+        },
+        "plugin:notification|cancel": {
+            "platforms": ["android", "ios", "macos"]
+        },
+        "plugin:notification|check_permissions": {
+            "platforms": ["android", "ios", "macos"]
+        },
+        "plugin:notification|create_channel": {
+            "platforms": ["android", "ios", "macos"]
+        },
+        "plugin:notification|delete_channel": {
+            "platforms": ["android", "ios", "macos"]
+        },
+        "plugin:notification|get_active": {
+            "platforms": ["android", "ios", "macos"]
+        },
+        "plugin:notification|get_pending": {
+            "platforms": ["android", "ios", "macos"]
+        },
+        "plugin:notification|is_permission_granted": {
+            "platforms": ["android", "ios", "macos"]
+        },
+        "plugin:notification|list_channels": {
+            "platforms": ["android", "ios", "macos"]
+        },
+        "plugin:notification|notify": {
+            "platforms": ["android", "ios", "macos"]
+        },
+        "plugin:notification|permission_state": {
+            "platforms": ["android", "ios", "macos"]
+        },
+        "plugin:notification|register_action_types": {
+            "platforms": ["android", "ios", "macos"]
+        },
+        "plugin:notification|register_listener": {
+            "platforms": ["android", "ios", "macos"]
+        },
+        "plugin:notification|remove_active": {
+            "platforms": ["android", "ios", "macos"]
+        },
+        "plugin:notification|remove_listener": {
+            "platforms": ["android", "ios", "macos"]
+        },
+        "plugin:notification|request_permission": {
+            "platforms": ["android", "ios", "macos"]
+        },
+        "plugin:notification|show": {
+            "platforms": ["android", "ios", "macos"]
+        },
+        "plugin:oauth|redirect_uri": {
+            "platforms": ["android", "ios"],
+            "arguments": {}
+        },
+        "plugin:oauth|refresh": {
+            "platforms": ["android", "ios"],
+            "arguments": {
+                "clientId": "string",
+                "refreshToken": "string",
+                "tokenUrl": "string"
+            }
+        },
+        "plugin:oauth|sign_in": {
+            "platforms": ["android", "ios"],
+            "arguments": {
+                "authorizeUrl": "string",
+                "clientId": "string",
+                "ephemeral": "boolean",
+                "params": "object",
+                "params.prompt?": "string",
+                "redirectUri": "string",
+                "scopes": "array",
+                "scopes[]": "string",
+                "tokenUrl": "string"
+            }
+        },
+        "plugin:offline|entries": {
+            "platforms": ["android", "ios"],
+            "arguments": {}
+        },
+        "plugin:offline|forget": {
+            "platforms": ["android", "ios"],
+            "arguments": {
+                "id": "string"
+            }
+        },
+        "plugin:offline|queue": {
+            "platforms": ["android", "ios"],
+            "arguments": {
+                "entry": "object",
+                "entry.data": "null | object",
+                "entry.data.text": "string",
+                "entry.id": "string",
+                "entry.method": "string",
+                "entry.url": "string"
+            }
+        },
+        "plugin:offline|record": {
+            "platforms": ["android", "ios"],
+            "arguments": {
+                "id": "string",
+                "response": "object",
+                "response.body": "object",
+                "response.status": "number",
+                "status": "string"
+            }
+        },
+        "plugin:opener|open_url": {
+            "platforms": ["android", "ios", "macos"],
+            "arguments": {
+                "url": "string"
+            }
+        },
+        "plugin:opener|reveal_item_in_dir": {
+            "platforms": ["android", "ios", "macos"]
+        },
+        "plugin:os|arch": {
+            "platforms": ["android", "ios", "macos"]
+        },
+        "plugin:os|exe_extension": {
+            "platforms": ["android", "ios", "macos"]
+        },
+        "plugin:os|family": {
+            "platforms": ["android", "ios", "macos"]
+        },
+        "plugin:os|locale": {
+            "platforms": ["android", "ios", "macos"],
+            "arguments": {}
+        },
+        "plugin:os|os_type": {
+            "platforms": ["android", "ios", "macos"]
+        },
+        "plugin:os|platform": {
+            "platforms": ["android", "ios", "macos"]
+        },
+        "plugin:os|version": {
+            "platforms": ["android", "ios", "macos"]
+        },
+        "plugin:path|resolve_directory": {
+            "platforms": ["android", "ios", "macos"],
+            "arguments": {
+                "directory": "number",
+                "path": "string"
+            }
+        },
+        "plugin:privacy-screen|configure": {
+            "platforms": ["android", "ios"],
+            "arguments": {
+                "enabled?": "boolean",
+                "lockAfter?": "number",
+                "lockAfterIdle?": "number"
+            }
+        },
+        "plugin:privacy-screen|register_listener": {
+            "platforms": ["android", "ios"],
+            "arguments": {
+                "event": "string",
+                "handler": "string"
+            }
+        },
+        "plugin:privacy-screen|status": {
+            "platforms": ["android", "ios"],
+            "arguments": {}
+        },
+        "plugin:privacy-screen|unlock": {
+            "platforms": ["android", "ios"],
+            "arguments": {
+                "reason?": "string"
+            }
+        },
+        "plugin:resources|close": {
+            "platforms": ["android", "ios", "macos"]
+        },
+        "plugin:review|request": {
+            "platforms": ["android", "ios"],
+            "arguments": {}
+        },
+        "plugin:secure-storage|forget": {
+            "platforms": ["android", "ios"],
+            "arguments": {
+                "key": "string"
+            }
+        },
+        "plugin:secure-storage|get": {
+            "platforms": ["android", "ios"],
+            "arguments": {
+                "key": "string"
+            }
+        },
+        "plugin:secure-storage|put": {
+            "platforms": ["android", "ios"],
+            "arguments": {
+                "key": "string",
+                "value": "string"
+            }
+        },
+        "plugin:share|share": {
+            "platforms": ["android", "ios"],
+            "arguments": {
+                "share": "object",
+                "share.files": "array",
+                "share.files[]": "object",
+                "share.files[].data": "string",
+                "share.files[].name": "string",
+                "share.files[].type": "string",
+                "share.text?": "string",
+                "share.title?": "string",
+                "share.url?": "string"
+            }
+        },
+        "plugin:sqlite|execute": {
+            "platforms": ["android", "ios"],
+            "arguments": {
+                "sql": "string"
+            }
+        },
+        "plugin:sqlite|migrate": {
+            "platforms": ["android", "ios"],
+            "arguments": {
+                "migrations": "array",
+                "migrations[]": "object",
+                "migrations[].name": "string",
+                "migrations[].sql": "string"
+            }
+        },
+        "plugin:sqlite|select": {
+            "platforms": ["android", "ios"],
+            "arguments": {
+                "bindings?": "array",
+                "bindings[]": "number",
+                "sql": "string"
+            }
+        },
+        "plugin:sqlite|transaction": {
+            "platforms": ["android", "ios"],
+            "arguments": {
+                "queries": "array",
+                "queries[]": "object",
+                "queries[].bindings?": "array",
+                "queries[].bindings[]": "number",
+                "queries[].sql": "string"
+            }
+        },
+        "plugin:store|clear": {
+            "platforms": ["android", "ios", "macos"]
+        },
+        "plugin:store|delete": {
+            "platforms": ["android", "ios", "macos"],
+            "arguments": {
+                "key": "string",
+                "rid": "number"
+            }
+        },
+        "plugin:store|entries": {
+            "platforms": ["android", "ios", "macos"]
+        },
+        "plugin:store|get": {
+            "platforms": ["android", "ios", "macos"],
+            "arguments": {
+                "key": "string",
+                "rid": "number"
+            }
+        },
+        "plugin:store|get_store": {
+            "platforms": ["android", "ios", "macos"]
+        },
+        "plugin:store|has": {
+            "platforms": ["android", "ios", "macos"]
+        },
+        "plugin:store|keys": {
+            "platforms": ["android", "ios", "macos"]
+        },
+        "plugin:store|length": {
+            "platforms": ["android", "ios", "macos"]
+        },
+        "plugin:store|load": {
+            "platforms": ["android", "ios", "macos"],
+            "arguments": {
+                "options": "object",
+                "path": "string"
+            }
+        },
+        "plugin:store|reload": {
+            "platforms": ["android", "ios", "macos"]
+        },
+        "plugin:store|reset": {
+            "platforms": ["android", "ios", "macos"]
+        },
+        "plugin:store|save": {
+            "platforms": ["android", "ios", "macos"]
+        },
+        "plugin:store|set": {
+            "platforms": ["android", "ios", "macos"],
+            "arguments": {
+                "key": "string",
+                "rid": "number",
+                "value": "string"
+            }
+        },
+        "plugin:store|values": {
+            "platforms": ["android", "ios", "macos"]
+        },
+        "plugin:upload|download": {
+            "platforms": ["android", "ios", "macos"],
+            "arguments": {
+                "filePath": "string",
+                "headers": "object",
+                "headers.Accept?": "string",
+                "onProgress": "string",
+                "url": "string"
+            }
+        },
+        "plugin:upload|upload": {
+            "platforms": ["android", "ios", "macos"],
+            "arguments": {
+                "filePath": "string",
+                "headers": "object",
+                "headers.Accept?": "string",
+                "method": "string",
+                "onProgress": "string",
+                "url": "string"
+            }
+        }
+    },
+    "methods": {
+        "app.onPause": {
+            "android": ["plugin:lairport|register_listener"],
+            "ios": ["plugin:lairport|register_listener"]
+        },
+        "app.onResume": {
+            "android": ["plugin:lairport|register_listener"],
+            "ios": ["plugin:lairport|register_listener"]
+        },
+        "biometricLogin.available": {
+            "android": ["plugin:biometric-login|status"],
+            "ios": ["plugin:biometric-login|status"]
+        },
+        "biometricLogin.disable": {
+            "android": ["plugin:biometric-login|disable"],
+            "ios": ["plugin:biometric-login|disable"]
+        },
+        "biometricLogin.enable": {
+            "android": ["plugin:biometric-login|enable"],
+            "ios": ["plugin:biometric-login|enable"]
+        },
+        "biometricLogin.enabled": {
+            "android": ["plugin:biometric-login|status"],
+            "ios": ["plugin:biometric-login|status"]
+        },
+        "biometricLogin.login": {
+            "android": ["plugin:biometric-login|restore"],
+            "ios": ["plugin:biometric-login|restore"]
+        },
+        "biometrics.authenticate": {
+            "android": ["plugin:biometric|authenticate"],
+            "ios": ["plugin:biometric|authenticate"]
+        },
+        "biometrics.available": {
+            "android": ["plugin:biometric|status"],
+            "ios": ["plugin:biometric|status"]
+        },
+        "biometrics.method": {
+            "android": ["plugin:biometric|status", "plugin:lairport|device_secure"],
+            "ios": ["plugin:biometric|status"]
+        },
+        "browser.open": {
+            "android": ["plugin:browser|open"],
+            "ios": ["plugin:browser|open"],
+            "macos": ["plugin:opener|open_url"]
+        },
+        "camera.recordVideo": {
+            "android": ["plugin:camera|read", "plugin:camera|record_video"],
+            "ios": ["plugin:camera|read", "plugin:camera|record_video"]
+        },
+        "camera.takePhoto": {
+            "android": ["plugin:camera|read", "plugin:camera|take_photo"],
+            "ios": ["plugin:camera|read", "plugin:camera|take_photo"]
+        },
+        "clipboard.copy": {
+            "android": ["plugin:clipboard-manager|write_text"],
+            "ios": ["plugin:clipboard-manager|write_text"],
+            "macos": ["plugin:clipboard-manager|write_text"]
+        },
+        "clipboard.read": {
+            "android": ["plugin:clipboard-manager|read_text"],
+            "ios": ["plugin:clipboard-manager|read_text"],
+            "macos": ["plugin:clipboard-manager|read_text"]
+        },
+        "connectRouter": {
+            "android": ["plugin:lairport|visiting"],
+            "ios": ["plugin:lairport|visiting"]
+        },
+        "db.delete": {
+            "android": ["plugin:sqlite|execute"],
+            "ios": ["plugin:sqlite|execute"]
+        },
+        "db.insert": {
+            "android": ["plugin:sqlite|execute"],
+            "ios": ["plugin:sqlite|execute"]
+        },
+        "db.migrate": {
+            "android": ["plugin:sqlite|migrate"],
+            "ios": ["plugin:sqlite|migrate"]
+        },
+        "db.select": {
+            "android": ["plugin:sqlite|select"],
+            "ios": ["plugin:sqlite|select"]
+        },
+        "db.selectOne": {
+            "android": ["plugin:sqlite|select"],
+            "ios": ["plugin:sqlite|select"]
+        },
+        "db.statement": {
+            "android": ["plugin:sqlite|execute"],
+            "ios": ["plugin:sqlite|execute"]
+        },
+        "db.transaction": {
+            "android": ["plugin:sqlite|transaction"],
+            "ios": ["plugin:sqlite|transaction"]
+        },
+        "db.update": {
+            "android": ["plugin:sqlite|execute"],
+            "ios": ["plugin:sqlite|execute"]
+        },
+        "deepLink.onOpen": {
+            "android": ["plugin:event|listen", "plugin:event|unlisten"],
+            "ios": ["plugin:event|listen", "plugin:event|unlisten"],
+            "macos": ["plugin:event|listen", "plugin:event|unlisten"]
+        },
+        "device.battery": {
+            "android": ["plugin:device|battery"],
+            "ios": ["plugin:device|battery"]
+        },
+        "device.flashlight": {
+            "android": ["plugin:device|flashlight"],
+            "ios": ["plugin:device|flashlight"]
+        },
+        "device.installId": {
+            "android": ["plugin:device|install_id"],
+            "ios": ["plugin:device|install_id"]
+        },
+        "device.model": {
+            "android": ["plugin:device|model"],
+            "ios": ["plugin:device|model"]
+        },
+        "device.openSettings": {
+            "android": ["plugin:device|open_settings"],
+            "ios": ["plugin:device|open_settings"]
+        },
+        "dialog.actionSheet": {
+            "android": ["plugin:lairport|action_sheet"],
+            "ios": ["plugin:lairport|action_sheet"]
+        },
+        "dialog.alert": {
+            "android": ["plugin:dialog|message"],
+            "ios": ["plugin:dialog|message"],
+            "macos": ["plugin:dialog|message"]
+        },
+        "dialog.confirm": {
+            "android": ["plugin:dialog|message"],
+            "ios": ["plugin:dialog|message"],
+            "macos": ["plugin:dialog|message"]
+        },
+        "files.copy": {
+            "android": ["plugin:lairport-files|copy_file"],
+            "ios": ["plugin:lairport-files|copy_file"],
+            "macos": ["plugin:lairport-files|copy_file"]
+        },
+        "files.download": {
+            "android": ["plugin:path|resolve_directory", "plugin:upload|download"],
+            "ios": ["plugin:path|resolve_directory", "plugin:upload|download"],
+            "macos": ["plugin:path|resolve_directory", "plugin:upload|download"]
+        },
+        "files.list": {
+            "android": ["plugin:lairport-files|list"],
+            "ios": ["plugin:lairport-files|list"],
+            "macos": ["plugin:lairport-files|list"]
+        },
+        "files.move": {
+            "android": ["plugin:lairport-files|move_file"],
+            "ios": ["plugin:lairport-files|move_file"],
+            "macos": ["plugin:lairport-files|move_file"]
+        },
+        "files.upload": {
+            "android": ["plugin:upload|upload"],
+            "ios": ["plugin:upload|upload"],
+            "macos": ["plugin:upload|upload"]
+        },
+        "gallery.pick": {
+            "android": ["plugin:camera|pick", "plugin:camera|read"],
+            "ios": ["plugin:camera|pick", "plugin:camera|read"]
+        },
+        "gallery.pickOne": {
+            "android": ["plugin:camera|pick", "plugin:camera|read"],
+            "ios": ["plugin:camera|pick", "plugin:camera|read"]
+        },
+        "gallery.save": {
+            "android": ["plugin:camera|save"],
+            "ios": ["plugin:camera|save"]
+        },
+        "haptics.error": {
+            "android": ["plugin:haptics|notification_feedback"],
+            "ios": ["plugin:haptics|notification_feedback"]
+        },
+        "haptics.impact": {
+            "android": ["plugin:haptics|impact_feedback"],
+            "ios": ["plugin:haptics|impact_feedback"]
+        },
+        "haptics.selection": {
+            "android": ["plugin:haptics|selection_feedback"],
+            "ios": ["plugin:haptics|selection_feedback"]
+        },
+        "haptics.success": {
+            "android": ["plugin:haptics|notification_feedback"],
+            "ios": ["plugin:haptics|notification_feedback"]
+        },
+        "haptics.vibrate": {
+            "android": ["plugin:haptics|vibrate"],
+            "ios": ["plugin:haptics|vibrate"]
+        },
+        "haptics.warning": {
+            "android": ["plugin:haptics|notification_feedback"],
+            "ios": ["plugin:haptics|notification_feedback"]
+        },
+        "invoke": {
+            "android": ["plugin:opener|open_url"],
+            "ios": ["plugin:opener|open_url"],
+            "macos": ["plugin:opener|open_url"]
+        },
+        "keyboard.accessoryBar": {
+            "ios": ["plugin:keyboard|accessory_bar"]
+        },
+        "keyboard.hide": {
+            "android": ["plugin:keyboard|hide"],
+            "ios": ["plugin:keyboard|hide"]
+        },
+        "keyboard.onChange": {
+            "android": ["plugin:keyboard|register_listener"],
+            "ios": ["plugin:keyboard|register_listener"]
+        },
+        "location.current": {
+            "android": ["plugin:geolocation|check_permissions", "plugin:geolocation|get_current_position", "plugin:geolocation|request_permissions"],
+            "ios": ["plugin:geolocation|check_permissions", "plugin:geolocation|get_current_position", "plugin:geolocation|request_permissions"]
+        },
+        "location.watch": {
+            "android": ["plugin:geolocation|check_permissions", "plugin:geolocation|clear_watch", "plugin:geolocation|request_permissions", "plugin:geolocation|watch_position"],
+            "ios": ["plugin:geolocation|check_permissions", "plugin:geolocation|clear_watch", "plugin:geolocation|request_permissions", "plugin:geolocation|watch_position"]
+        },
+        "media.onChange": {
+            "android": ["plugin:media|register_listener"],
+            "ios": ["plugin:media|register_listener"]
+        },
+        "media.pause": {
+            "android": ["plugin:media|pause"],
+            "ios": ["plugin:media|pause"]
+        },
+        "media.play": {
+            "android": ["plugin:media|play"],
+            "ios": ["plugin:media|play"]
+        },
+        "media.resume": {
+            "android": ["plugin:media|resume"],
+            "ios": ["plugin:media|resume"]
+        },
+        "media.seek": {
+            "android": ["plugin:media|seek"],
+            "ios": ["plugin:media|seek"]
+        },
+        "media.state": {
+            "android": ["plugin:media|state"],
+            "ios": ["plugin:media|state"]
+        },
+        "media.stop": {
+            "android": ["plugin:media|stop"],
+            "ios": ["plugin:media|stop"]
+        },
+        "microphone.onInterrupt": {
+            "android": ["plugin:microphone|register_listener"],
+            "ios": ["plugin:microphone|register_listener"]
+        },
+        "microphone.onLevel": {
+            "android": ["plugin:microphone|register_listener"],
+            "ios": ["plugin:microphone|register_listener"]
+        },
+        "microphone.pause": {
+            "android": ["plugin:microphone|pause"],
+            "ios": ["plugin:microphone|pause"]
+        },
+        "microphone.resume": {
+            "android": ["plugin:microphone|resume"],
+            "ios": ["plugin:microphone|resume"]
+        },
+        "microphone.start": {
+            "android": ["plugin:microphone|start"],
+            "ios": ["plugin:microphone|start"]
+        },
+        "microphone.stop": {
+            "android": ["plugin:microphone|read", "plugin:microphone|stop"],
+            "ios": ["plugin:microphone|read", "plugin:microphone|stop"]
+        },
+        "notifications.requestPermission": {
+            "android": ["plugin:notifications|is_permission_granted", "plugin:notifications|request_permission"],
+            "ios": ["plugin:notifications|is_permission_granted", "plugin:notifications|request_permission"]
+        },
+        "notifications.send": {
+            "android": ["plugin:notifications|is_permission_granted", "plugin:notifications|notify"],
+            "ios": ["plugin:notifications|is_permission_granted", "plugin:notifications|notify"]
+        },
+        "oauth.redirectUri": {
+            "android": ["plugin:oauth|redirect_uri"],
+            "ios": ["plugin:oauth|redirect_uri"]
+        },
+        "oauth.refresh": {
+            "android": ["plugin:oauth|refresh"],
+            "ios": ["plugin:oauth|refresh"]
+        },
+        "oauth.signIn": {
+            "android": ["plugin:oauth|redirect_uri", "plugin:oauth|sign_in"],
+            "ios": ["plugin:oauth|redirect_uri", "plugin:oauth|sign_in"]
+        },
+        "offline.delete": {
+            "android": ["plugin:offline|entries", "plugin:offline|queue"],
+            "ios": ["plugin:offline|entries", "plugin:offline|queue"]
+        },
+        "offline.forget": {
+            "android": ["plugin:offline|forget"],
+            "ios": ["plugin:offline|forget"]
+        },
+        "offline.patch": {
+            "android": ["plugin:offline|entries", "plugin:offline|queue"],
+            "ios": ["plugin:offline|entries", "plugin:offline|queue"]
+        },
+        "offline.post": {
+            "android": ["plugin:offline|entries", "plugin:offline|queue"],
+            "ios": ["plugin:offline|entries", "plugin:offline|queue"]
+        },
+        "offline.put": {
+            "android": ["plugin:offline|entries", "plugin:offline|queue"],
+            "ios": ["plugin:offline|entries", "plugin:offline|queue"]
+        },
+        "offline.queued": {
+            "android": ["plugin:offline|entries"],
+            "ios": ["plugin:offline|entries"]
+        },
+        "offline.sync": {
+            "android": ["plugin:offline|entries", "plugin:offline|forget", "plugin:offline|record"],
+            "ios": ["plugin:offline|entries", "plugin:offline|forget", "plugin:offline|record"]
+        },
+        "opener.open": {
+            "android": ["plugin:opener|open_url"],
+            "ios": ["plugin:opener|open_url"],
+            "macos": ["plugin:opener|open_url"]
+        },
+        "os.locale": {
+            "android": ["plugin:os|locale"],
+            "ios": ["plugin:os|locale"],
+            "macos": ["plugin:os|locale"]
+        },
+        "privacyScreen.disable": {
+            "android": ["plugin:privacy-screen|configure"],
+            "ios": ["plugin:privacy-screen|configure"]
+        },
+        "privacyScreen.enable": {
+            "android": ["plugin:privacy-screen|configure"],
+            "ios": ["plugin:privacy-screen|configure"]
+        },
+        "privacyScreen.lockAfter": {
+            "android": ["plugin:privacy-screen|configure"],
+            "ios": ["plugin:privacy-screen|configure"]
+        },
+        "privacyScreen.lockAfterIdle": {
+            "android": ["plugin:privacy-screen|configure"],
+            "ios": ["plugin:privacy-screen|configure"]
+        },
+        "privacyScreen.onLock": {
+            "android": ["plugin:privacy-screen|register_listener"],
+            "ios": ["plugin:privacy-screen|register_listener"]
+        },
+        "privacyScreen.onUnlock": {
+            "android": ["plugin:privacy-screen|register_listener"],
+            "ios": ["plugin:privacy-screen|register_listener"]
+        },
+        "privacyScreen.status": {
+            "android": ["plugin:privacy-screen|status"],
+            "ios": ["plugin:privacy-screen|status"]
+        },
+        "privacyScreen.unlock": {
+            "android": ["plugin:privacy-screen|unlock"],
+            "ios": ["plugin:privacy-screen|unlock"]
+        },
+        "push.onReceive": {
+            "android": ["plugin:notifications|register_listener"],
+            "ios": ["plugin:notifications|register_listener"]
+        },
+        "push.onTap": {
+            "android": ["plugin:notifications|register_listener", "plugin:notifications|set_click_listener_active"],
+            "ios": ["plugin:notifications|register_listener", "plugin:notifications|set_click_listener_active"]
+        },
+        "push.register": {
+            "android": ["plugin:notifications|is_permission_granted", "plugin:notifications|register_for_push_notifications", "plugin:notifications|register_listener", "plugin:notifications|request_permission", "plugin:notifications|set_click_listener_active"],
+            "ios": ["plugin:notifications|is_permission_granted", "plugin:notifications|register_for_push_notifications", "plugin:notifications|register_listener", "plugin:notifications|request_permission", "plugin:notifications|set_click_listener_active"]
+        },
+        "push.unregister": {
+            "android": ["plugin:notifications|unregister_for_push_notifications"],
+            "ios": ["plugin:notifications|unregister_for_push_notifications"]
+        },
+        "review.request": {
+            "android": ["plugin:review|request"],
+            "ios": ["plugin:review|request"]
+        },
+        "scanner.cancel": {
+            "android": ["plugin:barcode-scanner|cancel"],
+            "ios": ["plugin:barcode-scanner|cancel"]
+        },
+        "scanner.scan": {
+            "android": ["plugin:barcode-scanner|check_permissions", "plugin:barcode-scanner|request_permissions", "plugin:barcode-scanner|scan"],
+            "ios": ["plugin:barcode-scanner|check_permissions", "plugin:barcode-scanner|request_permissions", "plugin:barcode-scanner|scan"]
+        },
+        "screen.lock": {
+            "android": ["plugin:lairport|lock_orientation"],
+            "ios": ["plugin:lairport|lock_orientation"]
+        },
+        "screen.unlock": {
+            "android": ["plugin:lairport|lock_orientation"],
+            "ios": ["plugin:lairport|lock_orientation"]
+        },
+        "secureStorage.forget": {
+            "android": ["plugin:secure-storage|forget"],
+            "ios": ["plugin:secure-storage|forget"]
+        },
+        "secureStorage.get": {
+            "android": ["plugin:secure-storage|get"],
+            "ios": ["plugin:secure-storage|get"]
+        },
+        "secureStorage.has": {
+            "android": ["plugin:secure-storage|get"],
+            "ios": ["plugin:secure-storage|get"]
+        },
+        "secureStorage.put": {
+            "android": ["plugin:secure-storage|put"],
+            "ios": ["plugin:secure-storage|put"]
+        },
+        "setTheme": {
+            "android": ["plugin:lairport|set_theme"],
+            "ios": ["plugin:lairport|set_theme"]
+        },
+        "share": {
+            "android": ["plugin:lairport|share", "plugin:share|share"],
+            "ios": ["plugin:share|share"]
+        },
+        "storage.forget": {
+            "android": ["plugin:store|delete", "plugin:store|load"],
+            "ios": ["plugin:store|delete", "plugin:store|load"],
+            "macos": ["plugin:store|delete", "plugin:store|load"]
+        },
+        "storage.get": {
+            "android": ["plugin:store|get", "plugin:store|load"],
+            "ios": ["plugin:store|get", "plugin:store|load"],
+            "macos": ["plugin:store|get", "plugin:store|load"]
+        },
+        "storage.has": {
+            "android": ["plugin:store|get", "plugin:store|load"],
+            "ios": ["plugin:store|get", "plugin:store|load"],
+            "macos": ["plugin:store|get", "plugin:store|load"]
+        },
+        "storage.put": {
+            "android": ["plugin:store|load", "plugin:store|set"],
+            "ios": ["plugin:store|load", "plugin:store|set"],
+            "macos": ["plugin:store|load", "plugin:store|set"]
+        },
+        "toast": {
+            "android": ["plugin:lairport|toast"],
+            "ios": ["plugin:lairport|toast"]
+        }
+    }
+}

@@ -29,6 +29,7 @@
         "build": "tsc -p tsconfig.build.json",
         "test": "vitest run",
         "types:check": "tsc --noEmit",
+        "compat:record": "node tests/compat/record.mjs",
         "prepack": "npm run build"
     },
     "peerDependencies": {
