@@ -142,6 +142,13 @@ async function readCodes(password: string) {
 
 Making a key from the password takes a moment on purpose, so show your user that the vault is opening.
 
+In a debug build, such as the one `lairport dev` runs, opening or saving a vault can take minutes, because Rust doesn't optimize the crate that encrypts it. Optimize that crate in `apps/native/Cargo.toml`, or in the `Cargo.toml` at the root of your app when `apps/native` has no `[workspace]` of its own:
+
+```toml title="apps/native/Cargo.toml"
+[profile.dev.package.scrypt]
+opt-level = 3
+```
+
 ### What a Vault Protects
 
 A vault protects a lost or copied disk: without the password, the file tells nobody anything. It doesn't protect against a bad script on your pages. Such a script can read the password as your user types it, and every value while the vault is open. Never write the password in your page's code, because then everyone has it.
