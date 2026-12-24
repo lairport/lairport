@@ -142,6 +142,42 @@ async fn users_can_log_in(app: Application) -> laravel::Result<()> {
     Ok(())
 }
 
+/// Your app as it runs on your machine. It has no `refresh_database`, which only runs in the
+/// `testing` environment, so a test of it must not write to the database.
+fn local_app() -> Application {
+    app::configure()
+        .for_testing(env!("CARGO_MANIFEST_DIR"))
+        .with_envs([
+            ("APP_ENV", "local"),
+            ("CACHE_STORE", "memory"),
+            ("INERTIA_SSR", "false"),
+            ("SESSION_DRIVER", "memory"),
+        ])
+        .create()
+}
+
+#[laravel::test(app = local_app)]
+async fn the_login_form_keeps_its_session_through_a_tunnel(app: Application) {
+    // `lairport dev --tunnel` forwards https from this machine. A phone blocks a redirect to http.
+    let login = app
+        .post("/login")
+        .header("host", "tunnel.example.com")
+        .header("x-forwarded-proto", "https")
+        .header("referer", "https://tunnel.example.com/login")
+        .form([("email", ""), ("password", "")])
+        .await;
+    login.assert_redirect_to("https://tunnel.example.com/login");
+
+    app.get("/login")
+        .header("host", "tunnel.example.com")
+        .header("x-forwarded-proto", "https")
+        .with_cookies_from(&login)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .has("errors.email");
+}
+
 #[laravel::test]
 async fn users_cannot_log_in_with_the_wrong_password(app: Application) -> laravel::Result<()> {
     let user = create!(User::factory() { password: "password" }).await?;

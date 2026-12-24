@@ -1,10 +1,25 @@
 // Components
-import { Form, Head, Link } from '@inertiajs/react';
+import { Form, Head, Link, router } from '@inertiajs/react';
+import { useEffect } from 'react';
 import TextLink from '@/components/text-link';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 
 export default function VerifyEmail({ status, email }: { status?: string; email: string }) {
+    // The link in the email often opens elsewhere, in the phone's browser or another tab. Coming back
+    // here asks the server again, which sends a verified user on to the dashboard.
+    useEffect(() => {
+        const refresh = () => {
+            if (document.visibilityState === 'visible') {
+                router.reload();
+            }
+        };
+
+        document.addEventListener('visibilitychange', refresh);
+
+        return () => document.removeEventListener('visibilitychange', refresh);
+    }, []);
+
     return (
         <>
             <Head title="Email verification" />
@@ -19,7 +34,7 @@ export default function VerifyEmail({ status, email }: { status?: string; email:
                 We've sent a verification link to {email}.
             </p>
 
-            {/* In the app, the link opens in the phone's browser, so the app checks again when asked. */}
+            {/* For when the page didn't notice by itself. */}
             <Button className="mb-4 w-full" render={<Link href="/verify-email" />}>
                 I've verified my email
             </Button>

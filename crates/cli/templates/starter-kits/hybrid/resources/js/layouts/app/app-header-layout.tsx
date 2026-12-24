@@ -3,16 +3,19 @@ import { AppContent } from '@/components/app-content';
 import { AppHeader } from '@/components/app-header';
 import { AppMobileHeader } from '@/components/app-mobile-header';
 import { AppShell } from '@/components/app-shell';
+import { usePhoneApp } from '@/hooks/use-phone-app';
 import type { AppLayoutProps } from '@/types';
 
 export default function AppHeaderLayout({
     children,
     breadcrumbs,
 }: AppLayoutProps) {
+    const phone = usePhoneApp();
     const chrome = useNativeChrome();
 
-    // In the app, the native tab bar from lairport.toml takes the header's navigation's place.
-    if (chrome.tabs) {
+    // On a phone, the app's own header and tab bar take the navigation's place, on every page. Where
+    // lairport.toml turns the header off, the page brings a small one with a way back.
+    if (phone) {
         return (
             <div className="flex min-h-svh flex-col bg-background">
                 {!chrome.header && <AppMobileHeader breadcrumbs={breadcrumbs} />}

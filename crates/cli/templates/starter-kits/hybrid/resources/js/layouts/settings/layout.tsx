@@ -1,11 +1,11 @@
 import { Link, router } from '@inertiajs/react';
-import { useNativeChrome } from '@lairport/core/react';
 import { LogOut } from 'lucide-react';
 import type { PropsWithChildren } from 'react';
 import Heading from '@/components/heading';
 import { Button } from '@/components/ui/button';
 import { Separator } from '@/components/ui/separator';
 import { useCurrentUrl } from '@/hooks/use-current-url';
+import { usePhoneApp } from '@/hooks/use-phone-app';
 import { cn, toUrl } from '@/lib/utils';
 import type { NavItem } from '@/types';
 
@@ -29,7 +29,7 @@ const sidebarNavItems: NavItem[] = [
 
 export default function SettingsLayout({ children }: PropsWithChildren) {
     const { isCurrentOrParentUrl } = useCurrentUrl();
-    const chrome = useNativeChrome();
+    const phone = usePhoneApp();
 
     return (
         <div className="px-4 py-6">
@@ -60,8 +60,8 @@ export default function SettingsLayout({ children }: PropsWithChildren) {
                         ))}
                     </nav>
 
-                    {/* The tab bar replaces the sidebar and its user menu, so log out lives here. The desktop app keeps its sidebar. */}
-                    {chrome.tabs && (
+                    {/* The phone app has no sidebar with a user menu, so log out lives here. The desktop app keeps its sidebar. */}
+                    {phone && (
                         <>
                             <Separator className="my-4" />
                             <Button
