@@ -323,7 +323,7 @@ The other `credentials` commands and `submit ios` take the option too. Before th
 
 ## Releasing from Lairport Cloud
 
-Lairport Cloud can build your Android app and sign it, so you don't need the Android SDK on your machine. Cloud builds are paid with credits. When a build fails, the command says how many credits you got back.
+Lairport Cloud can build your Android app and sign it, so you don't need the Android SDK on your machine. Cloud builds are paid with credits. A build that fails in your app's own code gets its credits back up to 10 times a day and within a daily total of build minutes, and a failure on Lairport's side always does. The command says how many credits you got back, and [Refunds](/cloud-services/#refunds) has the minutes of each plan.
 
 ### Android Builds
 
@@ -379,7 +379,7 @@ Lairport Cloud numbers each bundle above the highest version code Google Play al
 
 ### Submitting from CI
 
-In CI, set `LAIRPORT_CLOUD_TOKEN` to an API token from the Account page of your dashboard. A token with the Builds scope sends to internal testing only. To send to another track, promote a version, or change a rollout, the job needs a token with the Releases scope; without it, the command stops with `cloud::token_scope`. Tokens with the Builds scope from before Lairport 0.14 can still release to production. Your dashboard marks them as older tokens, so replace each one with a new token.
+In CI, set `LAIRPORT_CLOUD_TOKEN` to an API token from the [API tokens](/cloud-services/#api-tokens) page of your dashboard. A token with the Builds scope sends to internal testing only. To send to another track, promote a version, or change a rollout, the job needs a token with the Releases scope; without it, the command stops with `cloud::token_scope`. Tokens with the Builds scope from before Lairport 0.14 can still release to production. Your dashboard marks them as older tokens, so replace each one with a new token.
 
 Nobody can answer a question in CI, so the command stops where it would ask you:
 

@@ -157,7 +157,7 @@ lairport builds follow 12
 lairport builds download 12
 ```
 
-Each desktop cloud build costs 1 credit, whichever systems it makes. It comes from your plan credits and credit packs, not from your bonus Android builds, and a build that fails is refunded. [Build Credits](/cloud-services/#build-credits) explains how credits work.
+Each desktop cloud build costs 1 credit, whichever systems it makes. It comes from your plan credits and credit packs, not from your bonus Android builds. A build that fails in your app's own code gets its credits back up to 10 times a day and within a daily total of build minutes, and a failure on Lairport's side always does. [Build Credits](/cloud-services/#build-credits) explains how credits work.
 
 The Linux installers need glibc 2.35 or later, which Ubuntu 22.04, Debian 12, and Fedora 36 include, so they run on those releases and every newer one. The `-setup.exe` registers your `deep_links.schemes`, and installs the WebView2 Runtime on a computer that has none.
 
