@@ -123,11 +123,13 @@ async function startAndroid(app, only) {
 // Waits until the WebView shows a page of the server's. The offline page has a button with the ID
 // `retry`, and would measure less than the app.
 async function androidPage(app) {
-    const { nodes } = androidDriver({ adb: (...list) => ({ stdout: adb(...list) }), sleep });
+    const { nodes, tap } = androidDriver({ adb: (...list) => ({ stdout: adb(...list) }), sleep });
     let offline = false;
     let shown = [];
     for (let tries = 0; tries < 60; tries++) {
         shown = (await nodes(1)) ?? [];
+        // hide_error_dialogs stops new ones, but one from before it covers the page.
+        if (shown.some((node) => node.text.includes("isn't responding"))) await tap('Wait').catch(() => {});
         const page = shown.filter((node) => node.web);
         offline = page.some((node) => node.id === 'retry');
         if (!offline && page.some((node) => node.text || node.description)) return;
