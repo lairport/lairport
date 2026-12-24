@@ -36,7 +36,7 @@
 //   sameHistory: true              the step added no page for Back
 //   noFrame: true                  the page shows no raw answer of a server, which Inertia puts in a frame
 //   wide: true                     the page is wider than tall, or taller with `false`
-// `textLargerThan: 'settings'`, on a step with a screen, checks on phones that the page's text is larger
+// `textLargerThan: 'settings'`, on a step with a screen, checks on phones, and not on an iPad, that the page's text is larger
 // than it was on that earlier screen of the same page.
 // A step with `only: 'ios'`, `only: 'android'` or `only: 'desktop'` runs there alone. `restart: true`
 // closes the app and starts it again. `relaunch: true` does it as soon as the step's form opens the

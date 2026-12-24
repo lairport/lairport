@@ -77,9 +77,7 @@ export async function startProxy({ port, serverPort, publicUrl = null, upstreamU
     // A release build loads no plain http.
     const control = controlPort ? `${tls ? `https://${publicUrl.hostname}` : 'http://127.0.0.1'}:${controlPort}` : '';
     const driver = readFileSync(new URL('../../crates/cli/verify/driver.js', import.meta.url), 'utf8')
-        .replace(/(fetch\(['`])(\/__lairport\/)/g, (_, call, path) => `${call}${control}${path}`)
-        // `lairport verify` calls no command with arguments, and turning the app on its side does.
-        .replace('ipc.invoke(command.command)', 'ipc.invoke(command.command, command.args)');
+        .replace(/(fetch\(['`])(\/__lairport\/)/g, (_, call, path) => `${call}${control}${path}`);
     const reports = [];
     const rejections = [];
     const commands = [];

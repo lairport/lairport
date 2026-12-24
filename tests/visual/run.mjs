@@ -28,6 +28,11 @@
 //
 // On Android the check changes a few of the device's settings, such as dark mode and the text
 // size, and puts them back when it ends, also after an error or Ctrl+C.
+//
+// On a Wayland desktop, start the bus without the desktop's own variables. With them, the bus starts
+// a second desktop portal, which connects to the real desktop and crashes when the bus ends:
+//
+//   env -u WAYLAND_DISPLAY -u HYPRLAND_INSTANCE_SIGNATURE -u XDG_CURRENT_DESKTOP dbus-run-session -- node tests/visual/run.mjs ...
 import { spawn, spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync, createWriteStream } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -37,6 +42,7 @@ import { compare, middleColor } from './compare.mjs';
 import { androidDriver, CUTOUT_OVERLAY, iosDriver, MESSAGE_TIME, saveAndroidSettings, savedPages } from './native-driver.mjs';
 import { plans } from './plans.mjs';
 import { startProxy } from './proxy.mjs';
+import { endSessionBusWithCheck } from './session-bus.mjs';
 import { linkTo, plain, recreateActivity, sameColor, serverCommand, stepsBefore, textGrew } from './runner.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -119,6 +125,7 @@ const stopTree = (child) => {
     }
 };
 let desktopApp;
+endSessionBusWithCheck();
 process.on('exit', () => {
     stopTree(desktopApp);
     stopTree(server);
@@ -876,8 +883,11 @@ try {
             log(`${step.label}: ${status} (expected ${step.equals}, got ${got})`);
         }
         if (step.screen) await screen(step, landed);
-        // Only a phone has a text size to change.
-        if (step.textLargerThan && device.textSize) {
+        // Only a phone has a text size to change. On an iPad only the header and the tab bar follow it,
+        // because WebKit ignores `-webkit-text-size-adjust` there.
+        if (step.textLargerThan && platform === 'ios-ipad') {
+            log("Skipped: the page's text follows the text size. On an iPad WebKit keeps page text at its own size.");
+        } else if (step.textLargerThan && device.textSize) {
             const [before, now] = [step.textLargerThan, step.screen].map((name) => words.get(name));
             check("The page's text follows the phone's text size", textGrew(before, now), `a word at least 1.15 times as wide as ${before ?? 'none'}`, String(now ?? 'none'));
         }
