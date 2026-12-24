@@ -7,39 +7,28 @@ description: Builds and configures this app's native iOS, Android, and desktop a
 
 # Building native apps
 
-This app ships to iOS and Android, and as a desktop app for macOS, Windows, and Linux, with lairport. The app is a small Tauri v2 shell that loads the same Inertia pages the browser does, so most mobile work is ordinary Laravel Rust work. Keep it that way: reach for native code only for what a web page cannot do.
+This app ships to iOS and Android, and as a desktop app for macOS, Windows, and Linux, with lairport. It is a small Tauri v2 shell that loads the same Inertia pages the browser does, so most work is ordinary Laravel Rust work. Reach for native code only for what a web page cannot do.
 
 Read the reference for the work at hand before you start it:
 
 - [references/cloud-builds.md](references/cloud-builds.md): Lairport Cloud, desktop installers and signing, profiles, automations, agent runs, and sending builds to Google Play.
 - [references/paid-plugins.md](references/paid-plugins.md): secure storage, biometric login, SQLite, offline requests, the privacy screen, and OAuth.
-- [references/device-apis.md](references/device-apis.md): every call on `native`, with its plugin, and how to use photos, barcodes, push notifications, audio, and files.
+- [references/device-apis.md](references/device-apis.md): every call on `native`, with its plugin, installed apps, header buttons, failed requests, translations, native screens, photos, barcodes, push notifications, audio, and files.
 - [references/mobile-review.md](references/mobile-review.md): reviewing an app for mobile, and the format of `mobile-suggestions.json` and `mobile-applied.json`.
 - [references/verify.md](references/verify.md): what `lairport verify` checks, and its options.
 
 ## Consult the installed docs
 
-The `lairport-laravel` crate bundles the Markdown docs for the exact version this app depends on. Check the relevant guide before changing `lairport.toml`, native plugins, or builds, rather than guessing from other mobile frameworks or plain Tauri:
+The `lairport-laravel` crate bundles the Markdown docs for the exact version this app depends on. Check the guide before you change `lairport.toml`, plugins, or builds, rather than guessing from other frameworks or plain Tauri:
 
 ```sh
 lairport docs                     # list the guides
 lairport docs configuration       # print one guide
 lairport docs tabs                # print every section about a topic
-lairport docs --path              # the folder, to read the files yourself
+lairport docs --path              # the folder of the files
 ```
 
-| Topic | Guide |
-| --- | --- |
-| Every `lairport.toml` key, with types and defaults | `configuration.md` |
-| Every command and option | `cli-reference.md` |
-| Running on phones, simulators, and emulators | `running.md`, `requirements.md` |
-| Plugins and permissions | `native-plugins.md` |
-| Device APIs from pages | `js-adapter.md` |
-| Push notifications, from the phone and from Laravel | `push-notifications.md` |
-| Sessions, CSRF, links, and deep links | `auth-and-security.md` |
-| Building and releasing | `building.md`, `app-store-readiness.md` |
-| Shared Rust | `shared-rust.md` |
-| Fixing problems | `troubleshooting.md` |
+Start with `configuration` for every `lairport.toml` key, `cli-reference` for commands, `running` and `requirements` for phones and simulators, `native-plugins` and `js-adapter` for plugins and device APIs, `auth-and-security` for sessions and links, `updating-installed-apps` before a deploy or release, `building` for builds, `shared-rust` for shared code, and `troubleshooting` for problems.
 
 `lairport <command> --help` describes the installed CLI, which may be newer than the docs.
 
@@ -69,7 +58,7 @@ lairport docs --path              # the folder, to read the files yourself
 - `lairport auth status` says who is signed in to Lairport Cloud, the builds left this month (`credits` with `--json`), and whether the plan includes the paid plugins. `lairport login` waits for a person to approve it in a browser, so ask the user to run it.
 - `lairport sync --check` fails when generated files are stale or the app's packages are from another Lairport release. `init` adds `.github/workflows/lairport.yml` to an app that uses GitHub Actions, which runs it with `cargo test -p shared` and `cd apps/native && cargo check` when a push changes native files; keep those passing.
 - `lairport upgrade` moves the app to the installed CLI's version: `lairport-laravel`, `@lairport/core`, the native files, and the version workflows install. It then installs the npm packages. With `--no-install` it only edits `package.json`, so run the install yourself.
-- `lairport diff`, before a deploy, says whether the changes since the newest `app-v*` tag need a store release. Pages, server code, and `[[rules]]` reach installed apps with the deploy.
+- `lairport diff`, before a deploy, says whether the changes since the newest `app-v*` tag need a store release. Pages, server code, and `[[rules]]` don't; an app reads new rules at its next start.
 - To take the app to Google Play or TestFlight, load the `releasing-to-the-stores` skill. It covers `lairport doctor --release`, `credentials`, `build --release`, and `submit`.
 - Every command takes `--json`: one JSON document on stdout with `ok`, the command's data, its `messages`, `next_steps`, and on failure an `error` with a stable `code`, `help`, and every `lairport.toml` problem in `issues`, with its line. Nothing prompts under `--json`. Without it, messages go to stderr; when that isn't a terminal, each starts with `DONE`, `STEP`, `INFO`, `WARN`, or `ERROR`. Read every `WARN` line: each names its fix.
 - Stable: Android builds, on Linux and on Lairport Cloud, and `submit android`. Beta: the CLI on Linux, and iOS. Alpha: push notifications on iOS, desktop, the CLI on macOS and Windows, biometric login, secure storage, `submit ios`, and Destinations (`build android --cloud --submit`, `submit android --build`, `destinations`, `promote`, `rollout`). The CLI prints one warning line when a command uses an alpha feature, except for Destinations. When you suggest an alpha feature, say it is in alpha.
@@ -87,7 +76,7 @@ lairport docs --path              # the folder, to read the files yourself
   ```
 
 - Add optional features with `lairport install <feature>...`, never by hand. It takes several at once, such as `lairport install header haptics barcode-scanner`, and `--dry-run` shows the changes first. Alone, it lists every feature. It updates `lairport.toml` without touching your comments, adds the permission a plugin needs with a reason to reword, adds files only where you have none, and runs `sync`. `init --with tabs,sqlite` adds them at the start.
-- On a new `laravel new --rust` app only, `init --starter-kit` (Alpha) also adds login, registration, settings, and shadcn's interface, with the native tab bar and `[header]` in place of its sidebar and web header. It refuses an app that has pages of its own. `--starter-kit=native` is the same kit with the dashboard and login as SwiftUI and Compose screens.
+- On a new `laravel new --rust` app only, `init --starter-kit` (Alpha) also adds login, registration, settings, and shadcn's interface, with the native tab bar and `[header]`. It refuses an app that has pages of its own. `--starter-kit=native` is the same kit with the dashboard and login as SwiftUI and Compose screens.
 - Permission text is the sentence iOS shows the user. Say why the app needs it, in plain words.
 - Leave `server.url` as the production URL. `lairport dev` points the app at this machine for you.
 - Don't build a separate mobile API. Handlers, validation, auth, and sessions stay the same; the app is another browser for your Laravel Rust server.
@@ -98,25 +87,32 @@ lairport docs --path              # the folder, to read the files yourself
 - A setting that `lairport.toml` has no key for goes in `[ios.info_plist]` or `[android.meta_data]`, never in the generated plist or manifest. `[ios.info_plist]` takes any TOML value, such as `LSApplicationQueriesSchemes = ["comgooglemaps"]`. A key that `lairport.toml` already sets, such as `CFBundleVersion`, is rejected with the key to use instead.
 - `[android.meta_data]` values may read `${NAME}` from the environment or `.env`, so an API key stays out of `lairport.toml`. Android builds stop when the variable is not set.
 - `[android] target_sdk` and `compile_sdk` override Tauri's SDK levels. Google Play needs `target_sdk` 36 or higher for a new upload; run `lairport sync` after you set it.
-- Native setup that comes with a plugin, such as a receiver or service with its own `<meta-data>`, belongs in the plugin: its Android library's `AndroidManifest.xml`, which Gradle merges into the app, and its `build.rs`, which can call `tauri_plugin::mobile::update_android_manifest`, `update_info_plist`, and `update_entitlements`. `sync` keeps what those write.
 
 ### Tabs, header, and native screens
 
 - The native tab bar from `[[tabs]]` shows only on pages under a tab's path, so a login page under no tab hides it. Tapping the current tab reloads it. When pages sit under a value from the URL, such as `/{household}/lists`, put that route parameter in the tab's path instead of a fixed value such as `/sunny-house/lists`: the tab fills it from the last page that had one.
 - `[[rules]]` apply in order, the way CSS cascades: a page takes each key from the last matching rule that sets it, so a later rule changes only the keys it names. Put broad patterns first and exceptions after.
 - Pull to refresh is on for every page. Set `pull_to_refresh = false` in a rule for a page where a reload would lose input.
-- `[header]` adds a native header with the page's `<Head title>`, a back button below a tab's own page, and the links in `[[menu]]`. Hide it on pages with their own branding, such as the login page, with `header = false` in a rule.
-- A native screen draws one page with SwiftUI and Compose from the page's own Inertia props. `lairport install native-screens` adds the files. Register it under the component name the handler renders, in `apps/native/ios/Screens/Screens.swift` and `apps/native/android/screens/Screens.kt`, and add a rule with `presentation = "native"` for its path. Don't write an API for it, and keep the web page, which the browser and older builds still use.
-- A native screen's `navigator` visits, posts forms, and goes back through the WebView, so sessions, redirects, and Back need nothing extra. Read validation errors from the navigator, not the props: `navigator.error("email")` is the error of one field, and `FormErrors` shows those of fields the screen doesn't draw.
-- When the server cannot be reached, the app shows its offline page and checks the server every two seconds, returning as soon as it answers.
+- `[header]` adds a native header with the page's `<Head title>`, a back button below a tab's own page, and the links in `[[menu]]`. Hide it on pages with their own branding, such as the login page, with `header = false` in a rule. A page adds its own buttons with [`<NativeHeader>`](references/device-apis.md#header-buttons).
+- A native screen (Alpha) draws one page with SwiftUI and Compose from the page's own Inertia props. Each costs a Swift view, a Kotlin view, the web page, and a store release per change. In a hybrid app, keep them for maps, scanners, media, and heavy gestures; start a mostly native app from `--starter-kit=native`. Never remove the web page: browsers, older apps, and every fallback use it. Read [native screens](references/device-apis.md#native-screens) before you add or change one.
+- When a page the user opens can't reach the server, the app shows its offline page, which returns once the server answers. A failed reload, poll, or prefetch leaves the page as it is, and a failed form stays with its text and [a message](references/device-apis.md#failed-requests).
+- The app takes the titles of tabs and the menu, and its own texts, from the server's `lang/*.json`. See [translations](references/device-apis.md#translations).
 
 ### Pages and the server
 
-- Keep one Inertia frontend. Call device APIs through `@lairport/core`, as [device APIs](references/device-apis.md) shows. In a browser they use the matching web API or do nothing, so the same page works everywhere. Branch on `native.isNative()` only when the experience must differ.
-- Use `native.invoke` only for your own commands in `apps/native/src/lib.rs`. `sync` allows every command you register with `tauri::generate_handler!` for your server's pages, and Tauri refuses the rest.
-- On the server, `lairport::Native::from(request)` is the `native` prop that `init` shares from `HandleInertiaRequests`. `use lairport::NativeRequest as _;` adds `request.is_native_app()`, `native_platform()`, and `native_app_version()`. Add `.middleware(lairport::native)` to a route only the app should reach; a browser gets a 404.
-- Requests from the phone app end their user agent with `Lairport/<app.version> (ios; …)` or `(android; …)`, followed by `header` and `tabs` when the app draws them, or `none`. Read it through the `native` prop (`is_app`, `platform`, `chrome`), never by parsing the user agent yourself. The desktop app sends no marker, so the server gives it what a browser gets, such as a sidebar instead of the native tab bar.
-- The desktop app runs the same pages in a resizable window. `native.isDesktop()` and `native.platform()` tell it apart. Phone-only features do nothing there, as in a browser: `native.haptics`, `native.biometrics` (`available()` is `false`, so fall back to `confirm()`), and `native.scanner`. Links to other hosts open in the browser, and `deep_links.schemes` open the app.
+- Keep one Inertia frontend. Call device APIs through `@lairport/core`, as [device APIs](references/device-apis.md) shows. In a browser they use the matching web API or do nothing, so the same page works everywhere. Branch only when the experience must differ.
+- `native.invoke` calls your own commands in `apps/native/src/lib.rs`. `sync` allows every one you register with `tauri::generate_handler!` for your server's pages, and Tauri refuses the rest.
+- On the server, `lairport::Native::from(request)` is the `native` prop that `init` shares from `HandleInertiaRequests`. `use lairport::NativeRequest as _;` adds `request.is_native_app()`, `is_phone_app()`, `native_platform()`, `native_app_version()`, and `native_app_at_least("1.4.0")`. Add `.middleware(lairport::phone)` to a route only phones should reach, such as a camera page; a browser and the desktop app get a 404. `lairport::native` lets the desktop app in too. Neither is authorization.
+- The app's user agent ends with a marker: `Lairport/<app.version> (ios; header; tabs; actions; lairport/<version>)`, or `android`. `header`, `tabs`, and `actions` (header buttons) are there when the app draws them, or else `none`, and `lairport/<version>` is the Lairport version that built the app. Read it through the `native` prop (`is_app`, `platform`, `chrome`), never by parsing the user agent yourself.
+- The desktop app runs the same pages in a resizable window and sends `Lairport/<app.version> (macos; none; lairport/<version>)`, or `windows` or `linux`. So `is_native_app()` is true there, and `chrome.header` and `chrome.tabs` are false. Choose the layout by `chrome`, which keeps the sidebar, and phone-only pages by `is_phone_app()`. In a page, use `native.isDesktop()`. Phone-only features, such as `native.haptics` and `native.scanner`, do nothing there. Links to other hosts open in the browser, and `deep_links.schemes` open the app.
+
+### Installed apps
+
+A deploy reaches every installed app at once, but plugins, tabs, the header, `allowed_hosts`, and code in `apps/native` need a new build. Read [installed apps](references/device-apis.md#installed-apps) before you add one to a live app, rename a tab's path, or set `minimum_version`.
+
+- Release the app first, wait until every store offers it to everyone, then deploy the page that needs it.
+- Test with `native.supports('camera')` before a page uses something new, and give older apps something else.
+- Keep the path of each released tab, menu link, and `start_path` rendering its page. A redirect hides an older app's tab bar.
 
 ### Paid plugins
 
@@ -141,19 +137,20 @@ When asked to review the app for mobile, or to apply chosen suggestions, follow 
 
 The app shows your Inertia pages, so a page feels native when it follows these rules. Check each new page against them.
 
-- **Chrome.** When the app draws a header or tab bar, hide every copy the page has: a web header, a bottom navigation bar, and the page's own Back link. `useNativeChrome()` from `@lairport/core/react` or `@lairport/core/vue` returns `{ header, tabs }` (a computed ref in Vue), and `<AppOnly>` and `<WebOnly>` show their children in one place only. All three read the `native` prop (`native.chrome.header` and `native.chrome.tabs`), so nothing flashes. Never hide chrome on `native.is_app` alone: an app without `[header]` still needs the page's title.
+- **Chrome.** When the app draws a header or tab bar, hide every copy the page has: a web header, a bottom navigation bar, and the page's own Back link. `useNativeChrome()` from `@lairport/core/react` or `@lairport/core/vue` returns `{ header, tabs, actions }` (a computed ref in Vue), and `<AppOnly>` and `<WebOnly>` show their children in one place only. All three read the `native` prop, so nothing flashes. Never hide chrome on `native.is_app` alone: an app without `[header]` still needs the page's title.
 - **Titles.** The native header shows each page's `<Head title>`, so give every page a short one.
 - **Touch targets.** Make buttons and fields at least 44 points tall in the app, without changing the web: use `app:h-11` next to `h-9`. For that variant, add `@custom-variant app (&:where([data-app], [data-app] *));` to `app.css`, and `{% if page.props.native and page.props.native.platform in ["ios", "android"] %} data-app{% endif %}` to the `<html>` tag in `resources/views/app.html`. Set it there, not in `app.tsx`, which runs after an SSR page paints.
 - **Safe areas.** The app keeps the page clear of the status bar, notch, and home indicator. If you add `viewport-fit=cover` to the viewport meta tag, pad fixed headers and footers with `env(safe-area-inset-top)` and `env(safe-area-inset-bottom)`.
 - **Keyboard.** On Android the page shrinks when the keyboard opens, so it stays above it, and `100vh` and `100dvh` shrink with it. Use `100lvh` for a section that must keep the full screen height.
+- **Large text.** Page text follows the phone's text size. `var(--lairport-text-scale, 1)` in CSS is how much larger it is, such as `1.3`, to loosen a layout that clips.
 - **Dark mode.** Pages follow the phone's appearance like the browser's. Set `[splash] background` and `dark_background` to the pages' own background colors, so the launch screen and, on Android, the tab bar and the strips behind the system bars match them.
 - **Feedback.** Call `native.haptics.impact('light')` on a tap that changes something, `success()` when a form saves, and `error()` when it fails. They do nothing in a browser.
 - **Lists and forms.** Keep one column, full-width fields, and the primary action at the end of the form. Use `type="email"`, `inputmode="numeric"`, and `autocomplete` so the right keyboard opens.
-- **Links.** Links to `server.url` and `server.allowed_hosts` stay in the app. Other hosts, `window.open`, and `target="_blank"` open the browser, and only `http`, `https`, `mailto`, and `tel` links leave the app. Use ordinary `<Link>`s: Inertia visits keep the native header and tabs in step.
+- **Links.** Links to `server.url` and `server.allowed_hosts` stay in the app. On macOS and Linux, also list hosts that pages embed in iframes, or their content opens in the browser; phones and Windows need no entry. Other hosts, `window.open`, and `target="_blank"` open the browser, and only `http`, `https`, `mailto`, and `tel` links leave the app. Use ordinary `<Link>`s: Inertia visits keep the native header and tabs in step.
 - **Log out.** Keep it reachable from a page a tab opens, since the sidebar that held it is hidden.
 - **Email links.** A verification link opens in the phone's browser unless `deep_links.hosts` lists the server's host, so the verify-email page needs a button that reloads it to see the change.
 - **Coming back.** The page was never closed while the app was in the background, so reload stale data with `document.addEventListener('visibilitychange', ...)` and `router.reload({ only: [...] })`.
-- **Service workers.** Register one only when `usePage().props.native?.is_app` is false. It answers requests itself, so the server never sees the app's user agent and sends the web version of the page. Check the prop rather than `native.isNative()`, which is `false` in `lairport verify browser`.
+- **Service workers.** Register one only when `usePage().props.native?.is_app` is false. It answers requests itself, so the server never sees the app's user agent and sends the web version of the page. Check the prop, not `native.isNative()`, which is `false` in `lairport verify browser`.
 - **Bottom sheets.** In the starter kit, use `resources/js/components/ui/drawer.tsx`. Never put `fixed bottom-0` or `transition-transform` on `@ui-sdk/react`'s `DrawerContent`: on a phone the drawer places its content itself, and `bottom-0` squeezes it to its handle. Keep the drawer rules in `resources/css/app.css`.
 - **Visits nobody tapped.** Android and iOS skip a history entry the page added without a tap, so Back can jump past several pages at once. Redirect from the server, never with `router.visit()` in a mount effect or a timer. A visit the user didn't start by tapping the page, such as in `native.push.onTap` or `native.deepLink.onOpen`, uses `router.visit(url, { replace: true })`.
 
@@ -170,21 +167,11 @@ lairport verify                   # open the app and check its pages
 - `lairport verify` (Alpha) visits the start page and every tab and menu page on the running simulator, emulator, or phone, or the pages you pass with `--path /receipts`. Read the screenshots in `target/lairport/verify/<target>` to see each page as the user would. [Verify](references/verify.md) has what it checks, logging in, and dark mode.
 - With no device, as in CI and containers, use `lairport verify browser`. It can't call plugins, so ask the user to run `lairport verify` with a device for those.
 - `lairport verify desktop` takes focus on Linux while it runs, and a notification shown at that moment can appear in a screenshot. Tell the user first.
-- Server code is checked as usual with `cargo test`. Send `User-Agent: Lairport/1.0.0 (android; header; tabs)` in a feature test to get the app's version of a page. `cd apps/native && cargo check` checks the app's own Rust without a phone toolchain.
+- Server code is checked as usual with `cargo test`. Send `User-Agent: Lairport/1.0.0 (android; header; tabs; actions; lairport/0.14.0)` in a feature test to get the app's version of a page. `cd apps/native && cargo check` checks the app's own Rust without a phone toolchain. Cargo commands at the root skip the native shell, but `--workspace` and rust-analyzer build it unless it has its own workspace.
 
 ## Sharing Rust
 
-Share a rule when the server and a page would otherwise each keep a copy. `crates/shared` starts empty, and it also compiles for phones, so never add `laravel-rust` or other server-only crates to it. Put the rule in `crates/shared/src/lib.rs`:
-
-```rust
-pub fn severity_label(severity: u8) -> &'static str {
-    match severity {
-        0..=3 => "Mild",
-        4..=6 => "Moderate",
-        _ => "Severe",
-    }
-}
-```
+Share a rule when the server and a page would otherwise each keep a copy. `crates/shared` starts empty, and it also compiles for phones, so never add `laravel-rust` or other server-only crates to it. Put the rule in `crates/shared/src/lib.rs`, such as `pub fn severity_label(severity: u8) -> &'static str`.
 
 Add `shared = { path = "crates/shared" }` to the root `Cargo.toml`'s `[dependencies]` for the server, or `shared = { path = "../../crates/shared" }` to `apps/native/Cargo.toml` for the app. Add it only where you call it: Cargo warns about a dependency nothing uses.
 

@@ -5,6 +5,8 @@ Every API is on `native` from `@lairport/core`. In React or Vue, `useNative()` r
 | API | What it does | Plugin |
 | --- | --- | --- |
 | `native.isNative()`, `platform()`, `isDesktop()` | Where the page runs: `'ios'`, `'android'`, `'macos'`, `'windows'`, `'linux'`, or `'web'` | none |
+| `native.supports(feature)` | Whether the installed app has a plugin (`'camera'`), a method (`'gallery.save'`), or one of your own commands. `false` in a browser and in apps built before Lairport 0.14 | none |
+| `native.app.atLeast(version)` | Whether the installed app is your `app.version` or newer, such as `'1.4.0'`. `false` in a browser | none |
 | `native.share({ title, text, url })` | The system share sheet; `false` when there is none | none |
 | `native.invoke(command, args)` | Your own commands in `apps/native/src/lib.rs` | none |
 | `native.haptics.impact(style)`, `success()`, `warning()`, `error()`, `selection()`, `vibrate(ms)` | Haptic feedback | `haptics` |
@@ -12,13 +14,14 @@ Every API is on `native` from `@lairport/core`. In React or Vue, `useNative()` r
 | `native.storage.get(key)`, `put()`, `has()`, `forget()` | A key-value store on the device | `store` |
 | `native.clipboard.copy(text)`, `read()` | The clipboard | `clipboard-manager` |
 | `native.location.current()`, `watch(callback)` | Where the device is, now or each time it moves | `geolocation` |
-| `native.scanner.scan()`, `cancel()` | Barcodes and QR codes | `barcode-scanner` |
+| `native.scanner.scan({ timeout })`, `cancel()` | A barcode or QR code: full screen with the app's Cancel button on iOS, behind the page on Android | `barcode-scanner` |
 | `native.network.online()`, `onChange(callback)` | Whether the device is online | none |
 | `native.dialog.alert(message)`, `confirm(message, { okLabel, cancelLabel })` | The system's alert and confirm dialogs | `dialog` |
 | `native.dialog.actionSheet({ title, message, actions })` | A list of actions from the bottom of the screen; resolves the chosen label, or `null` | none (Alpha) |
 | `native.toast(message, { duration })` | A short message that goes by itself: a Snackbar on Android, a banner on iOS | none (Alpha) |
 | `native.app.onPause(callback)`, `onResume(callback)` | The app leaving the screen and coming back | none (Alpha) |
 | `native.app.onBack(handler)` | Back pressed, on Android or the header's Back; return `true` to keep the page, such as to close its own menu | none (Alpha) |
+| `native.navigation.reset()`, `native.forgetPages()` | Forget where each tab was; delete the pages native screens keep for offline. An app that shares `auth.user` with its `id` needs neither. Otherwise call the first after a login or logout, and the second on logout | none |
 | `native.screen.lock('portrait' \| 'landscape')`, `unlock()` | Lock the way the screen turns, within `app.orientation` | none (Alpha) |
 | `native.opener.open(url)` | Opens a web page, `mailto:`, or `tel:` link outside the app | none |
 | `native.os.version()`, `arch()`, `locale()` | The operating system's version, processor, and language | `os` |
@@ -73,6 +76,147 @@ if (!tokens) {
 
 `native.db` is the one exception: it throws in a browser, so call it only when `native.isNative()` is `true`.
 
+## Installed apps
+
+People keep the version they installed, so your pages run in apps older than they are. `lairport docs updating-installed-apps` has the whole guide.
+
+When a feature needs a page and a new build:
+
+1. Release a build with the new plugin, command, or host.
+2. Wait until every store offers it to everyone, staged rollouts included.
+3. Deploy the page, with a check that gives older apps something else.
+4. Remove the check once the older versions are gone.
+
+```tsx
+if (native.supports('camera')) {
+    save(await native.camera.takePhoto());
+} else {
+    fileInput.current?.click();
+}
+```
+
+- Apps built before 0.14 don't say what they have, so `supports` is `false` there even for a plugin they do have. Don't wrap a feature people already use. When such an app may have it, check your own version with `native.app.atLeast('1.4.0')`, or `request.native_app_at_least("1.4.0")` on the server.
+- A call the app lacks throws an `UnsupportedError`, exported from `@lairport/core`, whose `feature` names what is missing. Catch it to ask the user to update, and rethrow other errors. Haptics, `native.setTheme`, and the screen lock do nothing instead, and `native.toast` and `native.dialog.actionSheet` show in the page.
+- `[app] minimum_version` is the oldest version your server still serves, on routes with `.middleware(lairport::minimum_version)`. An older app gets a page that asks the user to update; browsers pass. It takes effect with a deploy. Raise it only when every store offers that version to everyone, and ask the user first.
+- Keep routes that receive offline requests, and assets a route serves to the login page, outside that middleware.
+- To suggest an update without turning anyone away, link to `/.well-known/lairport/update` with a plain `<a>`. The page links to Google Play, and to the App Store once `[ios] app_store_id` is set.
+- To move a tab from `/receipts` to `/expenses`, change `[[tabs]]`, and keep a `/receipts` route that renders the page, with a handler of its own. A redirect isn't enough: an older app hides its tab bar on `/expenses`. Drop the route once `minimum_version` has retired those apps. `lairport diff` warns when such a path is gone.
+- The app keeps the `crates/shared` it was built with, so the server must still check what an older copy accepted.
+
+## Header buttons
+
+`<NativeHeader>` from `@lairport/core/react` or `@lairport/core/vue` puts the page's buttons in the native header, or in the bar of a sheet. The app needs `[header]`. Its children show wherever the app doesn't draw them: in a browser, on the desktop, and in older apps.
+
+```tsx
+<NativeHeader
+    actions={[{ label: 'Save', icon: 'check', onClick: save, disabled: processing }]}
+    menu={[{ label: 'Delete', onClick: remove, destructive: true }]}
+>
+    <button onClick={save}>Save</button>
+</NativeHeader>
+```
+
+Use one on a page. Two actions show as buttons, and the rest open from the menu, above the `[[menu]]` links. An item has an `href` or an `onClick`, and the same icons as `[[tabs]]`.
+
+## Failed requests
+
+- A page the user opens goes to the offline page when the server can't be reached, or when a proxy answers 502, 503, or 504. It returns by itself.
+- A failed `router.reload()`, poll, or prefetch changes nothing on the page.
+- A form that gets no connection or a 5xx stays, with what was typed, and the app says so. After 10 seconds it says once that it is still sending. It cancels nothing, since the server may have run the form, so protect a form that must not run twice with `lairport::idempotent`.
+- To show your own message, cancel the event. `status` is `0` without a connection:
+
+```ts
+window.addEventListener('lairport:form-failed', (event) => {
+    const { url, method, status } = (event as CustomEvent).detail;
+
+    event.preventDefault();
+});
+```
+
+Inertia's own `onNetworkError` and `onHttpException` run first, and returning `false` from one also stops the app's message. These rules are part of the app, so they need a build from 0.14 or newer.
+
+## Translations
+
+The app shows its own texts, and the titles of `[[tabs]]` and `[[menu]]`, in the phone's language. Add them to the server's `lang/<locale>.json`, such as `lang/es.json`, with the English text as the key and `:app` for the app's name. Then run `lairport sync` and make a new build:
+
+```json
+{
+    "Receipts": "Recibos",
+    "Back": "Atrás",
+    "You're offline": "Sin conexión",
+    ":app will continue when you're connected again.": ":app continuará cuando vuelvas a tener conexión."
+}
+```
+
+A text without a translation stays English. Permission prompts are not translated. The other texts are:
+
+- `Close`
+- `Cancel`
+- `OK`
+- `Menu`
+- `Try again`
+- `Change server`
+- `Update`
+- `Not now`
+- `Continue on the web page`
+- `:app is not answering`
+- `It may be updating. This page will continue by itself.`
+- `No secure connection`
+- `Check the date and time on this device, and the network you're on.`
+- `Couldn't reach the server. Your changes are still here, so try again.`
+- `Something went wrong on the server. Your changes are still here, so try again.`
+- `Something went wrong on the server. Try again.`
+- `Still sending. Keep this page open.`
+- `This is still being sent. Wait a moment.`
+- `That file is too large to send.`
+- `This page had expired. Try again.`
+- `Too many attempts. Wait a moment, then try again.`
+- `You're offline. Connect to the internet, then try again.`
+- `Saved. It will send when you're back online.`
+- `Offline. This is the page as you last saw it.`
+- `That page stopped working, so the app opened its first page.`
+- `Update Android System WebView to use this app's features.`
+- `Update Chrome to use this app's features.`
+- `Allow Nearby devices for this app in Settings to reach your computer.`
+
+## Native screens
+
+Native screens are Alpha. `lairport install native-screens` adds the files. Then, for each screen:
+
+1. Register it under the component name the handler renders, in `apps/native/ios/Screens/Screens.swift` and `apps/native/android/screens/Screens.kt`, with a type for the props it reads:
+
+   ```swift
+   "Receipts/Show": screen(ReceiptProps.self) { props, navigator in ReceiptScreen(props: props, navigator: navigator) },
+   ```
+
+   ```kotlin
+   "Receipts/Show" to screen<ReceiptProps> { props, navigator -> ReceiptScreen(props, navigator) },
+   ```
+
+2. Add a rule for its path, with the first `app.version` that has the screen as `minimum_version`:
+
+   ```toml
+   [[rules]]
+   patterns = ["^/receipts/[^/]+$"]
+   presentation = "native"
+   minimum_version = "1.4.0"
+   ```
+
+3. Run `lairport doctor`, which warns when a rule, a screen on either phone, and a web page don't match.
+
+- Don't write an API for it. The props type is `Decodable` in Swift and `@Serializable` in Kotlin, and its properties have the props' own names, such as `email_verified_at`. Give a prop that can be missing an optional type. When the props don't fit the type, the web page opens and the app's log names the prop.
+- `navigator` visits, posts forms, and goes back through the WebView, so sessions, redirects, and Back need nothing extra. In Swift, declare it as `@ObservedObject var navigator: NativeNavigator`.
+- Read validation errors from the navigator, not the props: `navigator.error("email")` is the error of one field.
+- End each form with `FormErrors`, naming the fields the screen draws: `FormErrors(navigator, shown: ["email"])` in Swift, `FormErrors(navigator, shown = listOf("email"))` in Kotlin. It shows the errors of other fields, with a button that opens the web page.
+- Keep the web page, and change it with the screen. Browsers, older apps, and props that don't fit all use it.
+- The server leaves a rule with `minimum_version` out for older apps, which then open the web page. The key works on every rule. Deploy `lairport-laravel` 0.14 before you add it, because older servers refuse the file.
+- To add a required field to a form with a native screen, first make it optional on the server and add it to the web page and both screens. Release the app and raise the rule's `minimum_version` to that version. Require the field once every store offers it.
+- `save_offline = true` in the rule keeps the page's props on the phone for 7 days, so the screen opens without a connection. Props can hold private data, so set it only where the page needs it.
+
+## Native setup for a plugin
+
+What a plugin of your own needs from the native projects, such as a receiver or service with its own `<meta-data>`, belongs in the plugin: its Android library's `AndroidManifest.xml`, which Gradle merges into the app, and its `build.rs`, which can call `tauri_plugin::mobile::update_android_manifest`, `update_info_plist`, and `update_entitlements`. `sync` keeps what those write.
+
 ## Photos
 
 To take a photo, a plain file input opens the camera on both phones. It needs no plugin, only `[permissions] camera`. Submit it with an ordinary Inertia form:
@@ -83,7 +227,12 @@ To take a photo, a plain file input opens the camera on both phones. It needs no
 
 ## Barcodes
 
-Scan barcodes with `native.scanner.scan()`, on a page with a transparent background and a Cancel button that calls `native.scanner.cancel()`. It scans behind the page, because the full-screen scanner covers it and the Back button does not close it, so a scan that finds no code would trap the user.
+Scan barcodes with `native.scanner.scan()`. It resolves `null` when the user cancels.
+
+- On iOS the camera is full screen, with the app's own Cancel button.
+- On Android, and in iOS apps built before 0.14, the camera shows behind the page. Give the page a transparent background and a Cancel button that calls `native.scanner.cancel()`, or a scan that finds no code traps the user.
+- Leave `windowed` out. `windowed: true` can hang the app on iOS once a code is read.
+- `scan({ timeout: 10000 })` closes the camera after that many milliseconds without a code. The time starts once the user has allowed the camera.
 
 ## Push notifications
 
