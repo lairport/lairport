@@ -201,7 +201,7 @@ To run your app as a desktop app on macOS, Windows, or Linux, run `dev desktop`.
 lairport dev desktop
 ```
 
-The app is served on `127.0.0.1`, so only this computer can reach it. The desktop uses the same `lairport.toml` and pages as your phone app. Plugins that also run on the desktop, such as the clipboard, dialog, and notification plugins, work as they do on a phone. Haptics, biometrics, and the scanner do nothing on the desktop, as in a browser. Check `native.isDesktop()` before you call them, or read `native.platform()` to tell `'macos'`, `'windows'`, and `'linux'` apart.
+The app is served on `127.0.0.1`, so only this computer can reach it. The desktop uses the same `lairport.toml` and pages as your phone app. Plugins that also run on the desktop, such as the clipboard, dialog, and notification plugins, work as they do on a phone. Haptics and the scanner do nothing on the desktop, as in a browser, and biometrics work only with Touch ID on a Mac. Check `native.isDesktop()` before you call them, or read `native.platform()` to tell `'macos'`, `'windows'`, and `'linux'` apart.
 
 ## Developing Without a Mac
 
