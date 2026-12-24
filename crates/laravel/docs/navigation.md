@@ -101,7 +101,7 @@ The native header and menu are Stable on Android and Beta on iOS. Your server ne
 
 ## Setting Rules for Pages
 
-A `[[rules]]` table changes how the app treats the pages that match it. Its `patterns` are regular expressions, written in Rust's syntax, matched against the URL path. A rule can then set four keys:
+A `[[rules]]` table changes how the app treats the pages that match it. Its `patterns` are regular expressions, matched against the URL path. They may use only the [syntax that iOS and Android share](#writing-patterns). A rule can then set these keys:
 
 The `pull_to_refresh` key decides whether pulling down reloads a page. It defaults to `true`, so set it to `false` on a page where a reload would lose what the user typed. While a page shows a modal `<dialog>` or a popover, such as a bottom sheet from a modal package, pulling down belongs to it instead, so a swipe that closes the sheet never reloads the page beneath.
 
@@ -110,6 +110,10 @@ The `header` key decides whether a page shows the native header. It defaults to 
 The `large_title` key shows a page's title large, as the top page of an iOS app does. It defaults to `false`, and it has no effect on Android.
 
 The `presentation` key decides how a page opens. It defaults to `push`, which opens the page in place. Set it to `modal` to open the page in a sheet that slides up over the page before it, as the form for a new record does in most apps. The sheet has a Close button, and a swipe down on iOS or Back on Android closes it too, returning to the page under it. When the sheet's form redirects to a page that isn't `modal`, such as the record it created, the sheet closes and that page opens under it. Set it to `native` to show your own SwiftUI or Compose screen for the page, as [Native Screens](/native-screens/) describes. A page whose component has no screen opens as its web page.
+
+The `save_offline` key lets a native screen [open without a connection](/native-screens/#opening-without-a-connection). It defaults to `false`.
+
+The `minimum_version` key names the oldest version of your app that gets the rule, as [Rolling Out a Rule](#rolling-out-a-rule) describes. Without it, every version gets the rule.
 
 Rules apply in order, the way CSS cascades: a page takes each key from the last matching rule that sets it, and a key no rule sets keeps its default. So you only write rules for the pages that differ, and a later rule changes only the keys it names. This example hides the header on the login and registration pages, and turns pull to refresh off there too:
 
@@ -141,6 +145,45 @@ pull_to_refresh = false
 ```
 
 A sheet slides up over a picture of the page it leaves when your layout imports from `@lairport/core/react` or `@lairport/core/vue`, which connects the app to Inertia's router. Without that import, the page behind the sheet shows the app's background color instead.
+
+### Writing Patterns
+
+Lairport, iOS, and Android each read your patterns, so a pattern may use only what all three understand. Most patterns need no more than `^`, `$`, `[^/]+`, and `\d+`. In a TOML string with double quotes, write each backslash twice, as in `"^/chat/\\d+$"`. The `lairport config check` command reports a pattern that doesn't fit.
+
+It refuses a pattern that isn't a valid regular expression, or that has any of these:
+
+| Refused | Example |
+| --- | --- |
+| Look-ahead and look-behind | `^/receipts/(?!new)`, `(?<=/receipts)/new$` |
+| References to an earlier group | `^/(\w+)/\1$` |
+| Atomic groups | `(?>/receipts)/new$` |
+| The `\Z` anchor | `/edit\Z` |
+
+Since a later rule wins, you don't need look-ahead to leave a page out. Match every page with one rule, and set the key back in a rule after it:
+
+```toml title="lairport.toml"
+[[rules]]
+patterns = ["^/receipts/[^/]+$"]
+pull_to_refresh = false
+
+[[rules]]
+patterns = ["^/receipts/new$"]
+pull_to_refresh = true
+```
+
+It warns about a pattern that a phone may refuse or read in another way, and names the fix when there is one:
+
+| Warning for | Write instead |
+| --- | --- |
+| A named group such as `(?P<id>\d+)` or `(?<user_id>\d+)` | `(?<id>\d+)` or `(\d+)` |
+| A `}` on its own, as in `/a}` | `/a\}` |
+| The word edges `\<`, `\>`, `\b{start}`, and `\b{end}` | `\b` |
+| `\u{e9}` | `\x{e9}` |
+| `\pL` | `\p{L}` |
+| The flags `u`, `U`, and `R`, as in `(?U)` | The pattern without the flag |
+| `~~` in a character class, as in `[a-g~~b-h]` | A class without `~~` |
+
+The app skips a pattern that the phone can't read, and the rest of your rules still apply.
 
 ## Reading the Chrome in Your Pages
 
@@ -175,9 +218,53 @@ In Vue, import `useNativeChrome()`, `<AppOnly>`, and `<WebOnly>` from `@lairport
 
 ## Where the Navigation Comes From
 
-The tab bar, header, and rules are compiled into the app from `lairport.toml`. Each time you run `lairport sync`, `dev`, or `build`, the native code is regenerated, so a change to `lairport.toml` reaches the phone with the next build.
+Your tabs, header, and menu are built into the app from `lairport.toml`. A change to `[[tabs]]`, `[header]`, or `[[menu]]` reaches people in a new build, so an app they installed earlier keeps the ones it came with.
 
-`lairport sync` also writes a `path-configuration.json` file into `apps/native`, and `lairport config path-config` prints it. The `lairport-laravel` crate serves the same document at `/.well-known/lairport/path-configuration.json`. The app does not read that file yet, so changing the server's copy changes nothing on the phone. Serving navigation to the app from the server, so tabs and rules can change without an app release, is planned. See the [status](/status/) page for its stage.
+Your `[[rules]]` are built in too, but the app also asks your server for them each time it starts. So when you deploy a change to `lairport.toml`, the rules change in the apps people already have, with no new build. This works in every app built with Lairport 0.9 or later. For the other changes you may make, see [What Reaches Installed Apps](/updating-installed-apps/#what-reaches-installed-apps).
+
+The app keeps the last rules it got from your server, so it also has them when it starts without a connection. When your server doesn't answer, the app asks again as the user opens more pages. Until it has rules from your server, it uses the ones it was built with. Apps built before Lairport 0.14 don't keep the server's rules, and ask only once each time they start.
+
+The `lairport-laravel` crate serves the rules at `/.well-known/lairport/path-configuration.json`, so you have no route to add. To see that document, run `lairport config path-config`.
+
+> **Note**
+>
+> If you answer this address without `lairport-laravel`, keep the first rule as `lairport config path-config` prints it. Its pattern is `.*` and it sets every key, and the app ignores a document whose first rule doesn't.
+
+### Rolling Out a Rule
+
+A rule reaches every installed app, including versions that don't have what the rule needs. A rule with `presentation = "native"`, for example, needs a build that has the screen. When a rule needs something new in the app, add `minimum_version` with the first `version` of your app that has it:
+
+```toml title="lairport.toml"
+[app]
+version = "1.4.0"
+
+[[rules]]
+patterns = ["^/receipts/\\d+$"]
+presentation = "native"
+minimum_version = "1.4.0"
+```
+
+Then release it in this order:
+
+1. Deploy your server. It leaves the rule out for every app older than `1.4.0`.
+2. Release the build. Each person gets the rule once they have it.
+3. Remove `minimum_version` when nobody uses an older version, because the rule then goes to every app.
+
+Your server compares the versions, so this protects the apps you have already released too. Apps built with Lairport 0.13.1 or earlier don't say which version they are when they ask for the rules, so they never get a rule with `minimum_version`.
+
+> **Caution**
+>
+> Version 0.13 of `lairport-laravel` refuses a `lairport.toml` file with a key it doesn't know. Deploy 0.14 before you add `minimum_version` or `save_offline` to a rule.
+
+### Renaming a Path
+
+An installed app keeps the paths of its tabs, its menu links, and `start_path`, and people still open the deep links and notifications you have already sent. So when you rename a route, keep the old one, and let it render the page instead of redirecting. After a redirect to a path under no tab, an old app hides its tab bar. [Keeping Old Paths Working](/updating-installed-apps/#keeping-old-paths-working) shows how.
+
+### Pages on Other Hosts
+
+The tab bar and the menu belong to your app's own pages, so they hide on a page of a host in `server.allowed_hosts`, such as a sign-in page. If your app has a native header, it stays, with its Back button.
+
+Set `server.url` to the address your site ends on. If `https://acme.com` redirects to `https://www.acme.com`, use the second one, because to the app they are two different hosts. The `lairport doctor --release` command warns you about such a redirect. If your site is moving, follow [Moving to a New Domain](/updating-installed-apps/#moving-to-a-new-domain) instead.
 
 ## Next Steps
 

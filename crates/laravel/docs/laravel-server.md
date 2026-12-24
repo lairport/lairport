@@ -33,7 +33,7 @@ The provider serves three files from your application's base path. You don't con
 
 | Route | Served when |
 | --- | --- |
-| `/.well-known/lairport/path-configuration.json` | `lairport.toml` is valid. It lists the app's tabs and navigation rules. The app doesn't read it yet, as the [navigation](/navigation/) guide explains. |
+| `/.well-known/lairport/path-configuration.json` | `lairport.toml` is valid. The app reads your `[[rules]]` from it each time it starts, as the [navigation](/navigation/#where-the-navigation-comes-from) guide explains. It answers for the app version in the request's user agent, so a rule with a newer `minimum_version` is left out. The response has the headers `Vary: User-Agent`, `Cache-Control: private, no-cache`, and `Access-Control-Allow-Origin: *`, so don't let a CDN cache it. |
 | `/.well-known/assetlinks.json` | `deep_links.hosts` and `deep_links.android_fingerprints` are both set. Android checks it before opening your links in the app, and before your pages sign in with your site's passkeys. |
 | `/.well-known/apple-app-site-association` | `deep_links.hosts` and `ios.team_id` are both set. iOS checks it before opening your links in the app. |
 

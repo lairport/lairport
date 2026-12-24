@@ -3,6 +3,7 @@
 These guides match the version of `lairport` this application depends on.
 
 - [Native Screens](native-screens.md): Draw chosen pages of your app with SwiftUI and Compose, from the same Inertia props as the web page, with forms, lists, files, and offline pages.
+- [Navigation and Native Chrome](navigation.md): Add a native tab bar, header, and menu to your app from lairport.toml, and let your layouts hide the navigation the app already draws.
 - [Updating Installed Apps](updating-installed-apps.md): Learn which changes reach the apps people already have, how to release a feature that needs a new build, and how to ask people to update.
 - [Installation](installation.md): Install the lairport CLI, add mobile to your Laravel Rust application, and open it on your phone.
 - [Requirements](requirements.md): The toolchains your machine needs to run your app on iOS and Android, and how lairport doctor checks and fixes them.
@@ -37,7 +38,6 @@ These guides match the version of `lairport` this application depends on.
 - [Licensing](licensing.md): Which license covers each part of Lairport, what you may do with its source code, and how Lairport relates to Laravel.
 - [Desktop Apps](desktop-apps.md): Run your app in a window on macOS, Windows, or Linux, and package it as a desktop installer with the lairport CLI.
 - [Laravel Server Integration](laravel-server.md): Use the lairport crate in your Laravel Rust server to register the mobile commands, serve the app's files, tell the app from a browser, and run retried requests once.
-- [Navigation and Native Chrome](navigation.md): Add a native tab bar, header, and menu to your app from lairport.toml, and let your layouts hide the navigation the app already draws.
 - [Working in One Repository](one-repository.md): How one Laravel Rust repository serves the web, iOS, Android, and desktop, which files a team touches to add Lairport, and when to share a file or split it.
 - [Quick Start](quick-start.md): Install the lairport CLI and open your Laravel Rust app as an installed Android app, from a QR code on your phone.
 - [Releasing to the Stores](releasing-to-the-stores.md): Sign your Android app, build it for release, and upload it to Google Play and TestFlight from your own machine with the free lairport CLI.
