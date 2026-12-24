@@ -63,6 +63,17 @@ lairport dev --tunnel
 
 The output includes an `App` address that starts with `https://`, and one QR code for it. You scan that code from your app in a later step. The link below the code is for invited testers of Lairport Preview, so you may ignore it. Keep this command running. Quick tunnel addresses stop working when `dev` stops, and the next run gets a new one.
 
+Forms and logins work through the tunnel because `lairport init` made your app trust the proxies on this machine while it runs locally. If you set up your app with an older Lairport, add these lines to the `with_middleware` call in your `src/app.rs` file:
+
+```rust title="src/app.rs"
+.with_middleware(|middleware, config| {
+    if config.app.env.is_local() {
+        middleware.trust_proxies(["127.0.0.1", "::1"]);
+    }
+    // ...
+})
+```
+
 The `--tunnel` option needs `cloudflared` or Expose installed. Without either one, `dev` stops and names the program to install.
 
 ## Building and Installing the App

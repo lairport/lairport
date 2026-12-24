@@ -10,6 +10,13 @@ lairport doctor
 
 Every error `lairport` prints also includes a code, such as `tauri::not_installed`, and a suggested fix. This page covers the problems `doctor` can't see for you.
 
+If you would like `doctor` to run the fixes it can, add the `--fix` option. It asks before each one:
+
+```sh
+lairport doctor --fix
+```
+
+Without a terminal to ask in, such as in CI, `--fix` runs nothing and stops with `doctor::needs_yes`, unless you add `--yes`. Even with `--yes`, it never accepts licenses, creates keys or accounts, or deletes anything. `doctor` shows you what to do for those instead.
 
 ## Your Phone Can't Reach the Dev Server
 
@@ -35,6 +42,20 @@ lairport dev --host 192.168.229.170
 
 You'll still need to allow the ports that the `dev` banner lists through your firewall.
 
+## An iPhone Can't Load Your App From Your Computer
+
+The first time an app loads your pages from your computer, iOS asks whether it may find devices on your local network. If you refused, the app can't reach your computer. With `lairport dev ios`, it shows a white page or its offline page. A development build stays on its connect screen when you open your computer's address.
+
+To allow it, open **Settings** on the iPhone, then **Privacy & Security**, then **Local Network**, and turn your app on. Then close the app and open it again.
+
+If the page still doesn't load, go through the checks in [Your Phone Can't Reach the Dev Server](#your-phone-cant-reach-the-dev-server), or use a tunnel, which doesn't need the permission:
+
+```sh
+lairport dev ios --tunnel
+```
+
+Running on a connected iPhone is alpha. [Running on a Device](/running/#iphones) explains how to prepare the phone.
+
 ## Forms Fail Through a Tunnel
 
 If pages load through `lairport dev --tunnel` but submitting a form or signing in fails, your server is redirecting to `http://` instead of `https://`. The tunnel sends the request from this machine with an `X-Forwarded-Proto: https` header, and Laravel Rust ignores that header from proxies your app doesn't trust. The app and browsers then block the `http://` redirect. When this happens, `dev` warns that your app trusts no proxies.
@@ -50,7 +71,7 @@ To fix it, trust proxies on this machine while your app runs locally, in the `wi
 })
 ```
 
-The check on `is_local()` matters: on Laravel Cloud, an app that sets no proxies trusts Laravel Cloud's load balancers, and setting them everywhere would replace that. The starter kit already has these lines.
+The check on `is_local()` matters: on Laravel Cloud, an app that sets no proxies trusts Laravel Cloud's load balancers, and setting them everywhere would replace that. `lairport init` adds these lines to a new app.
 
 ## Server Changes Don't Appear
 
@@ -252,11 +273,64 @@ The `tauri::not_installed` error means the Tauri CLI that `init` added to your `
 npm install
 ```
 
-If your project doesn't list `@tauri-apps/cli` at all, for example because you ran `init` with `laravel-mobile-cli` 0.1.0, add it yourself:
+If your project doesn't list `@tauri-apps/cli` at all, add it yourself:
 
 ```sh
 npm install --save-dev @tauri-apps/cli@^2
 ```
+
+## A Build or a Dev Process Fails
+
+When a build fails, `lairport` shows the last errors in the output and names the file with all of it. The logs are in `target/lairport/logs`, such as `build-android.log`. The `dev` command keeps one for each process it runs, such as `dev-server.log`, `dev-vite.log` and `dev-android.log`. The five newest logs of each name stay, so the one before `build-android.log` is `build-android.1.log`. Lairport puts `***` in place of the passwords and tokens it knows from your environment and your `.env` file, but read a log before you share it.
+
+When Lairport recognizes the cause of a failed build, the error has a code of its own, listed below. Any other failure is `process::failed`, and the reason is in the log.
+
+If a process that `dev` runs stops with an error, `dev` stops the others and ends with `dev::process_failed`. The message names the process, such as `server`, and the cause if it's one of those below. Fix the error in that process's log, then start `dev` again.
+
+### The Android SDK Licenses Aren't Accepted
+
+The `build::licenses_not_accepted` error means Gradle can't install the SDK packages your app needs until you accept their licenses. Read and accept them with the SDK's own tool, or in Android Studio's SDK Manager:
+
+```sh
+sdkmanager --licenses
+```
+
+If your shell doesn't find `sdkmanager`, `lairport doctor android` shows the command with its full path.
+
+### The Disk Is Full
+
+The `build::disk_full` error means there's no space left on the disk. Free some space, then build again. The largest folder is often `target/mobile-build`, which you may [delete](#the-mobile-build-folder-is-too-large).
+
+### The Android NDK Isn't Found
+
+The `build::no_ndk` error means the Android NDK isn't installed, or `NDK_HOME` points to a folder without one. If you set `NDK_HOME`, point it at an NDK you have, or unset it to use the newest one in your SDK. If there's none in your SDK, this command shows how to install it:
+
+```sh
+lairport doctor android
+```
+
+### The Upload Key's Password Is Wrong
+
+The `build::wrong_keystore_password` error means the password doesn't open your Android upload key. Correct `storePassword` and `keyPassword` in `~/.lairport/keystores/<app.id>.properties`. If `ANDROID_KEYSTORE_PASSWORD` or `ANDROID_KEY_PASSWORD` is set, such as in CI, it replaces the one in the file, so correct or unset the variable.
+
+### Gradle Finds No JDK
+
+The `build::no_jdk` error means there's no JDK for Gradle to run with, or `JAVA_HOME` points to a folder without one. Install JDK 17 or newer, or set `JAVA_HOME` to the JDK that comes with Android Studio. `lairport doctor android` checks the one it finds.
+
+### Xcode Has No Team or Provisioning Profile
+
+The `build::no_signing_profile` error means Xcode can't sign your app. Set your Apple team ID in `lairport.toml`:
+
+```toml title="lairport.toml"
+[ios]
+team_id = "ABCDE12345"
+```
+
+Then add that team's Apple account in Xcode's settings, under **Accounts**, and build again.
+
+### A Download Fails
+
+The `build::download_failed` error means Gradle or Cargo can't reach the server it downloads packages from. Check your internet connection, your VPN and your proxy, then build again.
 
 ## Android Builds Fail With "Unresolved Reference 'TauriActivity'"
 
@@ -294,7 +368,7 @@ On an Android phone connected over USB, `dev android` loads the app from `127.0.
 
 ## The Camera Opens the Photo Picker
 
-On Android 11 and later, a file input with `capture` opens the photo picker unless the app declares the camera intents. Make sure `lairport.toml` has a `camera` entry in its `permissions` section, then run `lairport sync`, which `laravel-mobile-cli` 0.1.1 uses to declare them.
+On Android 11 and later, a file input with `capture` opens the photo picker unless the app declares the camera intents. Make sure `lairport.toml` has a `camera` entry in its `permissions` section, then run `lairport sync`, which declares them, and build the app again.
 
 ## Pages Can't Call Your Commands
 
@@ -318,18 +392,6 @@ If your `.env` file uses Reverb but your app's Cargo features don't include `rev
 
 With `--no-server`, you run Reverb yourself, so `dev` doesn't start it. It still forwards `REVERB_PORT` over USB.
 
-## Dev Android Loops on a Device Prompt
-
-In `laravel-mobile-cli` 0.1.1, when two or more Android devices are connected and you run `dev android` without `--device`, Tauri asks which device to use. `dev` can't answer that prompt, so it repeats the prompt over and over. Within minutes it can write gigabytes of log to your disk, and Ctrl+C doesn't stop it.
-
-Until `lairport-cli` 0.2.0 ships, avoid the loop by naming the device, which you can find with `adb devices`:
-
-```sh
-lairport dev android --device ZY22J64W7V
-```
-
-Or disconnect the extra device. The fix is in `lairport-cli` 0.2.0, where `dev` stops at once and lists the connected devices with a `--device` hint.
-
 ## A Build Fails Because `dev` Is Still Running
 
 `build ios` and `build android` won't start while `dev` runs the app on that platform, since Tauri holds the build until `dev` stops. The error says `dev` is running, and the fix is to stop it with Ctrl+C in its terminal, then build again.
@@ -338,7 +400,7 @@ If you closed the terminal, or killed `dev` with `kill -9`, `dev` couldn't clean
 
 ## The Mobile Build Folder Is Too Large
 
-The `doctor` command warns when `target/mobile-build` is larger than 10 GB. Tauri builds each app in its own build folder, separate from the shared Cargo build folder that your Laravel Rust server uses, so mobile builds take up space of their own. To empty it, run the fix that `doctor` shows, or let `doctor --fix` run it:
+The `doctor` command warns when `target/mobile-build` is larger than 10 GB. Tauri builds each app in its own build folder, separate from the shared Cargo build folder that your Laravel Rust server uses, so mobile builds take up space of their own. `doctor --fix` never deletes anything, so empty the folder yourself:
 
 ```sh
 rm -rf target/mobile-build
@@ -435,3 +497,7 @@ cargo update -p lairport-laravel
 ```
 
 Any other error from the server points at the line in `lairport.toml` to fix. Run `lairport config check` to see the same errors on your machine, with the fix for each.
+
+## Next Steps
+
+If your problem isn't on this page, ask in [GitHub Discussions](https://github.com/lairport/lairport/discussions), with the error's code and the last lines of its log. [Running Your App](/running/) and [Building Your App](/building/) explain the commands on this page in full.
