@@ -20,6 +20,7 @@ These guides match the version of `lairport` this application depends on.
 - [Files](files.md): Download and upload files with a progress bar and a Cancel button, read and write your app's own files, and learn which folders your pages can reach.
 - [Store Reviews](reviews.md): Ask for a rating with the store's own review prompt, Google Play's in-app review on Android and StoreKit's on iOS, without leaving your app.
 - [Directory Structure](structure.md): Where lairport init places your mobile app, which files are yours to edit, and which are generated for you.
+- [Writing Your Own Plugins](custom-plugins.md): Call your own Rust, Swift, and Kotlin from your Inertia pages, or add a community Tauri plugin that Lairport has no key for.
 - [Native Plugins](native-plugins.md): Add native features such as haptics, Face ID, and notifications to your app from lairport.toml, without writing Swift or Kotlin.
 - [Building Your App](building.md): Build your app on your own machine for the iOS simulator, a device, Google Play, or the App Store with the lairport build command.
 - [Shared Rust](shared-rust.md): Write validation, domain types, and encryption once in crates/shared and compile them into both your server and your app.

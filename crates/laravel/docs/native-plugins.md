@@ -871,4 +871,4 @@ Turnkey premium plugins, such as in-app purchases with RevenueCat, Apple Pay and
 
 ## Writing Your Own Plugins
 
-When the built-in plugins don't cover what you need, you may write your own Tauri plugin with Swift and Kotlin. Custom native code requires Xcode or Android Studio on your machine.
+When the built-in plugins don't cover what you need, you may add a Rust command, a community plugin, or a plugin of your own in Swift and Kotlin. [Writing Your Own Plugins](/custom-plugins/) shows each of them.
