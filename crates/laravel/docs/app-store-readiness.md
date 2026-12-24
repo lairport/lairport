@@ -19,7 +19,7 @@ Each of these makes your app feel at home on the phone. Most need only a line in
 | A native tab bar | `[[tabs]]`. See [Navigation](/navigation/#adding-a-native-tab-bar). | Stable on Android, beta on iOS |
 | A native header | `[header]`. See [Navigation](/navigation/#adding-a-native-header). | Stable on Android, beta on iOS |
 | Pages that open in a sheet | `presentation = "modal"` in a `[[rules]]` entry. See [Navigation](/navigation/#setting-rules-for-pages). | Alpha |
-| Native screens in SwiftUI and Compose | `lairport install native-screens`. See [Native Screens](/one-repository/#native-screens). | Alpha, and not checked on a physical iPhone |
+| Native screens in SwiftUI and Compose | `lairport install native-screens`. See [Native Screens](/native-screens/). | Alpha, and not checked on a physical iPhone |
 | The native share sheet | `native.share()` in the [JavaScript adapter](/js-adapter/). | Available on iOS and Android |
 | A bundled offline page | Built in. Replace it with your own `resources/native/offline.html`. | Beta |
 

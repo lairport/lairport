@@ -780,7 +780,7 @@ A request that was made while nobody was signed in, or before Lairport 0.14, has
 
 A web page needs your server to open, so without a connection the app shows its offline page. A page that is already open keeps working, and its `native.offline` requests wait on the phone.
 
-A [native screen](/one-repository/#native-screens) with `save_offline = true` in its rule opens again without a connection, and with the `offline` plugin its forms wait on the phone too. The app says "Saved. It will send when you're back online.", and the form goes out when the app next opens a page of your server. Such a form belongs to the user you named with `native.offline.as`, or else to the page's `auth.user`. A form with files, or on a page that names no user, asks the user to connect first. These forms usually answer with a redirect, so their routes need `lairport::idempotent`.
+A [native screen](/native-screens/#opening-without-a-connection) with `save_offline = true` in its rule opens again without a connection, and with the `offline` plugin its forms wait on the phone too. The app says "Saved. It will send when you're back online.", and the form goes out when the app next opens a page of your server. Such a form belongs to the user you named with `native.offline.as`, or else to the page's `auth.user`. A form with files, or on a page that names no user, asks the user to connect first. These forms usually answer with a redirect, so their routes need `lairport::idempotent`.
 
 `native.offline` sends JSON, so it refuses a `File`, a `Blob`, or a `FormData` anywhere in the data, in a browser too. Save the text offline, then upload the file with [`native.files.upload`](/files/#uploading-files) while the phone is online. It needs `transfer = true` under `[plugins]`:
 

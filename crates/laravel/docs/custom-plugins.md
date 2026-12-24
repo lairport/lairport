@@ -551,7 +551,7 @@ await native.invoke('plugin:hello|show', { name: 'Taylor' });
 
 ### Choosing a Native Screen Instead
 
-Don't write a plugin to draw one of your app's pages. A [native screen](/one-repository/#native-screens) does that with a rule in `lairport.toml`:
+Don't write a plugin to draw one of your app's pages. A [native screen](/native-screens/) does that with a rule in `lairport.toml`:
 
 - Use `presentation = "native"` when the screen has an address of its own, such as `/receipts/42`, and shows what your server sends. Your handler, its props, validation, and Back all keep working, and browsers and older apps get the web page.
 - Use a plugin when a page opens the screen for one task and waits for the result, or when a vendor's SDK brings its own screen.

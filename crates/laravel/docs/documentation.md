@@ -2,6 +2,7 @@
 
 These guides match the version of `lairport` this application depends on.
 
+- [Native Screens](native-screens.md): Draw chosen pages of your app with SwiftUI and Compose, from the same Inertia props as the web page, with forms, lists, files, and offline pages.
 - [Updating Installed Apps](updating-installed-apps.md): Learn which changes reach the apps people already have, how to release a feature that needs a new build, and how to ask people to update.
 - [Installation](installation.md): Install the lairport CLI, add mobile to your Laravel Rust application, and open it on your phone.
 - [Requirements](requirements.md): The toolchains your machine needs to run your app on iOS and Android, and how lairport doctor checks and fixes them.

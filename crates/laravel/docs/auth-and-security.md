@@ -317,7 +317,7 @@ Requests that the user keeps stay on the phone, and are sent only after the same
 
 Your logout handler deletes the row of the push token in `device`, then logs the user out. The [Push Notifications](/push-notifications/#logging-out) guide shows that handler, and how a layout keeps the token. If your app doesn't send push notifications, leave out `device`.
 
-If your pages share `auth.user`, as the starter kits do, the app also forgets each tab's history and its saved [native screens](/one-repository/#native-screens) when the user changes.
+If your pages share `auth.user`, as the starter kits do, the app also forgets each tab's history and its saved [native screens](/native-screens/#opening-without-a-connection) when the user changes.
 
 ### Staying Logged In on Other Devices
 

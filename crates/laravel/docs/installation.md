@@ -78,13 +78,21 @@ If you are starting a new application, you may add a starter kit by providing th
 lairport init --starter-kit
 ```
 
-The hybrid kit is the only one for now. It gives you login, registration, and settings pages, and a layout for the web and the app. Its interface is shadcn's, drawn in a WebView, with the native tab bar in place of its sidebar. It turns on the native header and hides it on guest pages, such as login and registration.
+There are two kits, and both are alpha, so expect rough edges. Without a name, the option adds the hybrid kit. It gives you login, registration, and settings pages, and a layout for the web and the app. Its interface is shadcn's, drawn in a WebView, with the native tab bar in place of its sidebar. It turns on the native header and hides it on guest pages, such as login and registration.
 
-In a terminal, `init` asks whether to add the kit on a new application, and the answer defaults to no. The starter kit is alpha, so expect rough edges.
+The native kit has the same web pages, and draws them with SwiftUI and Compose in the app. It also has notes, a small example of a feature with a list, a search, and a form. To use it, name it:
+
+```sh
+lairport init --starter-kit=native
+```
+
+Its screens are native, but they get their data from your handlers through the WebView, as the web pages do. Choose it when you know Swift and Kotlin, or want to learn them, because you write each new screen for both phones. For most apps, the hybrid kit is the better start. [Native Screens](/native-screens/#when-to-use-one) helps you decide.
+
+In a terminal, `init` asks whether to add the hybrid kit on a new application, and the answer defaults to no.
 
 A new application from `laravel new --rust` uses PostgreSQL, so start PostgreSQL and make sure the user in your `DATABASE_URL` can sign in before you run `migrate`.
 
-The kit sends emails with links, to verify an address and to reset a password. They open in the phone's browser until you list your server's host under `[deep_links]`. [Links in Emails](/auth-and-security/#links-in-emails) shows how to open them in your app.
+Both kits send emails with links, to verify an address and to reset a password. They open in the phone's browser until you list your server's host under `[deep_links]`. [Links in Emails](/auth-and-security/#links-in-emails) shows how to open them in your app.
 
 ## Adding Lairport with Your Coding Agent
 
