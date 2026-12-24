@@ -190,6 +190,8 @@ test('iOS swipes from the edges, from the bar of a sheet, and down the page', as
     ]);
     assert.deepEqual(await ios.selected(), ['Notes']);
     assert.deepEqual(await ios.names(), ['Chrome', 'Close', 'Notes', 'Home']);
+    shown = [{ AXLabel: 'Notes', AXValue: 0 }, { AXLabel: 'Home', AXValue: 1 }];
+    assert.deepEqual(await ios.selected(), ['Home']);
     calls.length = 0;
     await ios.back();
     await ios.menu('About');
