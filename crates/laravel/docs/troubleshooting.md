@@ -263,6 +263,8 @@ createInertiaApp({
 });
 ```
 
+To hear about these errors from your users, set up [Crash Reporting](/crash-reporting/).
+
 This covers errors in your page's own code. For an error on your server, see [Showing an Error Page](/laravel-server/#showing-an-error-page).
 
 ## The Tauri CLI Isn't Installed

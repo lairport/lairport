@@ -697,4 +697,4 @@ Cloud builds for iOS and TestFlight from Lairport Cloud are coming soon. When th
 
 ## Next Steps
 
-Once your build is on a store, read [Releasing Web and Native from One Repository](/releasing-web-and-native/) to tag it and to plan your next release, [Desktop Apps](/desktop-apps/) to ship the desktop installers, and [Upgrading Lairport](/upgrading/) to keep the CLI and your app current. The [status](/status/) page lists the stage of each part of the release.
+Once your build is on a store, read [Releasing Web and Native from One Repository](/releasing-web-and-native/) to tag it and to plan your next release, [Desktop Apps](/desktop-apps/) to ship the desktop installers, and [Upgrading Lairport](/upgrading/) to keep the CLI and your app current. To see crashes and errors from the people who use your app, read [Crash Reporting](/crash-reporting/). The [status](/status/) page lists the stage of each part of the release.

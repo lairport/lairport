@@ -40,6 +40,7 @@ These guides match the version of `lairport` this application depends on.
 - [CLI Reference](cli-reference.md): Every lairport command, argument and option, generated from the CLI's own help.
 - [Example App](example-app.md): Read the Receipts reference app, a Laravel Rust app with sign-in, camera photos, shared validation, biometrics, and notifications, and run it on your own machine.
 - [Licensing](licensing.md): Which license covers each part of Lairport, what you may do with its source code, and how Lairport relates to Laravel.
+- [Crash Reporting](crash-reporting.md): See the errors in your pages, your server, and the native app, with Sentry, Google Play Console, and Xcode, each with the platform and app version it happened on.
 - [Desktop Apps](desktop-apps.md): Run your app in a window on macOS, Windows, or Linux, and package it as a desktop installer with the lairport CLI.
 - [Laravel Server Integration](laravel-server.md): Use the lairport crate in your Laravel Rust server to register the mobile commands, serve the app's files, tell the app from a browser, and run retried requests once.
 - [Working in One Repository](one-repository.md): How one Laravel Rust repository serves the web, iOS, Android, and desktop, which files a team touches to add Lairport, and when to share a file or split it.
