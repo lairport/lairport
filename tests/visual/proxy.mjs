@@ -28,9 +28,11 @@ textarea { position: fixed; left: 0; right: 0; bottom: 0; height: 22vh; box-sizi
 <textarea aria-label="Note" placeholder="Type a note"></textarea></body></html>`;
 
 // Says where the page is twice a second, since an Inertia visit or Back that a tap on a native
-// control starts isn't reported by driver.js. It adds what the page shows and what its fields hold.
+// control starts isn't reported by driver.js. It adds what the page shows and what its fields hold,
+// how long its history is, and whether a native screen draws it.
 const whereScript = (origin, nonce) => `<script${nonce}>setInterval(() => fetch('${origin}/__lairport/where', { method: 'POST',
-  body: JSON.stringify({ at: location.pathname + location.search, scroll: Math.round(scrollY), text: document.body.innerText,
+  body: JSON.stringify({ at: location.pathname + location.search, scroll: Math.round(scrollY), history: history.length,
+    drawn: document.documentElement.dataset.lairportScreen === undefined ? 'web' : 'native', text: document.body.innerText,
     typed: Object.fromEntries([...document.querySelectorAll('input[name]')].map((field) => [field.name, field.value])) }) }).catch(() => {}), 500)</script>`;
 
 // Reports each promise that a page leaves rejected, which a user never sees and a test easily misses.
@@ -60,9 +62,12 @@ say('Toast: ' + (document.querySelector('[data-lairport-toast]') ? 'drawn in the
 // @lairport/core for the page of native calls. With `controlPort`, the pages take their commands
 // and report there, so they can still do both while the server is away.
 export async function startProxy({ port, serverPort, publicUrl = null, upstreamUrl = null, tls = null, where = false, watchRejections = false, core = null, controlPort = null, log = () => {} }) {
-    const control = controlPort ? `http://127.0.0.1:${controlPort}` : '';
+    // A release build loads no plain http.
+    const control = controlPort ? `${tls ? `https://${publicUrl.hostname}` : 'http://127.0.0.1'}:${controlPort}` : '';
     const driver = readFileSync(new URL('../../crates/cli/verify/driver.js', import.meta.url), 'utf8')
-        .replace(/(fetch\(['`])(\/__lairport\/)/g, (_, call, path) => `${call}${control}${path}`);
+        .replace(/(fetch\(['`])(\/__lairport\/)/g, (_, call, path) => `${call}${control}${path}`)
+        // `lairport verify` calls no command with arguments, and turning the app on its side does.
+        .replace('ipc.invoke(command.command)', 'ipc.invoke(command.command, command.args)');
     const reports = [];
     const rejections = [];
     const commands = [];
@@ -76,6 +81,7 @@ export async function startProxy({ port, serverPort, publicUrl = null, upstreamU
     const pageLoads = new Map();
     let faults = [];
     let requests = new Map();
+    let keys = new Map();
     let lastWhere = null;
     let texts = [];
     let mode = 'up';
@@ -156,6 +162,7 @@ export async function startProxy({ port, serverPort, publicUrl = null, upstreamU
         fault(rule) {
             faults.push(rule);
             requests = new Map();
+            keys = new Map();
         },
         clearFaults() {
             faults = [];
@@ -164,6 +171,11 @@ export async function startProxy({ port, serverPort, publicUrl = null, upstreamU
         // How many requests the app made since the last fault was set, or since the start.
         requestCount(method, path) {
             return requests.get(`${method} ${path}`) ?? 0;
+        },
+
+        // The different idempotency keys of those requests, with null for one that had none.
+        requestKeys(method, path) {
+            return [...(keys.get(`${method} ${path}`) ?? [])];
         },
 
         close() {
@@ -259,6 +271,7 @@ export async function startProxy({ port, serverPort, publicUrl = null, upstreamU
         const path = request.url.split('?')[0];
         const counted = `${request.method} ${path}`;
         requests.set(counted, (requests.get(counted) ?? 0) + 1);
+        keys.set(counted, (keys.get(counted) ?? new Set()).add(request.headers['idempotency-key'] ?? null));
         const fault = faults.findLast((rule) => (rule.path instanceof RegExp ? rule.path.test(path) : rule.path === path) && (!rule.method || rule.method === request.method));
         if (fault?.delay) return setTimeout(() => answer(request, response, fault), fault.delay);
         answer(request, response, fault);
@@ -360,7 +373,7 @@ export async function startProxy({ port, serverPort, publicUrl = null, upstreamU
         { server: http.createServer(handle), port, host: '::1', optional: true },
     ];
     if (tls) listeners.push({ server: https.createServer({ cert: tls.cert, key: tls.key }, handle), port: tls.port, host: '127.0.0.1' });
-    const controls = controlPort ? [{ server: http.createServer(handle), port: controlPort, host: '127.0.0.1' }] : [];
+    const controls = controlPort ? [{ server: tls ? https.createServer({ cert: tls.cert, key: tls.key }, handle) : http.createServer(handle), port: controlPort, host: '127.0.0.1' }] : [];
     await Promise.all([...listeners, ...controls].map(listen));
     check.port = listeners[0].port;
     return check;

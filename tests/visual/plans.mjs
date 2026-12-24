@@ -12,6 +12,8 @@
 //   nativeFill: { email: '...' }   types in each field, in place of what it holds
 //   nativeScroll: 'Log out'        scrolls down until the control is on screen
 //   nativeTap: 'submit'            taps the control
+//   nativeTapTwice: 'submit'       taps it twice, before the first tap has an answer
+//   nativeBanner: '...'            the app must show this message, which goes by itself
 //   nativeText: '...'              the screen must show this text
 //   nativeGone: '...'              the screen must no longer show it
 //   nativeMenu: 'About'            taps an item of the header's menu, or its button in the header
@@ -19,6 +21,7 @@
 //   nativePull: true               pulls the page down, to refresh it
 //   nativeSwipeDown: true          swipes an open sheet down, on iOS only
 //   nativeEdgeSwipe: 'left'        swipes from that edge of the screen, on iOS only
+//   rotate: 'landscape'            turns the app on its side, or back with `portrait`
 // These check where the step left the app, all in one check with the step's label. Desktops skip the
 // native ones:
 //   at: '/notes/7?show=open'       the path and query of the page on screen, or null when it is no
@@ -29,11 +32,16 @@
 //   loads: 1                       how many pages the step loaded in full. An Inertia visit is none
 //   nativeSelected: 'Notes'        the tab bar's selected tab, or null for a page without a tab bar
 //   nativeHidden: ['Close']        a screen reader finds no native control or text with this name
+//   drawn: 'native'                a native screen shows the page, or with `web` the page itself
+//   sameHistory: true              the step added no page for Back
 // A step with `only: 'ios'`, `only: 'android'` or `only: 'desktop'` runs there alone. `restart: true`
 // closes the app and starts it again. `upgrade: true` installs the new app over the older one that
 // android-upgrade starts in, and opens it. One with `needs: '<file>'` runs only in an app that has
 // that file, as an app from an earlier release keeps the pages its kit had then.
-// `rejections: true` checks that no page so far left a promise rejected.
+// `rejections: true` checks that no page so far left a promise rejected. `savedPages: ['Dashboard']`
+// checks which pages a debug build keeps on the phone for offline, by their component. `paints:
+// '#2563eb'` checks that the visited page shows this color a second after it came. A visit to
+// `{mailed}/reset-password` opens the last link under that path that the server emailed.
 // These break the server on purpose, at the proxy in front of it:
 //   fault: { path: '/login', method: 'POST', status: 500, headers: {} }
 //                                  each request to the path gets this answer. In place of `status`,
@@ -46,7 +54,9 @@
 //                                  away: `stopped` refuses connections, `hang` never answers, and
 //                                  `502` answers as a proxy does. `up` brings it back
 //   requests: { method: 'POST', path: '/login', equals: 1 }
-//                                  how many requests came since the last `fault`
+//                                  how many requests came since the last `fault`. With `sameKey:
+//                                  true` in place of `equals`, more than one, all with the same
+//                                  Idempotency-Key
 const user = { name: 'Ada Lovelace', email: 'ada@example.com', password: 'cleared-for-takeoff' };
 
 // The hybrid kit's screen for a page that breaks, new in Lairport 0.14.
@@ -221,6 +231,246 @@ const serverAway = [
     { phone: true, server: 'up', at: '/about', loads: 1, nativeSelected: null, label: 'That page opens once the server answers' },
 ];
 
+// Changes the page object of an Inertia visit's answer. A page loaded in full stays as it is.
+const onPage = (change) => (body) => {
+    if (!body.startsWith('{')) return body;
+    const page = JSON.parse(body);
+    change(page);
+    return JSON.stringify(page);
+};
+
+// The rows of a long list, newest first: `Row 1` is on top, and `Row 21` starts the second page.
+const ROWS = 45;
+const rowPath = (row) => `/notes/${1000 + ROWS - row}`;
+const countNotes = (title) => `select count(*) from notes where title = '${title}'`;
+
+const newPassword = 'cleared-for-landing';
+const greeting = (name) => `Welcome back, ${name}.`;
+const ASKS_TO_DELETE_ACCOUNT = 'to delete your account';
+const LOST = "Couldn't reach the server. Your changes are still here, so try again.";
+
+// Fills the login form anew and sends it.
+const logIn = (password) => ({ visit: '/login', nativeFill: { email: user.email, password }, nativeScroll: 'submit', nativeTap: 'submit' });
+
+// The native kit, whose pages are SwiftUI and Compose screens, but for the first page and the error
+// page. Every form is filled and sent by touch. A visit opens a page in the WebView under the
+// screens, which makes every visit of theirs too.
+const native = [
+    // Register, and verify the email.
+    { visit: '/login', screen: 'login', label: 'Log in, a native screen', expect: '^/login$' },
+    { visit: '/register', screen: 'register', label: 'Register, a native screen without the header', expect: '^/register$' },
+    {
+        visit: '/register', nativeFill: { name: user.name, email: user.email, password: user.password, password_confirmation: user.password },
+        nativeScroll: 'submit', nativeTap: 'submit', at: '/verify-email', drawn: 'native', label: 'Registering on the native screen asks for a verified email',
+    },
+    { query: `select count(*) from users where email = '${user.email}'`, equals: '1', label: 'Registering creates the user on the server' },
+    { visit: '/verify-email', screen: 'verify-email', label: 'Verify email, a native screen', expect: '^/verify-email$' },
+    { nativeTap: 'submit', nativeText: "We've sent you a new verification link.", label: 'The native screen sends another verification link' },
+    { sql: `update users set email_verified_at = now() where email = '${user.email}'` },
+    { nativeTap: "I've verified my email", nativeText: greeting(user.name), at: '/dashboard', drawn: 'native', label: 'With a verified email, the native dashboard opens' },
+
+    // Log out.
+    { visit: '/settings/profile', nativeScroll: 'Log out', nativeTap: 'Log out', at: '/login', drawn: 'native', label: 'Log out on the native settings screen opens the login screen' },
+    { visit: '/dashboard', expectPath: '/login', label: 'Log out on the native settings screen signs the app out' },
+    { debug: true, savedPages: [], label: 'After a log out, the phone keeps no page' },
+
+    // Forgot password, with the link from the email.
+    { visit: '/forgot-password', screen: 'forgot-password', label: 'Forgot password, a native screen', expect: '^/forgot-password$' },
+    {
+        visit: '/forgot-password', nativeFill: { email: user.email }, nativeScroll: 'submit', nativeTap: 'submit',
+        nativeText: "If that email has an account, we've sent it a reset link.", label: 'The native screen sends a reset link',
+    },
+    { visit: '{mailed}/reset-password', screen: 'reset-password', label: 'Reset password, a native screen', expect: '^/reset-password/', nativeText: user.email },
+    {
+        visit: '{mailed}/reset-password', nativeFill: { password: newPassword, password_confirmation: newPassword }, nativeScroll: 'submit', nativeTap: 'submit',
+        nativeText: 'Your password has been reset.', at: '/login', drawn: 'native', label: 'The reset screen saves a new password and opens the login screen',
+    },
+
+    // Log in. The old password is wrong now.
+    { ...logIn(user.password), nativeText: 'These credentials do not match our records.', label: 'A wrong password on the native login screen shows the error' },
+    { ...logIn(newPassword), nativeText: greeting(user.name), at: '/dashboard', drawn: 'native', label: 'The right password on the native login screen opens the dashboard' },
+    { visit: '/dashboard', screen: 'dashboard', label: "Dashboard, a native screen with the user's name from its props", expect: '^/dashboard$' },
+    { visit: '/settings/profile' },
+    { debug: true, savedPages: ['Dashboard'], label: 'Of the native pages, the phone keeps only the dashboard' },
+
+    // A link with characters that java.net.URI refuses. iOS takes them only encoded.
+    { only: 'android', link: 'dashboard?filter=a|b{c}^d', expectPath: '/dashboard', expectSearch: '?filter=a|b{c}^d', label: 'A deep link with odd characters opens its page' },
+    { only: 'ios', link: 'dashboard?filter=a%7Cb%7Bc%7D%5Ed', expectPath: '/dashboard', expectSearch: '?filter=a|b{c}^d', label: 'A deep link with odd characters opens its page' },
+    { at: '/dashboard?filter=a|b{c}^d', drawn: 'native', nativeText: greeting(user.name), label: "That link's page is the native dashboard" },
+
+    // Notes: make one.
+    { visit: '/notes', nativeText: 'You have no notes yet.', label: 'The native list says that it is empty' },
+    { nativeTap: 'New note', at: '/notes/create', drawn: 'native', label: 'New note opens the native form' },
+    { nativeFill: { title: 'Buy milk', body: 'Two bottles.' }, nativeScroll: 'submit', nativeTap: 'submit', nativeText: 'Note saved.', label: 'The native form saves a note' },
+    { query: countNotes('Buy milk'), equals: '1', label: 'The note is on the server' },
+    { nativeBack: true, nativeText: 'Buy milk', at: '/notes', drawn: 'native', label: 'Back from a new note opens the list, not the form' },
+
+    // A slow server, and one whose answer is lost.
+    { fault: { path: '/notes', method: 'POST', delay: 3000 } },
+    {
+        visit: '/notes/create', nativeFill: { title: 'Buy bread', body: 'One loaf.' }, nativeScroll: 'submit', nativeTapTwice: 'submit',
+        nativeText: 'Note saved.', label: 'A form on a slow server is saved',
+    },
+    { requests: { method: 'POST', path: '/notes', equals: 1 }, label: 'Two taps on its button sent it once' },
+    { faultClear: true },
+    { fault: { path: '/notes', method: 'POST', close: true } },
+    {
+        visit: '/notes/create', nativeFill: { title: 'Buy eggs', body: 'A dozen.' }, nativeScroll: 'submit', nativeTap: 'submit',
+        nativeBanner: LOST, nativeText: 'Buy eggs', at: '/notes/create', drawn: 'native', label: 'A form without an answer says so and keeps its text',
+    },
+    { faultClear: true },
+    { nativeScroll: 'submit', nativeTap: 'submit', nativeText: 'Note saved.', label: 'The same form goes through once the server answers' },
+    { requests: { method: 'POST', path: '/notes', sameKey: true }, label: 'It had the same idempotency key again' },
+    { query: countNotes('Buy eggs'), equals: '1', label: 'Its note is on the server once' },
+
+    // Find a note, change it, and delete it.
+    { visit: '/notes' },
+    { nativeFill: { search: 'milk' }, nativeText: 'Buy milk', nativeGone: 'Buy bread', at: '/notes?search=milk', drawn: 'native', sameHistory: true, label: 'The search shows only the note it finds, with no step for Back' },
+    { nativeTap: 'Buy milk', nativeText: 'Delete', label: 'A tap on the note opens it' },
+    { nativeTap: 'Edit', nativeText: 'Edit note', label: 'Edit opens the native form' },
+    { nativeFill: { title: 'Buy oat milk' }, nativeScroll: 'submit', nativeTap: 'submit', nativeText: 'Note saved.', label: 'The native form changes a note' },
+    { query: countNotes('Buy oat milk'), equals: '1', label: 'The change is on the server' },
+    { nativeTap: 'Delete', nativeText: 'You cannot get it back.', label: 'Deleting a note asks first' },
+    { nativeTap: 'Cancel', nativeGone: 'You cannot get it back.', label: 'Cancel closes the question' },
+    { query: countNotes('Buy oat milk'), equals: '1', label: 'Cancel keeps the note' },
+    { nativeTap: 'Delete' },
+    { nativeTap: 'submit', nativeText: 'Note deleted.', at: '/notes', drawn: 'native', label: 'The question deletes the note and opens the list' },
+    { query: countNotes('Buy oat milk'), equals: '0', label: 'The note is gone from the server' },
+
+    // A long list, with a second page of rows.
+    {
+        sql: `insert into notes (id, user_id, title, body, created_at, updated_at)
+            select 1000 + ${ROWS} - row, users.id, 'Row ' || row, 'The text of a note.', now(), now() from users, generate_series(1, ${ROWS}) row where email = '${user.email}'`,
+    },
+    { visit: '/notes', screen: 'notes', label: 'Notes, a native list', expect: '^/notes$', nativeText: 'Row 2', nativeGone: 'Row 15' },
+    { nativeScroll: 'Row 30', nativeText: 'Row 30', at: '/notes', drawn: 'native', sameHistory: true, label: 'Scrolling loads the second page, with no step for Back' },
+    { nativeTap: 'Row 30', nativeText: 'Delete', at: rowPath(30), drawn: 'native', label: 'Row 30 opens its note' },
+    { nativeBack: true, nativeText: 'Row 30', at: '/notes', drawn: 'native', label: 'Back returns to row 30' },
+    { only: 'ios', nativeTap: 'Row 30', nativeText: 'Delete', at: rowPath(30), drawn: 'native', label: 'Row 30 opens its note for the swipe' },
+    { only: 'ios', nativeEdgeSwipe: 'left', nativeText: 'Row 30', at: '/notes', drawn: 'native', label: 'A swipe back over a native screen returns to row 30' },
+    // Back is a visit here, whose answer has only the first page of rows. So this row is on it. The
+    // Home tab opens its last page, which was the one with the odd link.
+    { visit: '/dashboard' },
+    { visit: '/notes', nativeScroll: 'Row 15', nativeTap: 'Row 15', nativeText: 'Delete', at: rowPath(15), drawn: 'native', label: 'Row 15 opens its note' },
+    { nativeTap: 'Home', at: '/dashboard', drawn: 'native', label: 'Another tab opens over the note' },
+    { nativeTap: 'Notes', at: rowPath(15), drawn: 'native', label: 'The tab returns to the note' },
+    { nativeBack: true, nativeText: 'Row 15', at: '/notes', drawn: 'native', label: 'Back returns to row 15 after a visit to another tab' },
+
+    // The kit has no sheet, so the server's rules open a note in one, as a web page.
+    {
+        fault: {
+            path: '/.well-known/lairport/path-configuration.json',
+            rewrite: (body) => {
+                const configuration = JSON.parse(body);
+                configuration.rules.push({ patterns: ['^/notes/[0-9]+$'], properties: { presentation: 'modal' } });
+                return JSON.stringify(configuration);
+            },
+        },
+    },
+    { restart: true, at: '/dashboard', drawn: 'native', loads: 1, label: 'The app starts again with the new rules' },
+    { visit: '/notes', nativeScroll: 'Row 30', nativeTap: 'Row 30', nativeText: 'Close', at: rowPath(30), drawn: 'web', label: 'Row 30 opens its note in a sheet' },
+    { nativeTap: 'Close', nativeText: 'Row 30', at: '/notes', drawn: 'native', nativeHidden: ['Close'], label: 'Closing the sheet returns to row 30' },
+    { faultClear: true },
+    { restart: true, at: '/dashboard', drawn: 'native', loads: 1, label: "The app starts again with the kit's own rules" },
+
+    // The profile.
+    { visit: '/settings/profile', screen: 'settings', label: "Profile settings, a native screen with the user's email", expect: '^/settings/profile$', nativeText: user.email },
+    { visit: '/settings/profile', nativeFill: { name: 'Ada King' }, nativeScroll: 'submit', nativeTap: 'submit', nativeText: 'Profile saved.', label: 'The native profile screen saves' },
+    { query: `select name from users where email = '${user.email}'`, equals: 'Ada King', label: 'Saving the profile updates the user on the server' },
+
+    // A server that is ahead of the app: a form with a field that the screen lacks, and a prop with
+    // another name.
+    { fault: { path: '/settings/profile', method: 'GET', rewrite: onPage(({ props }) => (props.errors = { phone: 'Add your phone number.' })) } },
+    { visit: '/settings/profile', nativeScroll: 'submit', nativeTap: 'submit' },
+    { nativeScroll: 'Add your phone number.', nativeText: 'Add your phone number.', label: "An error for a field that the screen doesn't draw shows on it" },
+    { nativeScroll: 'Continue on the web page', nativeTap: 'Continue on the web page', at: '/settings/profile', drawn: 'web', pageText: 'Update your name and email address', label: 'Its button opens the web page' },
+    { faultClear: true },
+    {
+        fault: {
+            path: '/dashboard',
+            rewrite: onPage(({ props: { auth: { user } } }) => {
+                user.full_name = user.name;
+                delete user.name;
+            }),
+        },
+    },
+    { visit: '/settings/profile' },
+    { nativeTap: 'Home', at: '/dashboard', drawn: 'web', pageText: 'Latest notes', label: "A dashboard whose props don't fit the screen opens as the web page" },
+    { faultClear: true },
+    {
+        fault: {
+            path: '/settings/appearance', method: 'GET',
+            rewrite: () => '<!doctype html><html><head></head><body style="background: #2563eb"><p>Back soon.</p></body></html>',
+        },
+    },
+    { visit: '/settings/appearance', paints: '#2563eb', label: 'A plain page at a native path shows within a second' },
+    { faultClear: true },
+    // A release build opens an http page on another host in the browser.
+    { debug: true, visit: '{other}/login', at: '/login', drawn: 'web', label: 'The login page of another origin gets no native screen' },
+    { visit: '{app}/dashboard', nativeText: greeting('Ada King'), label: "The app's own server has its native screens again" },
+
+    // iOS moves the screen for the keyboard, and has to lay it out again as the phone turns.
+    { only: 'ios', visit: '/settings/profile', nativeTap: 'email' },
+    { only: 'ios', rotate: 'landscape', screen: 'settings-landscape', label: 'The last field with the keyboard, on its side', tolerance: 0.02 },
+    { only: 'ios', nativeText: user.email, at: '/settings/profile', drawn: 'native', label: 'The native screen stays as the phone turns' },
+    { only: 'ios', nativeScroll: 'Delete account', nativeTap: 'Delete account', nativeText: ASKS_TO_DELETE_ACCOUNT, label: 'The delete dialog opens on its side' },
+    { only: 'ios', nativeScroll: 'Cancel', nativeTap: 'Cancel', nativeGone: ASKS_TO_DELETE_ACCOUNT, label: 'The delete dialog closes on its side' },
+    { only: 'ios', rotate: 'portrait' },
+
+    // The password, changed back to the first one.
+    { visit: '/settings/password', screen: 'password', label: 'Password settings, a native screen', expect: '^/settings/password$' },
+    {
+        visit: '/settings/password', nativeFill: { current_password: newPassword, password: user.password, password_confirmation: user.password },
+        nativeScroll: 'submit', nativeTap: 'submit', nativeText: 'Password updated.', label: 'The native password screen changes the password',
+    },
+
+    // A login that fails. Each time, the app says why, and the form stays.
+    { visit: '/settings/profile', nativeScroll: 'Log out', nativeTap: 'Log out', at: '/login', drawn: 'native', label: 'The app logs out to try the login form' },
+    { visit: '/login' },
+    { server: 'stopped', nativeTap: 'Forgot your password?', at: null, label: 'A page without a server opens the offline page' },
+    { server: 'up', at: '/forgot-password', drawn: 'native', label: 'That page opens once the server answers' },
+    ...[
+        [{ status: 500 }, 'Something went wrong on the server. Try again.', 'A server error'],
+        [{ status: 429 }, 'Too many attempts. Wait a moment, then try again.', 'Too many logins'],
+        [{ close: true }, LOST, 'A closed connection'],
+        // Last, so the next step can send the form with its new token.
+        [{ status: 403, headers: { 'x-csrf-error': 'token-mismatch' } }, 'This page had expired. Try again.', 'An expired page'],
+    ].flatMap(([answer, message, name]) => [
+        { fault: { path: '/login', method: 'POST', ...answer } },
+        { ...logIn(user.password), nativeBanner: message, nativeText: user.email, at: '/login', drawn: 'native', label: `${name} shows its message and keeps the typed email` },
+        { faultClear: true },
+    ]),
+    { nativeScroll: 'submit', nativeTap: 'submit', nativeText: greeting('Ada King'), at: '/dashboard', drawn: 'native', label: 'The same form logs in once the server takes it' },
+
+    // Appearance.
+    { visit: '/settings/appearance', screen: 'appearance', label: 'Appearance settings, a native screen', expect: '^/settings/appearance$', nativeText: 'System' },
+    { visit: '/settings/appearance', nativeTap: 'Dark', screen: 'appearance-dark', label: 'Dark on the native appearance screen', expect: '^/settings/appearance$' },
+    { nativeTap: 'System' },
+    { dark: true },
+    { visit: '/dashboard', screen: 'dashboard-dark', label: 'Dashboard in dark mode', expect: '^/dashboard$' },
+    { dark: false },
+    { textSize: true },
+    { visit: '/settings/profile', screen: 'settings-large-text', label: 'Settings with a larger text size', expect: '^/settings/profile$' },
+    { textSize: false },
+    { rtl: true },
+    { visit: '/notes', screen: 'notes-rtl', label: 'Notes, right to left', expect: '^/notes$' },
+    { rtl: false },
+    // Android makes the activity again after a change such as a theme overlay. The plugin must
+    // move to the new activity, or no screen shows over the new WebView.
+    { recreate: true, visit: '/dashboard', nativeText: greeting('Ada King'), label: 'The native dashboard shows again after Android makes the activity again' },
+
+    // Delete the account.
+    { visit: '/settings/profile', nativeScroll: 'Delete account', nativeTap: 'Delete account', nativeText: ASKS_TO_DELETE_ACCOUNT, label: 'Deleting the account asks first' },
+    { nativeTap: 'Cancel', nativeGone: ASKS_TO_DELETE_ACCOUNT, label: 'Cancel closes the delete dialog' },
+    { query: `select count(*) from users where email = '${user.email}'`, equals: '1', label: 'Cancel keeps the account' },
+    { nativeScroll: 'Delete account', nativeTap: 'Delete account' },
+    { nativeFill: { password: newPassword }, nativeTap: 'submit', nativeText: 'The password is incorrect.', label: 'A wrong password shows in the delete dialog' },
+    { nativeFill: { password: user.password }, nativeTap: 'submit', at: '/login', drawn: 'native', label: 'The delete dialog deletes the account and opens the login screen' },
+    { query: `select count(*) from users where email = '${user.email}'`, equals: '0', label: 'Deleting the account removes the user on the server' },
+    { debug: true, savedPages: [], label: 'After that, the phone keeps no page of the account' },
+    { secrets: true, label: 'No session or CSRF cookie in the device log' },
+];
+
 export const plans = {
     default: firstPage,
 
@@ -316,36 +566,7 @@ export const plans = {
         { only: 'android-previous', rejections: true, label: 'No page raised an unhandled rejection in an older app' },
     ],
 
-    // The hybrid kit's pages, with login, register, the dashboard, and the settings pages drawn as
-    // the kit's SwiftUI and Compose screens. The check registers and moves between pages on the page
-    // under each screen, which still makes every visit, and logs out and in by touch.
-    native: [
-        { visit: '/login', screen: 'login', label: 'Log in, a native screen', expect: '^/login$' },
-        { visit: '/register', screen: 'register', label: 'Register, a native screen without the header', expect: '^/register$' },
-        { fill: { name: user.name, email: user.email, password: user.password, password_confirmation: user.password } },
-        { query: `select count(*) from users where email = '${user.email}'`, equals: '1', label: 'Registering creates the user on the server' },
-        { sql: `update users set email_verified_at = now() where email = '${user.email}'` },
-        { visit: '/dashboard', screen: 'dashboard', label: "Dashboard, a native screen with the user's name from its props", expect: '^/dashboard$' },
-        // By touch: each tap and typed letter goes to the native screen, not to the page under it.
-        { nativeScroll: 'Log out', nativeTap: 'Log out', nativeGone: user.name, label: 'Log out on the native dashboard leaves it' },
-        { visit: '/dashboard', expectPath: '/login', label: 'Log out on the native dashboard signs the app out' },
-        {
-            nativeFill: { email: user.email, password: 'wrong-password' }, nativeTap: 'submit',
-            nativeText: 'These credentials do not match our records.', label: 'A wrong password on the native login screen shows the error',
-        },
-        // Both fields again: if the app closed and the step runs once more, the form is empty.
-        { nativeFill: { email: user.email, password: user.password }, nativeTap: 'submit', nativeText: user.name, label: 'The right password on the native login screen opens the dashboard' },
-        { visit: '/settings/profile', screen: 'settings', label: "Profile settings, a native screen with the user's email", expect: '^/settings/profile$', nativeText: user.email },
-        { visit: '/settings/password', screen: 'password', label: 'Password settings, a native screen', expect: '^/settings/password$' },
-        { visit: '/settings/appearance', screen: 'appearance', label: 'Appearance settings, a native screen', expect: '^/settings/appearance$', nativeText: 'System' },
-        { dark: true },
-        { visit: '/dashboard', screen: 'dashboard-dark', label: 'Dashboard in dark mode', expect: '^/dashboard$' },
-        { dark: false },
-        // Android makes the activity again after a change such as a theme overlay. The plugin must
-        // move to the new activity, or no screen shows over the new WebView.
-        { recreate: true, visit: '/dashboard', nativeText: user.name, label: 'The native dashboard shows again after Android makes the activity again' },
-        { secrets: true, label: 'No session or CSRF cookie in the device log' },
-    ],
+    native,
 
     chrome: [...shell.map((step) => ({ phone: true, ...step })), ...serverAway],
 

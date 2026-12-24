@@ -8,6 +8,29 @@ export function serverCommand(devServer, system = process.platform) {
     return windows ? ['cmd.exe', ['/d', '/s', '/c', 'npm run -s dev:server']] : ['npm', ['run', '-s', 'dev:server']];
 }
 
+// An address as the plan writes it, without its percent encoding.
+export function plain(url) {
+    try {
+        return decodeURIComponent(url);
+    } catch {
+        return url;
+    }
+}
+
+// The path and query of the last link under `path` in the server's log, where a new app's emails go,
+// or null. A request in the log has no host in front of its path.
+export function linkTo(path, log) {
+    const links = [...log.matchAll(/https?:\/\/[^\s"'<>()\\]+/g)].map(([link]) => link.replaceAll('&amp;', '&')).filter((link) => URL.canParse(link));
+    const last = links.map((link) => new URL(link)).findLast(({ pathname }) => pathname.startsWith(`${path}/`));
+    return last ? last.pathname + last.search : null;
+}
+
+// Whether two colors are the same but for the color profile of a screen.
+export function sameColor(a, b) {
+    const parts = (color) => color.match(/[\da-f]{2}/gi).map((part) => parseInt(part, 16));
+    return parts(a).every((part, index) => Math.abs(part - parts(b)[index]) <= 40);
+}
+
 // Turns the overlay that makes Android build the activity again on, then off. Each new activity's
 // WebView loads a page. False when one of them loaded none, as on a device without the overlay.
 export async function recreateActivity(device, proxy) {

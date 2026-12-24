@@ -29,15 +29,15 @@
 // On Android the check changes a few of the device's settings, such as dark mode and the text
 // size, and puts them back when it ends, also after an error or Ctrl+C.
 import { spawn, spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync, createWriteStream } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync, createWriteStream } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { compare } from './compare.mjs';
-import { androidDriver, CUTOUT_OVERLAY, iosDriver, saveAndroidSettings } from './native-driver.mjs';
+import { compare, middleColor } from './compare.mjs';
+import { androidDriver, CUTOUT_OVERLAY, iosDriver, MESSAGE_TIME, saveAndroidSettings, savedPages } from './native-driver.mjs';
 import { plans } from './plans.mjs';
 import { startProxy } from './proxy.mjs';
-import { recreateActivity, serverCommand, stepsBefore } from './runner.mjs';
+import { linkTo, plain, recreateActivity, sameColor, serverCommand, stepsBefore } from './runner.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const { values: args } = parseArgs({
@@ -213,6 +213,8 @@ const platforms = {
             androidDemoMode();
             // Show the on-screen keyboard even though the emulator has a hardware keyboard.
             adb('shell', 'settings', 'put', 'secure', 'show_ime_with_hard_keyboard', '1');
+            // The app's messages go after 3 seconds, and reading the screen can take as long.
+            if (plan.some((step) => step.nativeBanner)) adb('shell', 'settings', 'put', 'secure', MESSAGE_TIME, '10000');
         },
         stop() {
             adb('shell', 'am', 'force-stop', appId);
@@ -227,8 +229,13 @@ const platforms = {
         // A connection to a port that `adb reverse` carries always opens, also with nothing behind
         // it, so a server that refuses connections must lose its port on the device too.
         port(open) {
-            if (open) adb('reverse', `tcp:${port}`, `tcp:${port}`);
-            else adb('reverse', '--remove', `tcp:${port}`);
+            for (const carried of [port, tlsPort].filter(Boolean)) {
+                if (open) adb('reverse', `tcp:${carried}`, `tcp:${carried}`);
+                else adb('reverse', '--remove', `tcp:${carried}`);
+            }
+        },
+        savedPages() {
+            return savedPages(adb, appId);
         },
         link(url) {
             // The quotes reach the device's shell, which would otherwise cut the link at `&`.
@@ -275,6 +282,9 @@ const platforms = {
         recreate(on) {
             adb('shell', 'cmd', 'overlay', on ? 'enable' : 'disable', CUTOUT_OVERLAY);
         },
+        capture() {
+            return run('adb', ['exec-out', 'screencap', '-p'], { encoding: 'buffer' }).stdout;
+        },
         async screenshot() {
             // A loaded CI emulator shows "System UI isn't responding" and the like over the app;
             // tap Wait until it's gone, so the screenshot shows the app.
@@ -286,7 +296,7 @@ const platforms = {
                 if (nodes.some((node) => node.text === 'Wait')) await android.tap('Wait').catch(() => {});
                 await sleep(1500);
             }
-            return run('adb', ['exec-out', 'screencap', '-p'], { encoding: 'buffer' }).stdout;
+            return this.capture();
         },
         finish() {
             writeFileSync(join(out, 'logcat.txt'), androidLog + (adb('logcat', '-d').stdout ?? ''));
@@ -329,6 +339,14 @@ const platforms = {
         },
         dark(on) {
             simctl('ui', simulator, 'appearance', on ? 'dark' : 'light');
+        },
+        savedPages() {
+            const data = run('xcrun', ['simctl', 'get_app_container', simulator, appId, 'data']).stdout.trim();
+            const folder = join(data, 'Library/Application Support/lairport-pages');
+            return existsSync(folder) ? readdirSync(folder).map((file) => JSON.parse(readFileSync(join(folder, file), 'utf8')).component) : [];
+        },
+        capture() {
+            return this.screenshot();
         },
         screenshot() {
             const file = join(out, 'raw.png');
@@ -434,6 +452,19 @@ async function relaunch() {
     device.launch();
     return nextReport(after, 240);
 }
+// Sends the emails that wait in the app's queue, which has no other worker here, and returns what the
+// worker wrote. A new app logs its emails.
+let mail = '';
+const sendMail = () => new Promise((done) => {
+    const worker = spawn('cargo', ['run', '-q', '--', 'queue:work', '--stop-when-empty'], { cwd: app, env: { ...process.env, APP_URL: appUrl } });
+    let text = '';
+    for (const stream of [worker.stdout, worker.stderr]) {
+        stream.on('data', (chunk) => (text += chunk));
+        stream.pipe(serverLog, { end: false });
+    }
+    worker.on('error', (error) => done(String(error)));
+    worker.on('close', () => done(text));
+});
 let clickError = null;
 async function setServer(mode) {
     device.port?.(mode !== 'stopped');
@@ -467,7 +498,9 @@ async function screen(step, landed) {
 }
 
 // Checks where a step left the page, what the app shows around it, and how often it loaded in full.
-async function checkShell(step, pageError, loaded, loadsBefore, reportsBefore) {
+async function checkShell(step, pageError, loaded, loadsBefore, reportsBefore, historyBefore) {
+    // Long enough for a screen that should not draw to do so.
+    if (step.drawn === 'web') await sleep(4000);
     if (step.loads !== undefined) {
         // The new page reports itself, which must not pass for the answer to a later command.
         if (step.loads > 0) await nextReport(reportsBefore, 30);
@@ -480,6 +513,8 @@ async function checkShell(step, pageError, loaded, loadsBefore, reportsBefore) {
     for (const [name, value] of Object.entries(step.typed ?? {})) wanted.push(`${name} holding ${value}`);
     if (step.pageText) wanted.push(`the text ${step.pageText}`);
     if (step.scrolled) wanted.push('scrolled down');
+    if (step.drawn) wanted.push(`drawn by the ${step.drawn === 'web' ? 'web page' : 'native screen'}`);
+    if (step.sameHistory) wanted.push(`a history of ${historyBefore}`);
     if (selects) wanted.push(step.nativeSelected === null ? 'no tab bar' : `under ${step.nativeSelected}`);
     if (step.nativeHidden) wanted.push(`without ${step.nativeHidden.join(', ')}`);
     if (step.loads !== undefined) wanted.push(`full loads: ${step.loads}`);
@@ -492,7 +527,7 @@ async function checkShell(step, pageError, loaded, loadsBefore, reportsBefore) {
         await sleep(2000);
         const where = proxy.where();
         got = [where?.at ?? 'no page'];
-        ok = !pageError && (where?.at ?? null) === step.at;
+        ok = !pageError && (where ? plain(where.at) : null) === step.at;
         for (const [name, value] of Object.entries(step.typed ?? {})) {
             got.push(`${name} holding ${where?.typed?.[name] ?? 'nothing'}`);
             ok &&= where?.typed?.[name] === value;
@@ -505,6 +540,15 @@ async function checkShell(step, pageError, loaded, loadsBefore, reportsBefore) {
         if (step.scrolled) {
             got.push(where?.scroll > 0 ? 'scrolled down' : 'at the top');
             ok &&= where?.scroll > 0;
+        }
+        if (step.drawn) {
+            got.push(`drawn by the ${where?.drawn === 'web' ? 'web page' : where?.drawn === 'native' ? 'native screen' : 'offline page'}`);
+            ok &&= where?.drawn === step.drawn;
+        }
+        if (step.sameHistory) {
+            got.push(`a history of ${where?.history}`);
+            // A browser keeps 50 pages, and a full history has the same length with a page more.
+            ok &&= historyBefore < 50 && where?.history === historyBefore;
         }
         if (selects) {
             const selected = await device.native.selected();
@@ -554,6 +598,7 @@ try {
     const runStep = async (step) => {
         const loaded = () => [...pageLoads.values()].reduce((sum, count) => sum + count, 0);
         const [loadsBefore, reportsBefore] = [loaded(), reports.length];
+        const historyBefore = proxy.where()?.history;
         proxy.clearTexts();
         if (step.dark !== undefined) {
             dark = step.dark;
@@ -602,15 +647,17 @@ try {
             if (step.cold) device.stop();
             await sleep(1000);
             const key = `${step.expectPath}${step.expectSearch}`;
-            const loadsBefore = pageLoads.get(key) ?? 0;
+            // The app can encode a character of the link that the plan writes as it is.
+            const loadsOf = () => [...pageLoads].reduce((sum, [url, count]) => sum + (plain(url) === key ? count : 0), 0);
+            const loadsBefore = loadsOf();
             const after = reports.length;
             device.link(`${scheme}://${step.link}`);
             await nextReport(after, 240);
             // Long enough for a second delivery of the same link to show up.
             await sleep(4000);
             landed = reports.slice(after).filter((report) => report.type === 'ready').at(-1) ?? landed;
-            const loads = (pageLoads.get(key) ?? 0) - loadsBefore;
-            check(step.label, landed?.path === step.expectPath && landed?.search === step.expectSearch && loads === 1,
+            const loads = loadsOf() - loadsBefore;
+            check(step.label, landed?.path === step.expectPath && plain(landed?.search ?? '') === step.expectSearch && loads === 1,
                 `${key}, loaded once`, `${landed?.path}${landed?.search ?? ''}, loaded ${loads} times`);
             return;
         }
@@ -618,6 +665,36 @@ try {
             if (!device.keyboard) return;
             device.keyboard(step.keyboard);
             await sleep(2500);
+            return;
+        }
+        if (step.rotate) {
+            const reply = await command({ type: 'invoke', command: 'plugin:lairport|lock_orientation', args: { orientation: step.rotate } });
+            if (!reply?.ok) check(step.label ?? `Turn the app to ${step.rotate}`, false, 'the app to turn', reply?.message ?? 'no reply');
+            // The turn has an animation.
+            await sleep(2500);
+            if (step.screen) await screen(step, landed);
+            return;
+        }
+        if (step.savedPages) {
+            let pages = [];
+            const same = () => [...new Set(pages)].sort().join(', ') === step.savedPages.join(', ');
+            // The app writes and deletes them a moment after its page.
+            for (let tries = 0; tries < 5 && (!tries || !same()); tries++) {
+                await sleep(1500);
+                pages = await device.savedPages();
+            }
+            check(step.label, same(), step.savedPages.join(', ') || 'none', pages.join(', ') || 'none');
+            return;
+        }
+        if (step.paints) {
+            const loadsOf = () => pageLoads.get(step.visit) ?? 0;
+            const before = loadsOf();
+            const visit = command({ type: 'visit', path: step.visit });
+            for (let waited = 0; loadsOf() === before && waited < 30000; waited += 20) await sleep(20);
+            await sleep(1000);
+            const color = await middleColor(await device.capture());
+            landed = await visit;
+            check(step.label, loadsOf() > before && sameColor(color, step.paints), `${step.paints} in the middle of the screen a second after the page came`, color);
             return;
         }
         if (step.invoke) {
@@ -657,13 +734,18 @@ try {
             return;
         }
         if (step.visit) {
-            const path = step.visit.replace('{other}', `http://localhost:${port}`).replace('{app}', appUrl);
+            let path = step.visit.replace('{other}', `http://localhost:${port}`).replace('{app}', appUrl);
+            if (path.startsWith('{mailed}')) {
+                const wanted = path.slice('{mailed}'.length);
+                mail += await sendMail();
+                path = linkTo(wanted, mail) ?? wanted;
+            }
             landed = await command({ type: 'visit', path });
             // The simulator and emulator switch appearance a moment after asked; wait until the
             // page sees it, so a screenshot never shows the wrong mode.
             for (let tries = 0; device.dark && landed && step.screen && landed.dark !== dark && tries < 10; tries++) {
                 await sleep(1500);
-                landed = await command({ type: 'visit', path: step.visit });
+                landed = await command({ type: 'visit', path });
             }
             if (device.dark && landed && step.screen && landed.dark !== dark) {
                 landed = { ...landed, wrongMode: true };
@@ -680,28 +762,34 @@ try {
         if (device.native) {
             try {
                 for (const [name, value] of Object.entries(step.nativeFill ?? {})) await device.native.fill(name, value);
-                if (step.nativeScroll) await device.native.scrollTo(step.nativeScroll);
+                if (step.nativeScroll) await device.native.scrollTo(step.nativeScroll, { tappable: step.nativeScroll === step.nativeTap });
                 if (step.nativeTap) await device.native.tap(step.nativeTap);
+                if (step.nativeTapTwice) await device.native.tapTwice(step.nativeTapTwice);
                 if (step.nativeMenu) await device.native.menu(step.nativeMenu);
                 if (step.nativeBack) await device.native.back();
                 if (step.nativePull) await device.native.pull();
                 if (step.nativeSwipeDown) await device.native.swipeDown();
                 if (step.nativeEdgeSwipe) await device.native.edgeSwipe(step.nativeEdgeSwipe);
             } catch (error) {
-                check(step.label ?? `Use ${step.nativeTap ?? step.nativeScroll ?? step.nativeMenu ?? Object.keys(step.nativeFill ?? step).join(', ')} on the native screen`, false, 'the control to answer', error.message);
+                check(step.label ?? `Use ${step.nativeTap ?? step.nativeTapTwice ?? step.nativeScroll ?? step.nativeMenu ?? Object.keys(step.nativeFill ?? step).join(', ')} on the native screen`, false, 'the control to answer', error.message);
                 return;
             }
             // A screen draws a moment after its page, and a form takes the server a moment, so read
             // it a few times before failing. Text that can't be read isn't gone.
-            const reads = async (test) => {
+            const reads = async (test, pause = 1500) => {
                 let text = null;
                 for (let tries = 0; tries < 10; tries++) {
-                    await sleep(1500);
+                    await sleep(pause);
                     text = await device.native.text();
                     if (text !== null && test(text)) return [true, text];
                 }
                 return [false, text];
             };
+            // First, because a message goes by itself.
+            if (step.nativeBanner) {
+                const [ok, text] = await reads((shown) => shown.includes(step.nativeBanner), 300);
+                check(step.label, ok, `the message ${step.nativeBanner}`, text || 'no native screen');
+            }
             if (step.nativeText) {
                 const [ok, text] = await reads((shown) => shown.includes(step.nativeText));
                 check(step.label, ok, `${step.nativeText} on the native screen`, text || 'no native screen');
@@ -712,14 +800,18 @@ try {
             }
         }
         if (step.requests) {
-            const { method, path, equals } = step.requests;
+            const { method, path, equals, sameKey } = step.requests;
             // Long enough for a request too many to show up.
             await sleep(3000);
             const count = proxy.requestCount(method, path);
-            check(step.label, count === equals, `${equals} of ${method} ${path}`, String(count));
+            if (sameKey) {
+                const keys = proxy.requestKeys(method, path);
+                check(step.label, count > 1 && keys.length === 1 && keys[0] !== null, `one key for more than one ${method} ${path}`,
+                    `${count} with ${keys.map((key) => key ?? 'no key').join(', ')}`);
+            } else check(step.label, count === equals, `${equals} of ${method} ${path}`, String(count));
         }
         if (step.fill) landed = await command({ type: 'fill', fields: step.fill, submit: step.submit, stay: step.stay });
-        if (step.at !== undefined) await checkShell(step, (step.click || step.fill) && landed?.type === 'error' ? landed.message : null, loaded, loadsBefore, reportsBefore);
+        if (step.at !== undefined) await checkShell(step, (step.click || step.fill) && landed?.type === 'error' ? landed.message : null, loaded, loadsBefore, reportsBefore, historyBefore);
         if (step.sql && !upstreamUrl) {
             const result = run('psql', [process.env.DATABASE_URL, '-c', step.sql], { allowFailure: true });
             log(`SQL: ${step.sql} → ${(result.stdout || result.stderr).trim()}`);

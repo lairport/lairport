@@ -78,6 +78,20 @@ export function androidDriver({ adb, sleep }) {
         throw new Error(node ? `${names[0]} is on the native screen, but it is disabled.` : `No ${names.join(' or ')} on the native screen.`);
     }
     const touch = ({ bounds }) => adb('shell', 'input', 'tap', String((bounds.left + bounds.right) >> 1), String((bounds.top + bounds.bottom) >> 1));
+    // Scrolls down until the control is on screen. With `tappable`, a heading with the same text is not
+    // the control.
+    async function scrollTo(name, { tappable = false } = {}) {
+        for (let swipes = 0; swipes <= 10; swipes++) {
+            const shown = (await nodes()) ?? [];
+            const node = findNode(shown, name);
+            if (node && (node.tappable || !tappable)) return;
+            const { right = 0, bottom = 0 } = shown[0]?.bounds ?? {};
+            const middle = String(right >> 1);
+            if (bottom) adb('shell', 'input', 'swipe', middle, String(Math.round(bottom * 0.7)), middle, String(Math.round(bottom * 0.35)), '400');
+            await sleep(1000);
+        }
+        throw new Error(`No ${name} on the native screen after scrolling down.`);
+    }
     const named = (list) => [...new Set(list.filter((node) => !node.web).flatMap((node) => [node.text, node.description]).filter(Boolean))];
 
     return {
@@ -118,9 +132,23 @@ export function androidDriver({ adb, sleep }) {
         async tap(name) {
             touch(await find(name));
         },
-        // Types a value in place of the field's own, then hides the keyboard.
+        // Both taps in one command, so the second comes before a form's answer.
+        async tapTwice(name) {
+            const { left, top, right, bottom } = (await find(name)).bounds;
+            const tap = `input tap ${(left + right) >> 1} ${(top + bottom) >> 1}`;
+            adb('shell', `${tap}; ${tap}`);
+        },
+        // Types a value in place of the field's own, then hides the keyboard. The last fields of a
+        // long form start below the screen.
         async fill(name, value) {
             const texts = inputTexts(value);
+            for (let looks = 0; !findNode((await nodes()) ?? [], name); looks++) {
+                if (looks === 3) {
+                    await scrollTo(name);
+                    break;
+                }
+                await sleep(1000);
+            }
             const field = await find(name);
             touch(field);
             await sleep(500);
@@ -138,18 +166,7 @@ export function androidDriver({ adb, sleep }) {
             }
             await sleep(500);
         },
-        // Scrolls down until the control is on screen.
-        async scrollTo(name) {
-            for (let swipes = 0; swipes <= 10; swipes++) {
-                const shown = (await nodes()) ?? [];
-                if (findNode(shown, name)) return;
-                const { right = 0, bottom = 0 } = shown[0]?.bounds ?? {};
-                const middle = String(right >> 1);
-                if (bottom) adb('shell', 'input', 'swipe', middle, String(Math.round(bottom * 0.7)), middle, String(Math.round(bottom * 0.35)), '400');
-                await sleep(1000);
-            }
-            throw new Error(`No ${name} on the native screen after scrolling down.`);
-        },
+        scrollTo,
     };
 }
 
@@ -165,6 +182,8 @@ export function iosDriver({ axe, sleep, log }) {
         const walk = (node) => [node, ...(node.children ?? []).flatMap(walk)];
         return [JSON.parse(described.stdout)].flat().flatMap(walk);
     }
+    // SwiftUI joins the texts of a row into one label, so a note's title is the start of its row's.
+    const rowOf = (shown, name) => shown.find((node) => node.AXLabel?.startsWith(`${name}, `));
     async function tap(name) {
         let last;
         for (let tries = 0; tries < 10; tries++) {
@@ -172,6 +191,8 @@ export function iosDriver({ axe, sleep, log }) {
                 last = axe('tap', selector, name);
                 if (last.status === 0) return;
             }
+            const row = rowOf(nodes(), name);
+            if (row && axe('tap', '--label', row.AXLabel).status === 0) return;
             await sleep(1000);
         }
         throw new Error(`No ${name} to tap on the native screen: ${(last.stderr || last.stdout || last.error?.message || '').trim()}`);
@@ -189,6 +210,23 @@ export function iosDriver({ axe, sleep, log }) {
         const x = (share) => String(Math.min(Math.max(Math.round(width * share), 1), width - 1));
         const y = (share) => String(Math.round(height * share));
         must('swipe', '--start-x', x(startX), '--start-y', y(startY), '--end-x', x(endX), '--end-y', y(endY), '--duration', String(seconds));
+    }
+
+    // Whether the control is on the screen. A list can keep a row above or below it in the tree.
+    function onScreen(shown, name) {
+        const node = shown.find((node) => node.AXUniqueId === name) ?? shown.find((node) => node.AXLabel === name) ?? rowOf(shown, name);
+        if (!node?.frame) return Boolean(node);
+        const middle = node.frame.y + node.frame.height / 2;
+        return middle > 0 && middle < shown[0].frame.height * 0.9;
+    }
+    // Scrolls down until the control is on screen.
+    async function scrollTo(name) {
+        for (let swipes = 0; swipes <= 10; swipes++) {
+            if (onScreen(nodes(), name)) return;
+            swipe([0.5, 0.7], [0.5, 0.35], 0.4);
+            await sleep(1000);
+        }
+        throw new Error(`No ${name} on the native screen after scrolling down.`);
     }
 
     return {
@@ -228,7 +266,13 @@ export function iosDriver({ axe, sleep, log }) {
             return nodes().flatMap((node) => [node.AXLabel, node.AXValue]).filter((text) => typeof text === 'string' && text).join(' | ') || null;
         },
         tap,
+        // The second tap finds the button off, or gone.
+        async tapTwice(name) {
+            await tap(name);
+            axe('tap', '--id', name);
+        },
         async fill(name, value) {
+            if (!onScreen(nodes(), name)) await scrollTo(name);
             await tap(name);
             await sleep(500);
             // Command and A select the field's own value, and Backspace deletes it.
@@ -237,25 +281,30 @@ export function iosDriver({ axe, sleep, log }) {
             if (value) must('type', value);
             await sleep(500);
         },
-        async scrollTo(name) {
-            const shown = nodes();
-            const { width, height } = shown[0]?.frame ?? {};
-            if (!width) throw new Error('The native screen could not be read.');
-            const until = shown.some((node) => node.AXUniqueId === name) ? '--until-id' : '--until-label';
-            const middle = String(Math.round(width / 2));
-            must('swipe', '--start-x', middle, '--start-y', String(Math.round(height * 0.7)), '--end-x', middle, '--end-y', String(Math.round(height * 0.35)), until, name);
-        },
+        scrollTo,
     };
+}
+
+// The Inertia components of the pages that a debug build of the app keeps on the phone for offline.
+export function savedPages(adb, appId) {
+    const kept = `cd no_backup/lairport-pages 2>/dev/null && for page in *; do [ -f "$page" ] && cat "$page" && echo; done; echo end`;
+    const { stdout, stderr } = adb('shell', `run-as ${appId} sh -c '${kept}'`);
+    const lines = (stdout ?? '').split('\n').map((line) => line.trim()).filter(Boolean);
+    if (lines.pop() !== 'end') throw new Error(`The app's files could not be read: ${(stdout || stderr || 'no output').trim()}`);
+    return lines.map((line) => JSON.parse(line).component);
 }
 
 // The overlay that makes Android build the activity again: a display cutout.
 export const CUTOUT_OVERLAY = 'com.android.internal.display.cutout.emulation.corner';
 
+// How long Android keeps a short message on screen, in milliseconds: Accessibility › Time to take action.
+export const MESSAGE_TIME = 'accessibility_non_interactive_ui_timeout_ms';
+
 // Reads the settings the check changes, and returns the function that puts them back. It runs as
 // the process exits, so it waits for nothing.
 export function saveAndroidSettings(adb, appId) {
     const read = (...list) => (adb('shell', ...list).stdout ?? '').trim();
-    const settings = [['system', 'font_scale'], ['secure', 'show_ime_with_hard_keyboard'], ['global', 'hide_error_dialogs'], ['global', 'sysui_demo_allowed']]
+    const settings = [['system', 'font_scale'], ['secure', 'show_ime_with_hard_keyboard'], ['secure', MESSAGE_TIME], ['global', 'hide_error_dialogs'], ['global', 'sysui_demo_allowed']]
         .map(([table, name]) => ({ table, name, value: read('settings', 'get', table, name) }));
     const night = /Night mode: (\w+)/.exec(read('cmd', 'uimode', 'night'))?.[1];
     const overlay = /\[(x| )\]/.exec(read('cmd', 'overlay', 'list').split('\n').find((line) => line.trim().endsWith(CUTOUT_OVERLAY)) ?? '')?.[1];

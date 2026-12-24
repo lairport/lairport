@@ -64,3 +64,10 @@ test('the page of native calls watches for rejections and says where it is', asy
     assert.match(page, /__lairport\/where/);
     assert.match(await get('core.js'), /the page of native calls/);
 });
+
+test('the driver passes the arguments of a command on to the app', async (t) => {
+    const proxy = await startProxy({ port: 0, serverPort: 1 });
+    t.after(() => proxy.close());
+    const driver = await (await fetch(`http://127.0.0.1:${proxy.port}/__lairport/driver.js`)).text();
+    assert.match(driver, /ipc\.invoke\(command\.command, command\.args\)/);
+});

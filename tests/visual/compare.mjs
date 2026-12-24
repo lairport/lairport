@@ -38,3 +38,10 @@ export async function compare(raw, reference, out, name, tolerance = TOLERANCE) 
     const share = changed / (a.width * a.height);
     return { status: share > tolerance ? 'fail' : 'pass', share };
 }
+
+// The color in the middle of a screenshot, such as `#2563eb`.
+export async function middleColor(raw) {
+    const { width, height } = await sharp(raw).metadata();
+    const pixel = await sharp(raw).extract({ left: width >> 1, top: height >> 1, width: 1, height: 1 }).removeAlpha().raw().toBuffer();
+    return `#${pixel.subarray(0, 3).toString('hex')}`;
+}

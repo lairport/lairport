@@ -6,10 +6,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { androidDriver, CUTOUT_OVERLAY, findNode, inputTexts, iosDriver, parseDump, saveAndroidSettings } from './native-driver.mjs';
+import { androidDriver, CUTOUT_OVERLAY, findNode, inputTexts, iosDriver, parseDump, saveAndroidSettings, savedPages } from './native-driver.mjs';
 import { plans } from './plans.mjs';
 import { startProxy } from './proxy.mjs';
-import { recreateActivity, serverCommand, stepsBefore } from './runner.mjs';
+import { linkTo, plain, recreateActivity, serverCommand, stepsBefore, sameColor } from './runner.mjs';
 
 const node = (attributes, children = '') => {
     const all = { text: '', 'resource-id': '', class: 'android.view.View', 'content-desc': '', clickable: 'false', enabled: 'true', password: 'false', selected: 'false', bounds: '[0,0][1080,2400]', ...attributes };
@@ -190,29 +190,108 @@ test('iOS taps by ID, then by label, and types over the old text', async () => {
     const calls = [];
     const axe = (...list) => {
         calls.push(list.join(' '));
-        if (list[0] === 'describe-ui') return { status: 0, stdout: JSON.stringify([{ AXLabel: 'Acme', frame: { width: 400, height: 800 }, children: [{ AXUniqueId: 'submit', AXLabel: 'Log in', AXValue: null }] }]) };
+        if (list[0] === 'describe-ui') return { status: 0, stdout: JSON.stringify([{ AXLabel: 'Acme', frame: { width: 400, height: 800 }, children: [{ AXUniqueId: 'submit', AXLabel: 'Log in', AXValue: null }, { AXUniqueId: 'email' }] }]) };
         return { status: list.includes('--id') && list.includes('Log in') ? 1 : 0 };
     };
     const ios = iosDriver({ axe, sleep, log() {} });
     await ios.tap('Log in');
     await ios.fill('email', 'a b');
-    await ios.scrollTo('submit');
-    await ios.scrollTo('Log in');
     assert.equal(await ios.text(), 'Acme | Log in');
     assert.deepEqual(calls, [
         'tap --id Log in', 'tap --label Log in',
-        'tap --id email', 'key-combo --modifiers 227 --key 4', 'key 42', 'type a b',
-        'describe-ui', 'swipe --start-x 200 --start-y 560 --end-x 200 --end-y 280 --until-id submit',
-        'describe-ui', 'swipe --start-x 200 --start-y 560 --end-x 200 --end-y 280 --until-label Log in',
+        'describe-ui', 'tap --id email', 'key-combo --modifiers 227 --key 4', 'key 42', 'type a b',
         'describe-ui',
     ]);
     assert.equal(await iosDriver({ axe: () => ({ status: 0, stdout: '[]' }), sleep, log() {} }).text(), null);
+});
+
+// Stands in for AXe on a page of rows, which each swipe moves up by 280 points.
+const longPage = (rows) => {
+    const calls = [];
+    let top = 0;
+    const axe = (...list) => {
+        if (list[0] === 'describe-ui') {
+            const children = rows.map(([name, y]) => ({ AXLabel: name, frame: { x: 0, y: y - top, width: 400, height: 40 } }));
+            return { status: 0, stdout: JSON.stringify([{ AXLabel: 'Acme', frame: { x: 0, y: 0, width: 400, height: 800 }, children }]) };
+        }
+        calls.push(list.join(' '));
+        if (list[0] === 'swipe') top += 280;
+        return { status: list[0] === 'tap' && !rows.some(([name]) => name === list[2]) ? 1 : 0 };
+    };
+    return { calls, ios: iosDriver({ axe, sleep, log() {} }) };
+};
+
+test('iOS scrolls to a control that is in the tree but below the screen', async () => {
+    const swipe = 'swipe --start-x 200 --start-y 560 --end-x 200 --end-y 280 --duration 0.4';
+    const { calls, ios } = longPage([['Name', 100], ['password', 900]]);
+    await ios.scrollTo('Name');
+    assert.deepEqual(calls, []);
+    await ios.fill('password', 'x');
+    assert.deepEqual(calls.slice(0, 2), [swipe, 'tap --id password']);
+    await assert.rejects(ios.scrollTo('Sign up'), /No Sign up on the native screen after scrolling down/);
+});
+
+test('iOS finds a row by its title, though its label has all its texts', async () => {
+    const { calls, ios } = longPage([['Row 30, The text of a note.', 100], ['Row 3, The text of a note.', 200]]);
+    await ios.scrollTo('Row 3');
+    await ios.tap('Row 3');
+    assert.equal(calls.at(-1), 'tap --label Row 3, The text of a note.');
+});
+
+test('two taps go out together on Android, and at once on iOS', async () => {
+    const { adb, calls } = phone([login()]);
+    await androidDriver({ adb, sleep }).tapTwice('submit');
+    assert.equal(calls.at(-1), 'shell input tap 540 760; input tap 540 760');
+    const { calls: taps, ios } = longPage([['submit', 100]]);
+    await ios.tapTwice('submit');
+    assert.deepEqual(taps, ['tap --id submit', 'tap --id submit']);
+});
+
+test('a button is scrolled to past a heading with its text', async () => {
+    const heading = node({ text: 'Delete account', bounds: '[40,2000][400,2100]' });
+    const button = node({ clickable: 'true', bounds: '[40,2200][400,2300]' }, node({ text: 'Delete account', bounds: '[60,2210][300,2290]' }));
+    const shown = () => [dump(heading), dump(heading, button)];
+    const plainly = phone(shown());
+    await androidDriver({ adb: plainly.adb, sleep }).scrollTo('Delete account');
+    assert.equal(plainly.actions().length, 0);
+    const tappable = phone(shown());
+    await androidDriver({ adb: tappable.adb, sleep }).scrollTo('Delete account', { tappable: true });
+    assert.equal(tappable.actions().length, 1);
+});
+
+test('a field below the screen is scrolled to and then filled', async () => {
+    const { adb, actions } = phone([dump(), dump(), dump(), dump(), dump(), login()]);
+    await androidDriver({ adb, sleep }).fill('password', 'x');
+    assert.match(actions()[0], /^shell input swipe/);
+    assert.ok(actions().includes("shell input text 'x'"));
+});
+
+test('the saved pages are read by component, and an app that can\'t be read is an error', () => {
+    const answer = (stdout) => savedPages(phone([''], { 'shell run-as com.acme.app': stdout }).adb, 'com.acme.app');
+    assert.deepEqual(answer('{"component":"Dashboard","props":{}}\n\nend\n'), ['Dashboard']);
+    assert.deepEqual(answer('end\n'), []);
+    assert.throws(() => answer('run-as: package not debuggable: com.acme.app'), /could not be read: run-as/);
+});
+
+test('the last emailed link under a path is found in the server\'s log', () => {
+    const log = 'GET http://127.0.0.1:8000/reset-password/old?email=a\n'
+        + 'Reset password: http://127.0.0.1:8000/reset-password/n3w-_?email=ada%40example.com&amp;x=1\\n\\nThis link http://[ and `https://acme.test`.';
+    assert.equal(linkTo('/reset-password', log), '/reset-password/n3w-_?email=ada%40example.com&x=1');
+    assert.equal(linkTo('/verify-email', log), null);
+});
+
+test('an address is compared without its encoding, and a color without the profile of the screen', () => {
+    assert.equal(plain('/dashboard?filter=a%7Cb%7Bc%7D%5Ed'), '/dashboard?filter=a|b{c}^d');
+    assert.equal(plain('/notes?search=100%'), '/notes?search=100%');
+    assert.ok(sameColor('#2563eb', '#3462e4'));
+    assert.ok(!sameColor('#2563eb', '#ffffff'));
 });
 
 test('each Android setting goes back to its old value, once', () => {
     const { adb, calls } = phone([''], {
         'shell settings get system font_scale': '1.15\n',
         'shell settings get secure show_ime_with_hard_keyboard': 'null\n',
+        'shell settings get secure accessibility_non_interactive_ui_timeout_ms': '0\n',
         'shell settings get global hide_error_dialogs': '0\n',
         'shell settings get global sysui_demo_allowed': 'null\n',
         'shell cmd uimode night': 'Night mode: auto\n',
@@ -228,6 +307,7 @@ test('each Android setting goes back to its old value, once', () => {
         'shell am broadcast -a com.android.systemui.demo -e command exit',
         'shell settings put system font_scale 1.15',
         'shell settings delete secure show_ime_with_hard_keyboard',
+        'shell settings put secure accessibility_non_interactive_ui_timeout_ms 0',
         'shell settings put global hide_error_dialogs 0',
         'shell settings delete global sysui_demo_allowed',
         'shell cmd uimode night auto',
@@ -270,6 +350,10 @@ test('the proxy breaks the requests a fault names, and counts them', async (t) =
     assert.deepEqual([refused.status, refused.headers.get('x-csrf-error')], [403, 'expired']);
     assert.equal((await get('/login')).status, 200, 'another method is untouched');
     assert.deepEqual([proxy.requestCount('POST', '/login'), proxy.requestCount('GET', '/login')], [1, 1]);
+    assert.deepEqual(proxy.requestKeys('POST', '/login'), [null], 'a request without a key counts too');
+    for (const key of ['a', 'a', 'b']) await get('/login', { method: 'POST', headers: { 'idempotency-key': key } });
+    assert.deepEqual(proxy.requestKeys('POST', '/login'), [null, 'a', 'b']);
+    assert.deepEqual(proxy.requestKeys('POST', '/register'), []);
     assert.ok(!seen.includes('POST /login?a=1'), 'the server never sees it');
 
     proxy.fault({ path: '/login', close: true });
@@ -355,16 +439,16 @@ test('the proxy takes the whole server away, and its pages can still report', as
 
 test('each check on a native screen has a label for the report', () => {
     for (const step of Object.values(plans).flat()) {
-        if (step.nativeText || step.nativeGone || step.requests || step.at !== undefined) assert.ok(step.label, JSON.stringify(step));
+        if (step.nativeText || step.nativeBanner || step.nativeGone || step.requests || step.savedPages || step.paints || step.at !== undefined) assert.ok(step.label, JSON.stringify(step));
         // These are read together with `at`, and would otherwise be skipped.
-        if (step.scrolled || step.loads !== undefined || step.nativeSelected !== undefined || step.nativeHidden || step.typed || step.pageText) assert.ok(step.at !== undefined, JSON.stringify(step));
+        if (step.scrolled || step.loads !== undefined || step.nativeSelected !== undefined || step.nativeHidden || step.typed || step.pageText || step.drawn || step.sameHistory) assert.ok(step.at !== undefined, JSON.stringify(step));
         assert.ok(!('native' in step), `${step.label} uses \`native\`, which is now \`nativeText\``);
     }
 });
 
 test('a step that logs in fills the whole form, since a step taken again finds it empty', () => {
-    const logins = plans.native.filter((step) => step.nativeTap === 'submit');
-    assert.equal(logins.length, 2);
+    const logins = plans.native.filter((step) => step.visit === '/login' && step.nativeTap);
+    assert.equal(logins.length, 6);
     for (const step of logins) assert.deepEqual(Object.keys(step.nativeFill), ['email', 'password'], step.label);
 });
 
@@ -380,6 +464,14 @@ test('making the activity again counts only when each new one loads a page', asy
     assert.equal(await recreateActivity(device, proxy(null, { type: 'ready' })), false);
     assert.equal(await recreateActivity(device, proxy({ type: 'ready' }, null)), false);
     assert.deepEqual(taken, [true, false, true, false, true, false], 'the overlay is always turned off again');
+});
+
+test('the native plan breaks the login form in each way and reads its message', () => {
+    const messages = plans.native.filter((step) => step.nativeBanner && step.at === '/login');
+    const faults = plans.native.filter((step) => step.fault?.path === '/login').map(({ fault }) => fault.status ?? 'closed');
+    assert.deepEqual(faults, [500, 429, 'closed', 403]);
+    assert.equal(new Set(messages.map((step) => step.nativeBanner)).size, faults.length);
+    for (const step of messages) assert.equal(step.nativeText, step.nativeFill.email, 'the typed email stays');
 });
 
 test('the native plan makes the activity again and then reads its screen', () => {
