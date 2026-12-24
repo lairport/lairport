@@ -6,8 +6,7 @@ use std::path::{Path, PathBuf};
 
 use lairport_config::{
     ANDROID_GOOGLE_SERVICES, ANDROID_GRADLE, ANDROID_GRADLE_PROPERTIES, ANDROID_MANIFEST, ANDROID_ROOT_GRADLE,
-    ANDROID_SCREENS_DIR, ANDROID_STRINGS, Config, CustomPlugin, DESKTOPS, EVERYWHERE, IOS_SCREENS_DIR, NativeScreens,
-    OFFLINE_PAGE_PATH, Os, PHONES, PLUGINS, Plugin,
+    ANDROID_STRINGS, Config, CustomPlugin, DESKTOPS, EVERYWHERE, OFFLINE_PAGE_PATH, Os, PHONES, PLUGINS, Plugin,
 };
 use miette::{Result, miette};
 use semver::Version;
@@ -181,10 +180,7 @@ fn plan_files(
     let dir = project.native_dir();
     // The app's own screens, for `presentation = "native"` pages, are compiled in when it has them.
     let mut config = config.clone();
-    config.native_screens = NativeScreens {
-        ios: dir.join(IOS_SCREENS_DIR).join("Screens.swift").is_file(),
-        android: dir.join(ANDROID_SCREENS_DIR).join("Screens.kt").is_file(),
-    };
+    config.native_screens = project.native_screens();
     config.translations = translations(project)?;
     let config = &config;
     let manifest = dir.join("Cargo.toml");

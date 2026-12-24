@@ -222,7 +222,12 @@ fn library(project: &Project) -> Option<Version> {
 
 /// The `@lairport/core` version `package.json` asks for.
 fn core(project: &Project) -> Option<Version> {
-    npm_version(&core_requirement(&std::fs::read_to_string(project.path("package.json")).ok()?)?)
+    asked_version(project, CORE_PACKAGE)
+}
+
+/// The version of an npm package that `package.json` asks for.
+pub fn asked_version(project: &Project, package: &str) -> Option<Version> {
+    npm_version(&package_requirement(&std::fs::read_to_string(project.path("package.json")).ok()?, package)?)
 }
 
 /// The lowest version an npm requirement names, of the newest range in one with `||`, which is the
@@ -254,8 +259,13 @@ fn npm_ranges(requirement: &str) -> Vec<String> {
 
 /// What a `package.json` asks for as `@lairport/core`, such as `^0.9.1` or `file:../core`.
 fn core_requirement(package_json: &str) -> Option<String> {
+    package_requirement(package_json, CORE_PACKAGE)
+}
+
+/// What a `package.json` asks for as `package`.
+fn package_requirement(package_json: &str, package: &str) -> Option<String> {
     let json: serde_json::Value = serde_json::from_str(package_json).ok()?;
-    let version = ["dependencies", "devDependencies"].iter().find_map(|table| json.get(table)?.get(CORE_PACKAGE))?;
+    let version = ["dependencies", "devDependencies"].iter().find_map(|table| json.get(table)?.get(package))?;
     version.as_str().map(str::to_owned)
 }
 

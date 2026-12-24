@@ -1365,6 +1365,117 @@ fn doctor_names_an_old_plugin_crate() {
     assert_eq!(check["fix"], format!("cargo update -p {name}"));
 }
 
+/// What `doctor` says about the app's native screens, one line for each.
+fn native_screens(root: &Path) -> Vec<serde_json::Value> {
+    project_checks(root).into_iter().filter(|check| check["name"] == "Native screens").collect()
+}
+
+const NATIVE_RULE: &str = "\n[[rules]]\npatterns = [\"^/receipts$\"]\npresentation = \"native\"\n";
+
+#[test]
+fn a_native_rule_without_screens_warns() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    assert!(native_screens(root).is_empty(), "the app has nothing native");
+
+    let toml = root.join("lairport.toml");
+    let source = std::fs::read_to_string(&toml).unwrap();
+    std::fs::write(&toml, format!("{source}{NATIVE_RULE}")).unwrap();
+    let checks = native_screens(root);
+    assert_eq!(checks.len(), 2, "{checks:?}");
+    for (check, file) in checks.iter().zip(["ios/Screens/Screens.swift", "android/screens/Screens.kt"]) {
+        assert_eq!(check["status"], "warn");
+        assert_eq!(check["detail"], format!("lairport.toml opens pages natively, but apps/native/{file} is missing"));
+        assert_eq!(check["fix"], "lairport install native-screens");
+    }
+
+    cli(root).args(["install", "native-screens"]).assert().success();
+    let checks = native_screens(root);
+    assert_eq!((checks.len(), &checks[0]["status"]), (1, &"ok".into()), "{checks:?}");
+    // The navigator is Lairport's, in files that sync writes again.
+    for file in ["ios/Screens/Screens.swift", "android/screens/Screens.kt"] {
+        let registry = std::fs::read_to_string(root.join("apps/native").join(file)).unwrap();
+        assert!(!registry.contains("NativeNavigator"), "{registry}");
+    }
+
+    // This app never gets a rule for a later version.
+    let rule = format!("{source}{NATIVE_RULE}minimum_version = \"99.0.0\"\n");
+    std::fs::write(&toml, rule).unwrap();
+    let checks = native_screens(root);
+    assert_eq!(checks.len(), 1, "{checks:?}");
+    let detail = checks[0]["detail"].as_str().unwrap();
+    assert!(detail.starts_with("a native rule asks for version 99.0.0, but app.version is "), "{detail}");
+}
+
+#[test]
+fn doctor_checks_each_native_screen() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    cli(root).args(["install", "native-screens"]).assert().success();
+    let native = root.join("apps/native");
+    std::fs::write(
+        native.join("ios/Screens/Screens.swift"),
+        "[\n    \"Receipts/Show\": screen(ReceiptProps.self) { props, navigator in ReceiptScreen() },\n    \"Receipts/Index\": screen(ListProps.self) { _, _ in ListScreen() },\n]\n",
+    )
+    .unwrap();
+    std::fs::write(
+        native.join("android/screens/Screens.kt"),
+        "mapOf(\n    \"Receipts/Index\" to screen<ListProps> { props, navigator -> ListScreen() },\n    // \"Receipts/Show\" to screen<ReceiptProps> { props, navigator -> ReceiptScreen() },\n)\n",
+    )
+    .unwrap();
+    let pages = root.join("resources/js/pages/Receipts");
+    std::fs::create_dir_all(&pages).unwrap();
+    std::fs::write(pages.join("Show.tsx"), "").unwrap();
+    let details = || {
+        let checks = native_screens(root);
+        checks.iter().map(|check| check["detail"].as_str().unwrap().to_owned()).collect::<Vec<_>>()
+    };
+    assert_eq!(
+        details(),
+        [
+            "Receipts/Show has a screen on iOS but not on Android, where it opens as a web page",
+            "Receipts/Index has a screen but no page in resources/js/pages, which browsers and older apps need",
+        ]
+    );
+
+    std::fs::write(pages.join("Index.vue"), "").unwrap();
+    let kotlin = std::fs::read_to_string(native.join("android/screens/Screens.kt")).unwrap();
+    std::fs::write(native.join("android/screens/Screens.kt"), kotlin.replace("// ", "")).unwrap();
+    assert_eq!(details(), ["2 screens, each on iOS and Android"]);
+
+    // The packages the screens need, and the command that brings each.
+    let package = root.join("package.json");
+    let asks = |core: &str, inertia: &str| {
+        let mut json: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&package).unwrap()).unwrap();
+        json["dependencies"] = serde_json::json!({ "@lairport/core": core, "@inertiajs/react": inertia });
+        std::fs::write(&package, json.to_string()).unwrap();
+    };
+    let core = root.join("node_modules/@lairport/core");
+    std::fs::create_dir_all(&core).unwrap();
+    std::fs::write(core.join("package.json"), r#"{ "version": "0.13.1" }"#).unwrap();
+    let old_core = "native screens need @lairport/core 0.14 or newer, and node_modules has 0.13.1";
+    asks("^0.13.1", "^2.1.0");
+    assert_eq!(details(), ["native screens need Inertia 3, and package.json has 2.x", old_core]);
+    assert_eq!(native_screens(root)[1]["fix"], "lairport upgrade");
+    asks("^0.14.0", "^3.8.0");
+    assert_eq!(details(), [old_core]);
+    assert_eq!(native_screens(root)[0]["fix"], "npm install");
+    std::fs::write(core.join("package.json"), r#"{ "version": "0.14.0" }"#).unwrap();
+    assert_eq!(details(), ["2 screens, each on iOS and Android"]);
+}
+
+#[test]
+fn the_native_kits_rules_screens_and_pages_agree() {
+    let app = laravel_app();
+    let root = app.path();
+    std::fs::create_dir_all(root.join("resources/js/pages")).unwrap();
+    cli(root).args(["init", "--yes", "--no-install", "--starter-kit=native"]).assert().success();
+    let checks = native_screens(root);
+    assert_eq!((checks.len(), &checks[0]["status"]), (1, &"ok".into()), "{checks:?}");
+}
+
 #[test]
 fn doctor_json_reports_project_checks() {
     let app = laravel_app();

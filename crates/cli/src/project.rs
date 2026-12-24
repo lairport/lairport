@@ -6,7 +6,7 @@ use std::io::{self, ErrorKind, Write};
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 
-use lairport_config::{Config, DEFAULT_ICON, FILE_NAME, LEGACY_FILE_NAME};
+use lairport_config::{Config, DEFAULT_ICON, FILE_NAME, LEGACY_FILE_NAME, NativeScreens};
 use miette::{Report, Result, miette};
 use semver::{Version, VersionReq};
 use serde::{Deserialize, Serialize};
@@ -17,6 +17,10 @@ use url::Url;
 pub const NATIVE_DIR: &str = "apps/native";
 /// The app's own native files, such as its icon, relative to the project root.
 pub const RESOURCES_DIR: &str = "resources/native";
+/// Names the app's SwiftUI screens, in `apps/native`.
+pub const IOS_SCREENS: &str = "ios/Screens/Screens.swift";
+/// Names the app's Compose screens, in `apps/native`.
+pub const ANDROID_SCREENS: &str = "android/screens/Screens.kt";
 /// Holds the version of the CLI that made the native files. The team commits it.
 pub const VERSION_FILE: &str = "apps/native/.lairport-version";
 /// Set to `1` by Lairport Cloud's build scripts, whose CLI may be older than the app's.
@@ -490,6 +494,13 @@ impl Project {
         self.config()
     }
 
+    /// The phones that the app has screens of its own for, which `presentation = "native"` pages
+    /// open in.
+    pub fn native_screens(&self) -> NativeScreens {
+        let exists = |file: &str| self.native_dir().join(file).is_file();
+        NativeScreens { ios: exists(IOS_SCREENS), android: exists(ANDROID_SCREENS) }
+    }
+
     /// `lairport.toml` with the keys of `[profiles.<profile>]` laid over it. `production` and
     /// `development` work without a table: production is the file itself, and development loads
     /// your tunnel's address, from [`Project::development_url`].
@@ -513,6 +524,7 @@ impl Project {
         if config.icon.source == DEFAULT_ICON {
             config.icon.source = self.resource("icon.png");
         }
+        config.native_screens = self.native_screens();
         Ok(config)
     }
 

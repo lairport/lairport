@@ -1,10 +1,11 @@
 //! `lairport doctor`: checks that this machine can build and run the app, and says how to
 //! fix each problem.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use lairport_config::{Config, ConfigError};
+use lairport_config::{Config, ConfigError, Presentation, Rule};
 use miette::{Result, miette};
 use semver::Version;
 use serde::{Deserialize, Serialize};
@@ -13,8 +14,9 @@ use ureq::ResponseExt;
 
 use crate::commands::sync;
 use crate::commands::upgrade::{self, Skew};
-use crate::project::{Project, SHARED_DIR, cli_version, local_url};
-use crate::tauri::{self, PackageManager, Probe, Source};
+use crate::project::{ANDROID_SCREENS, IOS_SCREENS, Project, SHARED_DIR, cli_version, local_url};
+use crate::source::without_comments;
+use crate::tauri::{self, CORE_PACKAGE, PackageManager, Probe, Source};
 use crate::{DoctorArgs, Platform, ui};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -230,6 +232,7 @@ fn project_checks(cwd: &Path) -> Vec<Check> {
         checks.push(check);
     }
     if let Ok(config) = project.config() {
+        checks.extend(native_screens_checks(&project, &config));
         checks.extend(server_build_check(&project, &config));
         checks.extend(paid_plugins_check(&project, &config));
         checks.extend(offline_requests_check(&project, &config));
@@ -312,6 +315,125 @@ fn vite_check(project: &Project) -> Option<Check> {
             check.hint(format!("set `fs: {{ deny: [{globs}] }}` under `server` in {file}"))
         }
     })
+}
+
+/// The page of an Inertia component, `resources/js/pages/<component>` with one of these.
+const PAGE_EXTENSIONS: [&str; 6] = ["tsx", "jsx", "vue", "svelte", "ts", "js"];
+
+/// Whether the native rules, the screens of each phone, and the web pages agree. A part that is
+/// missing breaks nothing, since the web page opens, so nobody would notice. Empty for an app
+/// without native rules and screens.
+fn native_screens_checks(project: &Project, config: &Config) -> Vec<Check> {
+    const G: &str = "Project";
+    const NAME: &str = "Native screens";
+    let warn = |detail: String| Check::warn(G, NAME, detail);
+    let (skipped, rules): (Vec<&Rule>, Vec<&Rule>) =
+        config.rules.iter().filter(|rule| rule.presentation == Some(Presentation::Native)).partition(|rule| {
+            rule.minimum_version.as_deref().is_some_and(|minimum| is_older(&config.app.version, minimum))
+        });
+    let read = |file: &str| std::fs::read_to_string(project.native_dir().join(file)).unwrap_or_default();
+    let ios = registered_screens(&read(IOS_SCREENS), ":");
+    let android = registered_screens(&read(ANDROID_SCREENS), "to");
+    let screens: BTreeSet<&String> = ios.union(&android).collect();
+    if rules.is_empty() && skipped.is_empty() && screens.is_empty() {
+        return Vec::new();
+    }
+
+    let mut checks = Vec::new();
+    let phones = project.native_screens();
+    if !rules.is_empty() {
+        for (_, file) in [(phones.ios, IOS_SCREENS), (phones.android, ANDROID_SCREENS)].iter().filter(|(has, _)| !has) {
+            let file = format!("{}/{file}", project.native_dir_name());
+            let detail = format!("{} opens pages natively, but {file} is missing", project.config_file());
+            checks.push(warn(detail).fix("lairport install native-screens"));
+        }
+    }
+    // A phone without the file has the warning above, not one for each screen.
+    if phones.ios && phones.android {
+        for (here, there, on, off) in [(&ios, &android, "iOS", "Android"), (&android, &ios, "Android", "iOS")] {
+            checks.extend(here.difference(there).map(|name| {
+                warn(format!("{name} has a screen on {on} but not on {off}, where it opens as a web page"))
+                    .hint(format!("register {name} in both {IOS_SCREENS} and {ANDROID_SCREENS}"))
+            }));
+        }
+    }
+    let pages = project.path("resources/js/pages");
+    // Without the folder, the app keeps its pages somewhere else.
+    if pages.is_dir() {
+        let has_page = |name: &str| PAGE_EXTENSIONS.iter().any(|end| pages.join(format!("{name}.{end}")).is_file());
+        checks.extend(screens.iter().filter(|name| !has_page(name)).map(|name| {
+            warn(format!("{name} has a screen but no page in resources/js/pages, which browsers and older apps need"))
+                .hint(format!(
+                    "add the page, or register the screen under the component's new name if you renamed {name}"
+                ))
+        }));
+    }
+    let versions: BTreeSet<&str> = skipped.iter().filter_map(|rule| rule.minimum_version.as_deref()).collect();
+    checks.extend(versions.into_iter().map(|minimum| {
+        warn(format!(
+            "a native rule asks for version {minimum}, but app.version is {}, so this app skips it",
+            config.app.version
+        ))
+        .hint(format!("set `app.version` to {minimum} in the release that has the screens"))
+    }));
+    let inertia = ["@inertiajs/react", "@inertiajs/vue3", "@inertiajs/svelte"]
+        .into_iter()
+        .find_map(|package| upgrade::asked_version(project, package));
+    if let Some(version) = inertia.filter(|version| version.major < 3) {
+        checks.push(
+            warn(format!("native screens need Inertia 3, and package.json has {}.x", version.major))
+                .hint("upgrade with https://inertiajs.com/docs/v3/getting-started/upgrade-guide"),
+        );
+    }
+    if let Some(version) = installed_core(project).filter(|version| (version.major, version.minor) < (0, 14)) {
+        let detail = format!("native screens need {CORE_PACKAGE} 0.14 or newer, and node_modules has {version}");
+        let asks_for_older = upgrade::asked_version(project, CORE_PACKAGE).is_none_or(|asked| asked <= version);
+        checks.push(warn(detail).fix(match asks_for_older {
+            true => "lairport upgrade".to_owned(),
+            false => PackageManager::detect(&project.root).install(),
+        }));
+    }
+    if checks.is_empty() {
+        checks.push(Check::ok(
+            G,
+            NAME,
+            match screens.len() {
+                0 => "none registered yet, so every page opens as a web page".to_owned(),
+                1 => "1 screen, on iOS and Android".to_owned(),
+                count => format!("{count} screens, each on iOS and Android"),
+            },
+        ));
+    }
+    checks
+}
+
+/// Whether the app at `version` skips a rule with this `minimum_version`. Only the three numbers
+/// count, so a `1.2.0-beta` has reached `1.2.0`.
+fn is_older(version: &str, minimum: &str) -> bool {
+    let numbers = |text: &str| Version::parse(text).map(|version| (version.major, version.minor, version.patch));
+    matches!((numbers(version), numbers(minimum)), (Ok(version), Ok(minimum)) if version < minimum)
+}
+
+/// The Inertia components in `Screens.swift`, as `"Receipts/Show": screen(`, or in `Screens.kt`, as
+/// `"Receipts/Show" to screen<`. `separator` is what stands between the two.
+fn registered_screens(text: &str, separator: &str) -> BTreeSet<String> {
+    let code = without_comments(text, b"\"");
+    let parts: Vec<&str> = code.split('"').collect();
+    let is_screen = |after: &str| {
+        let screen =
+            after.trim_start().strip_prefix(separator).and_then(|rest| rest.trim_start().strip_prefix("screen"));
+        screen.is_some_and(|rest| rest.trim_start().starts_with(['(', '<']))
+    };
+    parts.windows(2).filter(|pair| is_screen(pair[1])).map(|pair| pair[0].to_owned()).collect()
+}
+
+/// The version of `@lairport/core` in the nearest `node_modules` that has it.
+fn installed_core(project: &Project) -> Option<Version> {
+    let package = tauri::js_roots(&project.root).find_map(|dir| {
+        std::fs::read_to_string(dir.join("node_modules").join(CORE_PACKAGE).join("package.json")).ok()
+    })?;
+    let package: Value = serde_json::from_str(&package).ok()?;
+    Version::parse(package["version"].as_str()?).ok()
 }
 
 /// Whether the server builds without Lairport's registry, which needs a token. Cargo reads the
