@@ -1,0 +1,31 @@
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import { test } from 'node:test';
+import { startProxy } from './proxy.mjs';
+
+// The page that the proxy sends for an app's page with these headers, and the reply's own headers.
+const proxied = async (t, headers) => {
+    const server = http.createServer((request, response) =>
+        response.writeHead(200, { 'content-type': 'text/html; charset=utf-8', ...headers }).end('<html><head></head><body></body></html>'));
+    await new Promise((done) => server.listen(0, '127.0.0.1', done));
+    t.after(() => server.close());
+    const proxy = await startProxy({ port: 0, serverPort: server.address().port, where: true });
+    t.after(() => proxy.close());
+    proxy.rtl = true;
+    const reply = await fetch(`http://127.0.0.1:${proxy.port}/`);
+    return { html: await reply.text(), headers: reply.headers };
+};
+const inlineScripts = (html) => html.match(/<script(?![^>]*src=)[^>]*>/g);
+
+test('a page with a Content Security Policy gets its nonce on both inline scripts', async (t) => {
+    const policy = "script-src 'self' 'nonce-r4nd0m+/='; object-src 'none'; base-uri 'self'";
+    const { html, headers } = await proxied(t, { 'content-security-policy': policy });
+    assert.deepEqual(inlineScripts(html), Array(2).fill('<script nonce="r4nd0m+/=">'));
+    assert.equal(headers.get('content-security-policy'), policy);
+});
+
+test('a page without a policy gets both scripts without a nonce', async (t) => {
+    const { html, headers } = await proxied(t, {});
+    assert.deepEqual(inlineScripts(html), Array(2).fill('<script>'));
+    assert.equal(headers.get('content-security-policy'), null);
+});

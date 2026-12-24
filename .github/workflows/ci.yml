@@ -185,6 +185,10 @@ jobs:
         working-directory: .
         run: node --test tests/visual/native-driver.test.mjs
 
+      - name: Test the proxy in front of the app's server
+        working-directory: .
+        run: node --test tests/visual/proxy.test.mjs
+
       - run: npm ci
 
       # The script that every app puts in its pages, against the Inertia that `npm ci` installed.

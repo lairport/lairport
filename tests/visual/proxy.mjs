@@ -29,7 +29,7 @@ textarea { position: fixed; left: 0; right: 0; bottom: 0; height: 22vh; box-sizi
 
 // Says where the page is twice a second, since an Inertia visit or Back that a tap on a native
 // control starts isn't reported by driver.js. It adds what the page shows and what its fields hold.
-const whereScript = (origin) => `<script>setInterval(() => fetch('${origin}/__lairport/where', { method: 'POST',
+const whereScript = (origin, nonce) => `<script${nonce}>setInterval(() => fetch('${origin}/__lairport/where', { method: 'POST',
   body: JSON.stringify({ at: location.pathname + location.search, scroll: Math.round(scrollY), text: document.body.innerText,
     typed: Object.fromEntries([...document.querySelectorAll('input[name]')].map((field) => [field.name, field.value])) }) }).catch(() => {}), 500)</script>`;
 
@@ -274,7 +274,10 @@ export async function startProxy({ port, serverPort, publicUrl = null, upstreamU
                 let page = Buffer.concat(chunks).toString('utf8');
                 if (fault?.rewrite) page = fault.rewrite(page);
                 if (html) {
-                    const tag = `${check.rtl ? '<script>document.documentElement.dir = "rtl";</script>' : ''}<script src="/__lairport/driver.js"></script>${where ? whereScript(control) : ''}`;
+                    // A built kit's policy blocks an inline script without the nonce of that page.
+                    const [, value] = /'nonce-([^']+)'/.exec(replyHeaders['content-security-policy']) ?? [];
+                    const nonce = value ? ` nonce="${value}"` : '';
+                    const tag = `${check.rtl ? `<script${nonce}>document.documentElement.dir = "rtl";</script>` : ''}<script src="/__lairport/driver.js"></script>${where ? whereScript(control, nonce) : ''}`;
                     if (upstreamUrl) {
                         page = page.replaceAll(upstreamUrl.origin, '');
                         if (request.method === 'GET') check.lastProps = pageProps(page);
