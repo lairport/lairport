@@ -206,7 +206,7 @@ lairport install offline
 
 `lairport login` prints a code to approve at app.lairport.app/activate. The `install` command checks that your plan includes the plugin before it changes your app, and stops with `paid::not_in_plan` when it doesn't. If you aren't signed in, or Lairport Cloud can't be reached, it warns you and goes on. It then turns the plugin on in `lairport.toml` and runs `sync`, and you run `dev` or `build` as usual.
 
-If your plan ends, you keep every version published before that day, and Cargo can still download them. [If Your Plan Ends](/licensing/#if-your-plan-ends) has the details.
+If your plan ends after 12 months in a row, you keep every version published before that day, and Cargo can still download them. A shorter plan gives you 30 more days. [If Your Plan Ends](/licensing/#if-your-plan-ends) has the details.
 
 ### Keep the Server's Build Independent
 

@@ -176,7 +176,7 @@ This release ties offline requests to the user who made them, limits what a scri
 - `[plugins.custom.<name>]` adds any other Tauri plugin, from crates.io, Git, or a folder in your project. See [Writing Your Own Plugins](https://docs.lairport.app/custom-plugins/).
 - `lairport install updater` makes the key that signs your desktop app's updates, and `lairport build desktop` then writes the files to deploy. Back up `~/.lairport/updater`, because installed apps take only updates signed with that key.
 - `@lairport/plugin-device`, the device plugin's own JavaScript package.
-- Each paid plugin has a README, and comes with its license, the Lairport Premium Plugin License.
+- Each paid plugin has a README, and comes with its license, the [Lairport Premium Plugin License](https://lairport.app/premium-license/). After a plan of 12 months in a row, you keep the versions from your plan with no end date. A shorter plan gives you 30 days after it ends.
 
 #### `lairport.toml`
 
