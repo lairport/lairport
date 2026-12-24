@@ -190,6 +190,14 @@ jobs:
         working-directory: .
         run: node --test tests/visual/proxy.test.mjs
 
+      - name: Test that a desktop check ends its session bus
+        working-directory: .
+        run: node --test tests/visual/session-bus.test.mjs
+
+      - name: Read the scripts of the check pages
+        working-directory: .
+        run: node --test tests/check-pages.test.mjs
+
       - run: npm ci
 
       # The script that every app puts in its pages, against the Inertia that `npm ci` installed.

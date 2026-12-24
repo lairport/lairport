@@ -64,9 +64,10 @@ async function refused(reason, ...calls) {
 /** The full path of `name` in one of Tauri's folders: 14 is the app's data, and 15 its local data. */
 const inFolder = (directory, name) => invoke('plugin:path|resolve_directory', { directory, path: name });
 
-const systems = Object.keys(plugins).filter((key) => plugins[key].some((system) => system.toLowerCase() === platform));
+// With push on, a phone gets that plugin alone, and Tauri's own `notification` stays with the desktop.
+const expected = (key) => key !== 'notification' || !native.isMobile();
+const systems = Object.keys(plugins).filter((key) => expected(key) && plugins[key].some((system) => system.toLowerCase() === platform));
 await step('every plugin', async () => {
-    // Push takes the phones from Tauri's own notification plugin, and the app then has both keys.
     const missing = systems.filter((key) => !native.supports(key));
     return [systems.length > 0 && missing.length === 0, missing.length > 0 ? `missing: ${missing.join(', ')}` : `${platform} has ${systems.length}`];
 });
