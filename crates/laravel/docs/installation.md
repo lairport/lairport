@@ -84,6 +84,8 @@ In a terminal, `init` asks whether to add the kit on a new application, and the 
 
 A new application from `laravel new --rust` uses PostgreSQL, so start PostgreSQL and make sure the user in your `DATABASE_URL` can sign in before you run `migrate`.
 
+The kit sends emails with links, to verify an address and to reset a password. They open in the phone's browser until you list your server's host under `[deep_links]`. [Links in Emails](/auth-and-security/#links-in-emails) shows how to open them in your app.
+
 ## Adding Lairport with Your Coding Agent
 
 Your coding agent can help at two points: setting Lairport up from scratch, and suggesting native features once it's in your app. Each has its own prompt.

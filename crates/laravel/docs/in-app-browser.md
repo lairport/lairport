@@ -39,7 +39,7 @@ export default function Register() {
 
 The browser opens `http` and `https` pages only. Pages in your own Laravel Rust app belong in the app itself, so link to them with Inertia's `<Link>` instead.
 
-Use the in-app browser to read, not to sign in: it can't hand a session back to your app. To sign your users in with an OAuth provider, read [OAuth and Deep Links](/auth-and-security/#oauth-and-deep-links).
+Use the in-app browser to read, not to sign in: it can't hand a session back to your app. To sign your users in with a provider, read [Choosing How People Sign In](/auth-and-security/#choosing-how-people-sign-in).
 
 ## Running in a Browser and on the Desktop
 
