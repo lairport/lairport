@@ -4,8 +4,8 @@
 // page must match `expect`. On Android, `recreate: true` makes the app's activity again. A step
 // with `phone: true` runs only on the iOS and Android apps, and one with `debug: true` only on
 // debug builds, not the cloud's release APK. Against a deployed server (`--upstream`), steps with
-// `upstream: true` run too, SQL is skipped, and a `query` is checked with its `page` instead: a
-// prop on that page, such as the signed-in user's name.
+// `upstream: true` run too, those with `local: true` don't, SQL is skipped, and a `query` is checked
+// with its `page` instead: a prop on that page, such as the signed-in user's name.
 //
 // These work a native screen by touch, on the iOS and Android apps. A control is named by its test
 // name, such as a field's `email` or a form's `submit`, or else by its text:
@@ -36,7 +36,8 @@
 //                                  each request to the path gets this answer. In place of `status`,
 //                                  `close: true` drops the connection, `delay: 3000` waits that many
 //                                  milliseconds, and `rewrite: (body) => body` changes the reply.
-//                                  Without `method`, every request to the path.
+//                                  Without `method`, every request to the path. A pattern as the
+//                                  path, such as /^\/build\/assets\/Profile-/, matches a built script
 //   faultClear: true               the server answers again
 //   server: 'stopped'              from this step on, before anything else in it, the whole server is
 //                                  away: `stopped` refuses connections, `hang` never answers, and
@@ -250,6 +251,16 @@ export const plans = {
         { phone: true, visit: '/dashboard', expectPath: '/login', label: "Settings' Log out signs the app out" },
         { phone: true, visit: '/login' },
         { phone: true, fill: { email: user.email, password: user.password } },
+        // After a deploy, an open page can ask for a script that is gone. This is the first step that
+        // opens Appearance, whose script the WebView keeps once it has it. A deployed
+        // server can have an older kit.
+        { local: true, visit: '/settings/profile' },
+        { local: true, fault: { path: /^\/build\/assets\/Appearance-.*\.js$/, status: 404 } },
+        { local: true, click: 'Appearance', at: '/settings/profile', loads: 1, pageText: 'Update your name and email address', label: 'A page whose script is gone loads the app again' },
+        { local: true, click: 'Appearance', at: '/settings/profile', loads: 0, pageText: 'Something went wrong', label: 'The second time, the app shows its error screen' },
+        { local: true, phone: true, nativeTap: 'Settings', at: '/settings/profile', loads: 1, pageText: 'Update your name and email address', label: 'The tab of the page before it opens that page again' },
+        { local: true, only: 'desktop', click: 'Try again', at: '/settings/profile', loads: 1, pageText: 'Update your name and email address', label: 'Try again opens the page before it again' },
+        { local: true, faultClear: true },
         { dark: true },
         { visit: '/dashboard', screen: 'dashboard-dark', label: 'Dashboard in dark mode', expect: '^/dashboard$' },
         { visit: '/settings/appearance', screen: 'appearance-dark', label: 'Appearance settings in dark mode', expect: '^/settings/appearance$', tolerance: 0.015 },

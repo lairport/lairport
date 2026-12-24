@@ -524,7 +524,8 @@ try {
         || (dark && !device.dark && step.dark === undefined)
         || (step.phone && platform.startsWith('desktop'))
         || (step.debug && platform === 'android-cloud')
-        || (step.upstream && !upstreamUrl);
+        || (step.upstream && !upstreamUrl)
+        || (step.local && upstreamUrl);
     // One step of the plan. One that needs what the platform doesn't have returns early.
     const runStep = async (step) => {
         const loaded = () => [...pageLoads.values()].reduce((sum, count) => sum + count, 0);

@@ -124,10 +124,11 @@ export async function startProxy({ port, serverPort, publicUrl = null, upstreamU
             return report;
         },
 
-        // Breaks each request to `path`, or only those with `method`, until clearFaults(). `status`
-        // answers in the server's place, `close` drops the connection, `delay` waits that many
-        // milliseconds first, and `rewrite` changes the reply's text with a function. `headers`
-        // join the answer's own. The last fault that matches wins. Counting starts again.
+        // Breaks each request to `path`, a path or a pattern for one, or only those with `method`,
+        // until clearFaults(). `status` answers in the server's place, `close` drops the connection,
+        // `delay` waits that many milliseconds first, and `rewrite` changes the reply's text with a
+        // function. `headers` join the answer's own. The last fault that matches wins. Counting
+        // starts again.
         fault(rule) {
             faults.push(rule);
             requests = new Map();
@@ -214,7 +215,7 @@ export async function startProxy({ port, serverPort, publicUrl = null, upstreamU
         const path = request.url.split('?')[0];
         const counted = `${request.method} ${path}`;
         requests.set(counted, (requests.get(counted) ?? 0) + 1);
-        const fault = faults.findLast((rule) => rule.path === path && (!rule.method || rule.method === request.method));
+        const fault = faults.findLast((rule) => (rule.path instanceof RegExp ? rule.path.test(path) : rule.path === path) && (!rule.method || rule.method === request.method));
         if (fault?.delay) return setTimeout(() => answer(request, response, fault), fault.delay);
         answer(request, response, fault);
     };

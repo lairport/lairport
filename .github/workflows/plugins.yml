@@ -59,7 +59,7 @@ jobs:
 
       # The keyboard has two apps of its own: one whose page Lairport resizes above the keyboard,
       # and one whose page the keyboard covers, as in other Tauri apps.
-      - name: Build the apps
+      - name: Build the apps, and run the plugins' Kotlin unit tests
         run: |
           export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
           mkdir -p "$RUNNER_TEMP/apks"
@@ -69,8 +69,17 @@ jobs:
             # Once more after a minute, for a download the registry refused.
             apk || { sleep 60; apk; }
             cp "$(find "$app/apps/native/gen/android/app/build/outputs/apk" -name '*.apk' | head -1)" "$RUNNER_TEMP/apks/$1.apk"
+            [[ "$1" != packages ]] || unit_tests "$app/apps/native/gen/android"
             # Each app compiles Tauri again, and the emulator needs the room.
             rm -rf "$app/target"
+          }
+          # The plugins' Kotlin tests need an app's Gradle project, but no emulator.
+          unit_tests() {
+            local folder tasks=()
+            for folder in plugins/*/android/src/test; do
+              tasks+=(":tauri-plugin-lairport-$(cut -d / -f 2 <<< "$folder"):testDebugUnitTest")
+            done
+            (cd "$1" && ./gradlew -q --continue "${tasks[@]}")
           }
           plugins/tests/app/make-app "$RUNNER_TEMP/packages"
           build packages

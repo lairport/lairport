@@ -27,7 +27,7 @@ const starts = (step) => step.restart || step.cold || step.rtl !== undefined;
 // it: the pages visited since the app last started, for their history, and then every step from the
 // last visit on, such as the clicks and taps that led to a page below it. `skips` says which steps
 // the platform leaves out. A form saves to the app's database, so it isn't sent twice, and then
-// only the visits are left. The chrome app, whose steps have `at`, has no database.
+// only the visits are left. The chrome app has no database: no step of its plan runs SQL.
 export function stepsBefore(plan, index, skips = () => false) {
     const mode = (steps) => steps.findLast((step) => step.server)?.server ?? 'up';
     const taken = plan.slice(0, index).filter((step) => !skips(step));
@@ -38,7 +38,7 @@ export function stepsBefore(plan, index, skips = () => false) {
 
     const from = Math.max(taken.findLastIndex((step) => step.visit || starts(step)), 0);
     const since = taken.slice(from);
-    if (since.some((step) => step.fill || step.nativeFill) && !plan.some((step) => step.at !== undefined)) {
+    if (since.some((step) => step.fill || step.nativeFill) && plan.some((step) => step.sql !== undefined || step.query !== undefined)) {
         return [...visits(taken.slice(start)), { server: mode(taken) }];
     }
     // The screenshots are taken already.

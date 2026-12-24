@@ -29,3 +29,17 @@ test('a page without a policy gets both scripts without a nonce', async (t) => {
     assert.deepEqual(inlineScripts(html), Array(2).fill('<script>'));
     assert.equal(headers.get('content-security-policy'), null);
 });
+
+test('a fault with a pattern breaks only the paths that match it', async (t) => {
+    const server = http.createServer((request, response) => response.end('built'));
+    await new Promise((done) => server.listen(0, '127.0.0.1', done));
+    t.after(() => server.close());
+    const proxy = await startProxy({ port: 0, serverPort: server.address().port });
+    t.after(() => proxy.close());
+    const status = async (path) => (await fetch(`http://127.0.0.1:${proxy.port}${path}`)).status;
+    proxy.fault({ path: /^\/build\/assets\/Profile-.*\.js$/, status: 404 });
+    assert.equal(await status('/build/assets/Profile-BAF7N2Tj.js?v=1'), 404);
+    assert.equal(await status('/build/assets/Password-BAF7N2Tj.js'), 200);
+    proxy.clearFaults();
+    assert.equal(await status('/build/assets/Profile-BAF7N2Tj.js'), 200);
+});
