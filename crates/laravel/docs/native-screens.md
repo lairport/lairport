@@ -337,6 +337,8 @@ fun NoteFormScreen(props: NoteFormProps, navigator: NativeNavigator) {
 
 `Heading`, `FormField`, and `SubmitButton` are part of the starter kit, in files of your app that you may change. Without the kit, use any SwiftUI or Compose control in their place.
 
+When Back should skip the form after it is saved, pass `replace` to `post`, as the example does for a new note. Without it, Back opens the empty form again.
+
 As in a Laravel form, `_method` picks the method for a route that takes PUT, PATCH, or DELETE. A form may hold text, numbers, booleans, lists, and maps. For anything else, such as a date, the app sends nothing and logs the name of the field, so turn a date into text first.
 
 ### Showing Validation Errors
