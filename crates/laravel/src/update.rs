@@ -155,21 +155,26 @@ fn page(config: &lairport_config::Config, native: &Native) -> String {
     } else {
         String::new()
     };
+    document(&format!("Update {}", config.app.name), &format!("<p>{message}</p>\n{update}{go_on}"))
+}
+
+/// A page of the provider's own, with this title and this HTML below it.
+pub(crate) fn document(title: &str, content: &str) -> String {
+    let title = escape(title);
     format!(
         r#"<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Update {name}</title>
+<title>{title}</title>
 <style>
 {STYLE}
 </style>
 </head>
 <body>
-<h1>Update {name}</h1>
-<p>{message}</p>
-{update}{go_on}
+<h1>{title}</h1>
+{content}
 </body>
 </html>
 "#
@@ -177,6 +182,6 @@ fn page(config: &lairport_config::Config, native: &Native) -> String {
 }
 
 /// Escapes text for HTML and for a quoted attribute.
-fn escape(text: &str) -> String {
+pub(crate) fn escape(text: &str) -> String {
     text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\'', "&#039;")
 }

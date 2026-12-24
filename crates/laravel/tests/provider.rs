@@ -230,6 +230,44 @@ async fn asset_links_can_leave_out_passkeys() {
 }
 
 #[tokio::test]
+async fn the_oauth_return_page_opens_the_app_with_the_same_query() {
+    let app = app(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/oauth-app"));
+    let response = app.get("/lairport/oauth?code=a%2Fb%20c&state=x-1").header("user-agent", BROWSER).await;
+    response
+        .assert_ok()
+        .assert_header_contains("content-type", "text/html")
+        .assert_header("cache-control", "no-store")
+        .assert_header("referrer-policy", "no-referrer")
+        .assert_header_missing("location")
+        .assert_see_html("<h1>Return to Acme</h1>")
+        .assert_see_html(r#"href="acme://lairport/oauth?code=a%2Fb%20c&amp;state=x-1">Open the app</a>"#);
+    let page = response.text();
+    assert!(!page.contains("<script") && !page.contains("http-equiv"), "it never opens the app by itself: {page}");
+
+    // A logout may send people back with no query.
+    app.get("/lairport/oauth").await.assert_ok().assert_see_html(r#"href="acme://lairport/oauth">Open the app</a>"#);
+}
+
+#[tokio::test]
+async fn the_oauth_return_page_escapes_the_query_and_takes_no_target_from_it() {
+    let app = app(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/oauth-app"));
+    // The server refuses an address with a raw `"`, `<` or `>`, so these arrive encoded and must stay so.
+    for (query, escaped) in [
+        ("code=%22%3E%3Cscript%3E&state='x'", "code=%22%3E%3Cscript%3E&amp;state=&#039;x&#039;"),
+        ("redirect=https://evil.com&scheme=evil", "redirect=https://evil.com&amp;scheme=evil"),
+    ] {
+        let response = app.get(format!("/lairport/oauth?{query}")).await;
+        response.assert_ok().assert_see_html(&format!(r#"href="acme://lairport/oauth?{escaped}""#));
+        assert_eq!(response.text().matches("href=").count(), 1, "{query}");
+    }
+}
+
+#[tokio::test]
+async fn without_the_oauth_plugin_there_is_no_return_page() {
+    acme().get("/lairport/oauth?code=abc&state=xyz").await.assert_status(404);
+}
+
+#[tokio::test]
 async fn the_native_middleware_serves_only_the_app() {
     let app = acme();
     app.get("/scan").header("user-agent", ANDROID).await.assert_ok().assert_see("Scanner");

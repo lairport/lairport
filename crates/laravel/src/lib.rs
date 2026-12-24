@@ -33,8 +33,9 @@ use std::sync::Arc;
 use laravel::config::{Config, Env};
 use laravel::container::{Container, Inject, Registrar};
 use laravel::foundation::ServiceProvider;
-use laravel::http::header::{ACCESS_CONTROL_ALLOW_ORIGIN, CACHE_CONTROL, VARY};
+use laravel::http::header::{ACCESS_CONTROL_ALLOW_ORIGIN, CACHE_CONTROL, REFERRER_POLICY, VARY};
 use laravel::http::{IntoResponse as _, Json, Next, Request, Response, middleware};
+use laravel::view::Html;
 use serde_json::Value;
 
 use manifest::Manifest;
@@ -56,6 +57,9 @@ pub use update::minimum_version;
 ///   `deep_links.android_fingerprints` is set.
 /// - `/.well-known/apple-app-site-association`: lets `deep_links.hosts` links open the iOS app,
 ///   once `ios.team_id` is set.
+/// - `/lairport/oauth`: where an OAuth provider sends people back to with
+///   `native.oauth.redirectUri({ https: true })`, once the `oauth` plugin is on. The app takes this
+///   address itself. A browser that keeps it shows a page with a link that opens the app.
 ///
 /// `[[tabs]]`, `[[menu]]` and `[header]` are part of the app, so a change to them needs a new build.
 /// Installed apps keep their old tabs until then. When you move or remove a tab, its old path must
@@ -95,6 +99,9 @@ impl ServiceProvider for NativeServiceProvider {
             if config.apple_app_site_association().is_some() {
                 route.get("/.well-known/apple-app-site-association", apple_app_site_association);
             }
+            if config.plugins.oauth {
+                route.get("/lairport/oauth", oauth_return);
+            }
         });
     }
 
@@ -122,6 +129,21 @@ async fn asset_links(app: Inject<App>) -> Json<Value> {
 
 async fn apple_app_site_association(app: Inject<App>) -> Json<Value> {
     Json(app.0.apple_app_site_association().unwrap_or_default())
+}
+
+/// The end of a sign-in or a sign-out in a browser that didn't give the address to the app. The
+/// user opens the app, because browsers block a redirect to an app that nobody tapped.
+async fn oauth_return(app: Inject<App>, request: Request) -> laravel::Result<Response> {
+    // `lairport.toml` can't turn the plugin on without a scheme.
+    let scheme = app.0.deep_links.schemes.first().ok_or_else(|| laravel::abort(404))?;
+    let query = request.uri().query().map(|query| format!("?{query}")).unwrap_or_default();
+    let link = update::escape(&format!("{scheme}://lairport/oauth{query}"));
+    let page = update::document(
+        &format!("Return to {}", app.0.app.name),
+        &format!("<p>Open the app to finish.</p>\n<a class=\"button\" href=\"{link}\">Open the app</a>"),
+    );
+    // The address holds the sign-in code.
+    Ok(Html::raw(page).into_response().with_headers([(CACHE_CONTROL, "no-store"), (REFERRER_POLICY, "no-referrer")]))
 }
 
 /// Route middleware that serves a route only to the app, on a phone or a desktop. A browser gets a
