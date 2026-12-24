@@ -33,7 +33,7 @@ import { compare } from './compare.mjs';
 import { androidDriver, CUTOUT_OVERLAY, iosDriver, saveAndroidSettings } from './native-driver.mjs';
 import { plans } from './plans.mjs';
 import { startProxy } from './proxy.mjs';
-import { serverCommand, stepsBefore } from './runner.mjs';
+import { recreateActivity, serverCommand, stepsBefore } from './runner.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const { values: args } = parseArgs({
@@ -608,11 +608,9 @@ try {
         }
         if (step.recreate) {
             if (!device.recreate) return;
-            // On, then off again: each makes the activity again, and its new WebView loads a page.
-            for (const on of [true, false]) {
-                const after = reports.length;
-                device.recreate(on);
-                await nextReport(after, 60);
+            if (!await recreateActivity(device, proxy)) {
+                check(step.label, false, 'a page from each new activity', 'no page, so Android may not have made the activity again');
+                return;
             }
         }
         if (step.secrets) {

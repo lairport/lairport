@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { androidDriver, CUTOUT_OVERLAY, findNode, inputTexts, iosDriver, parseDump, saveAndroidSettings } from './native-driver.mjs';
 import { plans } from './plans.mjs';
 import { startProxy } from './proxy.mjs';
-import { serverCommand, stepsBefore } from './runner.mjs';
+import { recreateActivity, serverCommand, stepsBefore } from './runner.mjs';
 
 const node = (attributes, children = '') => {
     const all = { text: '', 'resource-id': '', class: 'android.view.View', 'content-desc': '', clickable: 'false', enabled: 'true', password: 'false', selected: 'false', bounds: '[0,0][1080,2400]', ...attributes };
@@ -370,6 +370,22 @@ test('a step that logs in fills the whole form, since a step taken again finds i
 
 test('the chrome plan taps the header\'s own Back on Android, where nativeBack is the system\'s', () => {
     assert.ok(plans.chrome.some((step) => step.only === 'android' && step.nativeTap === 'Back' && step.at));
+});
+
+test('making the activity again counts only when each new one loads a page', async () => {
+    const taken = [];
+    const device = { recreate: (on) => taken.push(on) };
+    const proxy = (...answers) => ({ reports: [], nextReport: async () => answers.shift() });
+    assert.equal(await recreateActivity(device, proxy({ type: 'ready' }, { type: 'ready' })), true);
+    assert.equal(await recreateActivity(device, proxy(null, { type: 'ready' })), false);
+    assert.equal(await recreateActivity(device, proxy({ type: 'ready' }, null)), false);
+    assert.deepEqual(taken, [true, false, true, false, true, false], 'the overlay is always turned off again');
+});
+
+test('the native plan makes the activity again and then reads its screen', () => {
+    const step = plans.native.find((step) => step.recreate);
+    assert.equal(step?.visit, '/dashboard');
+    assert.ok(step.nativeText && step.label);
 });
 
 test('an app\'s server starts with cargo or npm, through a shell on Windows for npm', () => {

@@ -8,6 +8,18 @@ export function serverCommand(devServer, system = process.platform) {
     return windows ? ['cmd.exe', ['/d', '/s', '/c', 'npm run -s dev:server']] : ['npm', ['run', '-s', 'dev:server']];
 }
 
+// Turns the overlay that makes Android build the activity again on, then off. Each new activity's
+// WebView loads a page. False when one of them loaded none, as on a device without the overlay.
+export async function recreateActivity(device, proxy) {
+    let loaded = true;
+    for (const on of [true, false]) {
+        const after = proxy.reports.length;
+        device.recreate(on);
+        if (!await proxy.nextReport(after, 60)) loaded = false;
+    }
+    return loaded;
+}
+
 // These start the app again, which clears its history.
 const starts = (step) => step.restart || step.cold || step.rtl !== undefined;
 
