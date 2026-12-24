@@ -226,6 +226,21 @@ describe("a photo or video by its path, with as: 'path'", () => {
         expect(sent(invoke)).not.toContain('read');
     });
 
+    it('saves it to the photo library under its own name', async () => {
+        const invoke = appOf('0.14.0', () => ({ id: 'ABC/L0/001', name: 'tour.mp4' }));
+
+        expect(await native.gallery.save(video)).toEqual({ id: 'ABC/L0/001', name: 'tour.mp4' });
+        expect(invoke.mock.calls).toEqual([['plugin:lairport-camera|save', { file: { path: video.path, name: 'tour.mp4' } }]]);
+    });
+
+    it('keeps its name off the phone, where there is nothing to save', async () => {
+        const createElement = vi.fn();
+        globals.document = { createElement };
+
+        expect(await native.gallery.save(video)).toEqual({ id: null, name: 'tour.mp4' });
+        expect(createElement).not.toHaveBeenCalled();
+    });
+
     it('needs the app, and says so before the file chooser opens', async () => {
         const createElement = vi.fn();
         globals.document = { createElement };

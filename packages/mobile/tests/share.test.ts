@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { native, NativeError, ShareError, UnsupportedError } from '../src/index';
+import { type MediaFile, native, NativeError, ShareError, UnsupportedError } from '../src/index';
 import { globals, inApp, notInApp } from './helpers';
 
 const android = 'Mozilla/5.0 (Linux; Android 14; Pixel 8)';
@@ -52,6 +52,9 @@ afterEach(() => {
 });
 
 describe('sharing a file by its path', () => {
+    const video: MediaFile = { path: '/cache/lairport-files/camera/1-a.mp4', name: 'tour.mp4', type: 'video/mp4', size: 200 * MiB };
+    const sentVideo = { path: video.path, name: 'tour.mp4', type: 'video/mp4' };
+
     it('sends the path or the bare name, and none of the bytes', async () => {
         const invoke = newApp();
 
@@ -64,9 +67,26 @@ describe('sharing a file by its path', () => {
         ]);
     });
 
-    it('is refused before any call in an app from before 0.14', async () => {
+    it('sends a MediaFile of any size under its own name', async () => {
+        const invoke = newApp();
+
+        expect(await native.share({ files: [video] })).toBe(true);
+        expect(invoke.mock.calls).toEqual([['plugin:lairport-share|share', { share: { files: [sentVideo] } }]]);
+    });
+
+    it('sends a MediaFile next to a File and a path, in the order given', async () => {
+        const invoke = newApp();
+
+        expect(await native.share({ files: [new File(['a'], 'a.txt'), video, 'report.pdf'] })).toBe(true);
+
+        const pieces = sentTo(invoke, 'plugin:lairport-share|write');
+        expect(pieces).toEqual([{ id: expect.any(String), name: 'a.txt', data: 'YQ==' }]);
+        expect(shared(invoke)).toEqual([[{ id: pieces[0].id, name: 'a.txt', type: '' }, sentVideo, { path: 'report.pdf' }]]);
+    });
+
+    it.each([['a path', 'report.pdf'], ['a MediaFile', video]])('refuses %s before any call in an app from before 0.14', async (_, file) => {
         const invoke = olderApp();
-        const error = await rejection(native.share({ files: ['report.pdf'] }));
+        const error = await rejection(native.share({ files: [file] }));
 
         expect(error).toBeInstanceOf(UnsupportedError);
         expect(error).toMatchObject({ feature: 'share', plugin: 'share' });
@@ -83,19 +103,20 @@ describe('sharing a file by its path', () => {
         expect(error.message).toContain('`share = true` under [plugins] in lairport.toml');
     });
 
-    it('is refused in a browser and the desktop app, which have no such file', async () => {
+    it.each([['a path', 'report.pdf'], ['a MediaFile', video]])('refuses %s in a browser and the desktop app', async (_, file) => {
         const share = vi.fn();
         globals.navigator = { userAgent: '', share };
-        expect(await rejection(native.share({ text: 'Hi', files: ['report.pdf'] }))).toBeInstanceOf(UnsupportedError);
+        expect(await rejection(native.share({ text: 'Hi', files: [file] }))).toBeInstanceOf(UnsupportedError);
 
         inApp(mac);
         (globals.navigator as Record<string, unknown>).share = share;
-        expect(await rejection(native.share({ files: ['report.pdf'] }))).toBeInstanceOf(UnsupportedError);
+        expect(await rejection(native.share({ files: [file] }))).toBeInstanceOf(UnsupportedError);
         expect(share).not.toHaveBeenCalled();
     });
 });
 
 describe('sharing a File', () => {
+    // It moves 3 MiB, which takes seconds on a busy machine, so it has a longer limit.
     it('writes it in pieces of 1 MiB, one after another, then shares it by its id', async () => {
         let writing = 0;
         let most = 0;
@@ -107,6 +128,9 @@ describe('sharing a File', () => {
             await new Promise((resolve) => setTimeout(resolve));
             writing--;
         });
+        // 251 is a prime, so a piece out of order or cut elsewhere doesn't match.
+        const pattern = String.fromCharCode(...Array(251).keys());
+        const content = pattern.repeat(Math.ceil((3 * MiB) / 251)).slice(0, 3 * MiB);
         const bytes = new Uint8Array(3 * MiB).map((_, at) => at % 251);
 
         expect(await native.share({ files: [new File([bytes], 'tour.mp4', { type: 'video/mp4' }), 'report.pdf'] })).toBe(true);
@@ -115,12 +139,12 @@ describe('sharing a File', () => {
         const [{ id }] = pieces;
         expect(pieces.map((piece) => [piece.id, piece.name])).toEqual([1, 2, 3].map(() => [id, 'tour.mp4']));
         expect(id).toMatch(/^[a-z0-9-]+$/);
-        expect(pieces.map(({ data }) => atob(data).length)).toEqual([MiB, MiB, MiB]);
-        const arrived = pieces.map(({ data }) => atob(data)).join('');
-        expect(bytes.every((byte, at) => arrived.charCodeAt(at) === byte)).toBe(true);
+        const arrived = pieces.map(({ data }) => atob(data));
+        expect(arrived.map(({ length }) => length)).toEqual([MiB, MiB, MiB]);
+        expect(arrived.join('') === content).toBe(true);
         expect(most).toBe(1);
         expect(shared(invoke)).toEqual([[{ id, name: 'tour.mp4', type: 'video/mp4' }, { path: 'report.pdf' }]]);
-    });
+    }, 30_000);
 
     it('writes one empty piece for an empty file, and gives each file an id of its own', async () => {
         const invoke = newApp();

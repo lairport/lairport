@@ -129,13 +129,14 @@ export interface ShareData {
     text?: string;
     url?: string;
     /**
-     * Files to share: a `File`, such as a photo from `native.camera`, or a file on the phone, by its
-     * path or its bare name from `native.files.download`. The page never reads a file it shares by
-     * path, so its size doesn't matter, while the `File`s of one call may hold 100 MB together. On a
-     * phone, needs `share = true` under [plugins]. A path throws an `UnsupportedError` in a browser,
+     * Files to share: a `File`, such as a photo from `native.camera`, or a file on the phone. That is
+     * the `MediaFile` that `as: 'path'` gave, which the other app sees under its `name`, or a path or
+     * bare name from `native.files.download`. The page never reads a file on the phone, so its size
+     * doesn't matter, while the `File`s of one call may hold 100 MB together. On a phone, needs
+     * `share = true` under [plugins]. A file on the phone throws an `UnsupportedError` in a browser,
      * in the desktop app, and in an app from before 0.14.
      */
-    files?: (File | string)[];
+    files?: (File | MediaFile | string)[];
 }
 
 /**
@@ -629,13 +630,22 @@ async function writeShared(file: File): Promise<Record<string, string>> {
     return { id, name: file.name, type: file.type };
 }
 
+/** Whether the file is on the phone, where the app reads it by its path and the page never does. */
+function isOnPhone(file: File | MediaFile | string): file is MediaFile | string {
+    return typeof file === 'string' || 'path' in file;
+}
+
 /** The files as the share plugin takes them, each as `send` gives a `File`. */
-async function sharedFiles(files: (File | string)[], send: (file: File) => Promise<Record<string, string>>) {
+async function sharedFiles(files: (File | MediaFile | string)[], send: (file: File) => Promise<Record<string, string>>) {
     const shared = [];
 
     // One after another, so only one piece is in memory at a time.
     for (const file of files) {
-        shared.push(typeof file === 'string' ? { path: file } : await send(file));
+        if (typeof file === 'string') {
+            shared.push({ path: file });
+        } else {
+            shared.push(isOnPhone(file) ? { path: file.path, name: file.name, type: file.type } : await send(file));
+        }
     }
 
     return shared;
@@ -647,7 +657,7 @@ async function sharedFiles(files: (File | string)[], send: (file: File) => Promi
  */
 async function shareOnPhone(data: ShareData): Promise<boolean | undefined> {
     const given = data.files ?? [];
-    const size = given.reduce((total, file) => total + (typeof file === 'string' ? 0 : file.size), 0);
+    const size = given.reduce((total, file) => total + (isOnPhone(file) ? 0 : file.size), 0);
 
     if (size > MOST_SHARED) {
         throw new ShareError(
@@ -656,7 +666,7 @@ async function shareOnPhone(data: ShareData): Promise<boolean | undefined> {
         );
     }
 
-    if (given.some((file) => typeof file === 'string') && !appDetails()?.lairport) {
+    if (given.some(isOnPhone) && !appDetails()?.lairport) {
         throw new UnsupportedError(
             'This app is too old to share a file by its path. Pass a `File`, or run `lairport upgrade`, and release a new build.',
             'share',
@@ -4583,9 +4593,12 @@ export interface FailedFile {
     message: string;
 }
 
-/** A photo or video on the phone, which `as: 'path'` gives in place of a `File`. */
+/**
+ * A photo or video on the phone, which `as: 'path'` gives in place of a `File`. Pass it whole to
+ * `native.share` or `native.gallery.save`, which keep its `name`.
+ */
 export interface MediaFile {
-    /** Where it is, to pass to `native.files.upload` or `native.gallery.save`. It lasts until the app next starts. */
+    /** Where it is, to pass to `native.files.upload`. It lasts until the app next starts, and its last part isn't the `name`. */
     path: string;
     /** Its name, such as `tour.mp4`. */
     name: string;
@@ -4939,18 +4952,19 @@ const gallery = {
 
     /**
      * Saves a photo or video to the photo library, in an album named after the app on Android.
-     * Takes a `File` or `Blob`, such as one from `native.camera` or a canvas, or the `path` of
-     * a file in the app's own folders, such as one `native.files.download` or `as: 'path'` gave.
+     * Takes a `File` or `Blob`, such as one from `native.camera` or a canvas, the `MediaFile` that
+     * `as: 'path'` gave, which keeps its `name`, or the path of a file in the app's own folders,
+     * such as one from `native.files.download`.
      * Resolves where it went. When your user doesn't allow the photo library, it throws a
      * `CameraError` with the code `permissionDenied`, and an app from before 0.14 gives `null`.
      * Anything but a photo or video is refused.
      */
-    async save(file: Blob | string): Promise<SavedToGallery | null> {
-        const name = typeof file === 'string' ? baseName(file) : file instanceof File ? file.name : '';
+    async save(file: Blob | MediaFile | string): Promise<SavedToGallery | null> {
+        const name = typeof file === 'string' ? baseName(file) : 'name' in file ? file.name : '';
 
         if (!phone()) {
-            // A path is a file the desktop app already saved to Downloads.
-            if (typeof file === 'string' || typeof document === 'undefined') {
+            // Only a Blob has bytes to download. A path is a file the desktop app already saved to Downloads.
+            if (!(file instanceof Blob) || typeof document === 'undefined') {
                 return { id: null, name };
             }
 
@@ -4961,14 +4975,17 @@ const gallery = {
             return { id: null, name: named };
         }
 
-        const saved =
-            typeof file === 'string'
-                ? await callCamera<SavedToGallery | null>('plugin:camera|save', { file: { path: file } })
-                : await callCamera<SavedToGallery | null>('plugin:camera|save', {
-                      file: { name, type: file.type, data: await base64(file) },
-                  });
+        let sent: Record<string, string>;
 
-        return saved ?? null;
+        if (typeof file === 'string') {
+            sent = { path: file };
+        } else if (file instanceof Blob) {
+            sent = { name, type: file.type, data: await base64(file) };
+        } else {
+            sent = { path: file.path, name };
+        }
+
+        return (await callCamera<SavedToGallery | null>('plugin:camera|save', { file: sent })) ?? null;
     },
 };
 
@@ -8416,7 +8433,7 @@ export const native = {
             if (shared !== undefined) {
                 return shared;
             }
-        } else if (data.files?.some((file) => typeof file === 'string')) {
+        } else if (data.files?.some(isOnPhone)) {
             throw new UnsupportedError('Sharing a file by its path needs the app on a phone. Pass a `File` here.', 'share', 'share');
         }
 
