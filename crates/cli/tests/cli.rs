@@ -8324,6 +8324,242 @@ fn init_starter_kit_goes_on_a_new_app_only() {
     assert!(!existing.path().join("src/routes/web.rs").exists());
 }
 
+/// Commits every file of the app, as a developer does before `init --force`.
+fn commit_all(root: &Path) {
+    for args in [&["init", "-q"][..], &["add", "-A"], &["commit", "-qm", "All"]] {
+        let git = std::process::Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"])
+            .args(["-c", "core.autocrlf=false"])
+            .args(args)
+            .current_dir(root)
+            .output()
+            .unwrap();
+        assert!(git.status.success(), "{}", String::from_utf8_lossy(&git.stderr));
+    }
+}
+
+/// `lairport init` without questions.
+fn init_with(root: &Path, more: &[&str]) -> assert_cmd::assert::Assert {
+    cli(root).args(["init", "--yes", "--no-install"]).args(more).assert()
+}
+
+#[test]
+fn init_keeps_an_existing_shared_crate() {
+    let app = laravel_app();
+    let root = app.path();
+    std::fs::create_dir_all(root.join("crates/shared/src")).unwrap();
+    std::fs::write(root.join("crates/shared/Cargo.toml"), "[package]\nname = \"acme-shared\"\nversion = \"1.0.0\"\n")
+        .unwrap();
+    std::fs::write(root.join("crates/shared/src/lib.rs"), "pub fn total() -> u32 { 42 }\n").unwrap();
+    let before = snapshot(root, &["crates"]);
+
+    init_with(root, &["--dry-run"])
+        .success()
+        .stderr(predicate::str::contains("keep crates/shared, which is already in this project"))
+        .stderr(predicate::str::contains("create crates/shared").not());
+    init_with(root, &[])
+        .success()
+        .stderr(predicate::str::contains("Created lairport.toml and apps/native."))
+        .stderr(predicate::str::contains("`crates/shared` is already in this project. Lairport keeps it."));
+    assert!(snapshot(root, &["crates"]) == before);
+    assert!(std::fs::read_to_string(root.join("Cargo.toml")).unwrap().contains("\"crates/shared\""));
+
+    init_with(root, &["--force"]).success();
+    assert!(snapshot(root, &["crates"]) == before, "--force keeps it too");
+}
+
+#[test]
+fn init_force_refuses_uncommitted_files() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let lib = root.join("apps/native/src/lib.rs");
+    let mine = std::fs::read_to_string(&lib).unwrap() + "// Mine.\n";
+    let settings = std::fs::read_to_string(root.join("lairport.toml")).unwrap() + "\n[header]\n";
+
+    commit_all(root);
+    std::fs::write(&lib, &mine).unwrap();
+    std::fs::write(root.join("lairport.toml"), &settings).unwrap();
+    let before = snapshot(root, &["apps", "crates", "lairport.toml", "Cargo.toml", "package.json"]);
+    init_with(root, &["--force"])
+        .code(1)
+        .stderr(predicate::str::contains("init::uncommitted_changes"))
+        .stderr(predicate::str::contains("apps/native/src/lib.rs, lairport.toml"))
+        .stderr(predicate::str::contains("commit these files or move them somewhere else"));
+    assert!(snapshot(root, &["apps", "crates", "lairport.toml", "Cargo.toml", "package.json"]) == before);
+
+    // The dry run says which files it would replace, and nothing of a file that stays the same.
+    init_with(root, &["--force", "--dry-run"])
+        .success()
+        .stderr(predicate::str::contains("replace apps/native/src/lib.rs"))
+        .stderr(predicate::str::contains("replace lairport.toml"))
+        .stderr(predicate::str::contains("apps/native/src/main.rs").not());
+
+    commit_all(root);
+    init_with(root, &["--force"])
+        .success()
+        .stderr(predicate::str::contains("Replaced apps/native/Cargo.toml, apps/native/src/lib.rs, lairport.toml."));
+    assert!(!std::fs::read_to_string(&lib).unwrap().contains("// Mine."));
+
+    // A file that Git ignores can't be brought back either.
+    std::fs::write(root.join(".gitignore"), "lib.rs\n").unwrap();
+    std::process::Command::new("git").args(["rm", "-q", "--cached"]).arg(&lib).current_dir(root).status().unwrap();
+    commit_all(root);
+    std::fs::write(&lib, &mine).unwrap();
+    init_with(root, &["--force"]).code(1).stderr(predicate::str::contains("init::uncommitted_changes"));
+    assert_eq!(std::fs::read_to_string(&lib).unwrap(), mine);
+}
+
+#[test]
+fn init_force_keeps_the_name_id_and_url() {
+    let app = laravel_app();
+    let root = app.path();
+    init_with(root, &["--name", "Field Notes", "--id", "com.acme.notes", "--url", "https://notes.acme.com"]).success();
+    init_with(root, &["--force"]).success();
+    let settings = std::fs::read_to_string(root.join("lairport.toml")).unwrap();
+    for line in ["name = \"Field Notes\"", "id = \"com.acme.notes\"", "url = \"https://notes.acme.com\""] {
+        assert!(settings.contains(line), "{line}: {settings}");
+    }
+    init_with(root, &["--force", "--name", "Notes"]).success();
+    let settings = std::fs::read_to_string(root.join("lairport.toml")).unwrap();
+    assert!(settings.contains("name = \"Notes\"") && settings.contains("id = \"com.acme.notes\""), "{settings}");
+}
+
+#[test]
+fn init_finishes_a_partial_run() {
+    let app = laravel_app();
+    let root = app.path();
+    std::fs::write(root.join("src/app.rs"), SKELETON_APP).unwrap();
+    let cargo = std::fs::read_to_string(root.join("Cargo.toml")).unwrap();
+    init(root);
+    init_with(root, &[])
+        .code(1)
+        .stderr(predicate::str::contains("init::already_initialized"))
+        .stderr(predicate::str::contains("run `lairport sync`"));
+
+    let whole = snapshot(root, &["Cargo.toml", "src", "package.json"]);
+    let lib = root.join("apps/native/src/lib.rs");
+    let mine = std::fs::read_to_string(&lib).unwrap() + "// Mine.\n";
+    std::fs::write(&lib, &mine).unwrap();
+    std::fs::write(root.join("Cargo.toml"), cargo).unwrap();
+    for file in ["lairport.toml", "apps/native/src/main.rs", "crates/shared/Cargo.toml"] {
+        std::fs::remove_file(root.join(file)).unwrap();
+    }
+
+    init_with(root, &["--id", "com.acme.app", "--url", "https://acme.com"])
+        .success()
+        .stderr(predicate::str::contains("Lairport added only what was missing."));
+    assert_eq!(std::fs::read_to_string(&lib).unwrap(), mine);
+    assert!(root.join("apps/native/src/main.rs").exists() && root.join("crates/shared/Cargo.toml").exists());
+    assert!(snapshot(root, &["Cargo.toml", "src", "package.json"]) == whole);
+    cli(root).args(["sync", "--check"]).assert().success();
+
+    // A kit's files are the app's own only once they differ from the kit's.
+    let app = laravel_app();
+    let root = app.path();
+    std::fs::write(root.join("src/app.rs"), SKELETON_APP).unwrap();
+    commit_all(root);
+    init_with(root, &["--starter-kit=native"]).success();
+    let settings = std::fs::read(root.join("lairport.toml")).unwrap();
+    std::fs::remove_file(root.join("lairport.toml")).unwrap();
+    std::fs::remove_file(root.join("resources/js/pages/auth/Login.tsx")).unwrap();
+    init_with(root, &["--starter-kit=native"]).success();
+    assert!(root.join("resources/js/pages/auth/Login.tsx").exists());
+    assert!(std::fs::read(root.join("lairport.toml")).unwrap() == settings);
+
+    // Another tool's apps/native is not a partial run.
+    let app = laravel_app();
+    std::fs::create_dir_all(app.path().join("apps/native")).unwrap();
+    std::fs::write(app.path().join("apps/native/package.json"), "{}").unwrap();
+    init_with(app.path(), &[])
+        .code(1)
+        .stderr(predicate::str::contains("init::already_initialized"))
+        .stderr(predicate::str::contains("move apps/native to another folder"));
+    assert!(!app.path().join("lairport.toml").exists());
+}
+
+#[test]
+fn init_with_a_bad_package_json_writes_nothing() {
+    for kit in [None, Some("--starter-kit=hybrid")] {
+        // The second isn't UTF-8, and is no missing file.
+        for (package, code) in [
+            (&b"{ \"private\": true, }"[..], "init::invalid_package_json"),
+            (b"{ \"\xE9\": 1 }", "project::cannot_read"),
+        ] {
+            let app = laravel_app();
+            let root = app.path();
+            std::fs::write(root.join("package.json"), package).unwrap();
+            let before = snapshot(root, &["."]);
+            cli(root)
+                .args(["init", "--yes", "--no-install"])
+                .args(kit)
+                .assert()
+                .code(1)
+                .stderr(predicate::str::contains(code));
+            assert!(snapshot(root, &["."]) == before, "{kit:?} {code}");
+        }
+    }
+}
+
+#[test]
+fn init_starter_kit_refuses_an_app_with_its_own_models() {
+    let app = laravel_app();
+    let root = app.path();
+    let write = |path: &str, text: &str| {
+        std::fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+        std::fs::write(root.join(path), text).unwrap();
+    };
+    let kit = ["--starter-kit=hybrid"];
+    // A new `laravel new --rust` app.
+    let web = "pub fn routes(route: &mut Router) {\n    route.get(\"/\", welcome::show);\n}\n";
+    write("src/routes/web.rs", web);
+    write("src/models/mod.rs", "mod user;\n");
+    write("src/models/user.rs", "pub struct User;\n");
+    write("src/http/handlers/mod.rs", "pub mod welcome;\n");
+    write("src/http/handlers/welcome.rs", "");
+    commit_all(root);
+    init_with(root, &[&kit[..], &["--dry-run"]].concat())
+        .success()
+        .stderr(predicate::str::contains("replace src/routes/web.rs"))
+        .stderr(predicate::str::contains("create resources/js/pages/auth/Login.tsx"));
+
+    for (path, text) in [
+        ("src/models/post.rs", "pub struct Post;\n"),
+        ("src/http/handlers/posts.rs", ""),
+        ("src/routes/web.rs", "route.get(\"/\", welcome::show);\nroute.get(\"/posts\", async || \"Posts\");\n"),
+    ] {
+        write(path, text);
+        commit_all(root);
+        let before = snapshot(root, &["."]);
+        init_with(root, &kit)
+            .code(1)
+            .stderr(predicate::str::contains("init::not_a_new_app"))
+            .stderr(predicate::str::contains(format!("code of its own in {path}")));
+        assert!(snapshot(root, &["."]) == before);
+        match path {
+            "src/routes/web.rs" => write(path, web),
+            _ => std::fs::remove_file(root.join(path)).unwrap(),
+        }
+        commit_all(root);
+    }
+
+    // A change in a file the kit replaces, on an app that is otherwise new.
+    write("src/models/user.rs", "pub struct User { pub team: String }\n");
+    init_with(root, &kit)
+        .code(1)
+        .stderr(predicate::str::contains("init::uncommitted_changes"))
+        .stderr(predicate::str::contains("src/models/user.rs"));
+    assert!(!root.join("lairport.toml").exists());
+
+    // With --force, it goes on any app whose work is committed, and names what it replaced.
+    write("src/models/post.rs", "pub struct Post;\n");
+    commit_all(root);
+    init_with(root, &[&kit[..], &["--force"]].concat())
+        .success()
+        .stderr(predicate::str::contains("Replaced ").and(predicate::str::contains("src/models/user.rs")));
+    assert!(root.join("src/models/post.rs").exists());
+}
+
 #[test]
 fn completions_json_holds_the_script() {
     let app = tempfile::tempdir().unwrap();

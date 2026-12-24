@@ -79,7 +79,8 @@ pub enum Command {
     ///
     /// Writes lairport.toml, the Tauri v2 shell in apps/native, and the crates/shared crate, and adds
     /// both crates to the Cargo workspace. Prompts for the app's name, ID, and URL in a terminal;
-    /// pass --yes to accept the defaults.
+    /// pass --yes to accept the defaults. Keeps a crates/shared you already have. When a run stops
+    /// halfway, run it again to add what is missing.
     Init(InitArgs),
 
     /// Add optional features to the app.
@@ -705,7 +706,12 @@ pub struct InitArgs {
     #[arg(long, short)]
     pub yes: bool,
 
-    /// Overwrite lairport.toml, apps/native, and crates/shared if they exist.
+    /// Replace lairport.toml and the starter files in apps/native if they exist.
+    ///
+    /// Keeps the app's name, ID, and URL, and never writes in a crates/shared you have. In a
+    /// terminal, init lists the files and asks first, unless you pass --yes. It stops when one of
+    /// them has changes you haven't committed to Git. With --starter-kit, the kit also goes on an
+    /// app that isn't new, and replaces the files they share.
     #[arg(long)]
     pub force: bool,
 

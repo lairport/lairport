@@ -1,10 +1,11 @@
 //! `lairport init`: adds `lairport.toml`, `apps/native`, and `crates/shared` to a Laravel
 //! Rust app and joins them into its Cargo workspace.
 
+use std::io::ErrorKind;
 use std::path::Path;
 
 use lairport_config::{Config, FILE_NAME};
-use miette::{Result, miette};
+use miette::{Report, Result, miette};
 use toml_edit::{Array, DocumentMut, Item, Table, value};
 
 use crate::InitArgs;
@@ -23,14 +24,19 @@ const ICON_PATH: &str = lairport_config::DEFAULT_ICON;
 const WORKFLOW: &str = include_str!("../../templates/workflow.yml");
 const WORKFLOW_PATH: &str = ".github/workflows/lairport.yml";
 
+/// The two crates' manifests, which tell a crate from a folder of the same name.
+const NATIVE_MANIFEST: &str = "apps/native/Cargo.toml";
+const SHARED_MANIFEST: &str = "crates/shared/Cargo.toml";
+
 /// The starter files, relative to the project root.
 const TEMPLATES: &[(&str, &[u8])] = &[
-    ("apps/native/Cargo.toml", include_bytes!("../../templates/native/Cargo.toml.stub")),
+    (NATIVE_MANIFEST, include_bytes!("../../templates/native/Cargo.toml.stub")),
     ("apps/native/src/main.rs", include_bytes!("../../templates/native/src/main.rs")),
     ("apps/native/src/lib.rs", include_bytes!("../../templates/native/src/lib.rs")),
     ("apps/native/.gitignore", include_bytes!("../../templates/native/gitignore.txt")),
-    ("crates/shared/Cargo.toml", include_bytes!("../../templates/shared/Cargo.toml.stub")),
+    // The manifest after the code, because init never writes in a crate that has one.
     ("crates/shared/src/lib.rs", include_bytes!("../../templates/shared/src/lib.rs")),
+    (SHARED_MANIFEST, include_bytes!("../../templates/shared/Cargo.toml.stub")),
 ];
 
 /// The Laravel Rust package, its provider, and the shared prop that tells pages they run in the app.
@@ -101,15 +107,25 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
         ));
     }
 
-    let existing: Vec<&str> =
-        [FILE_NAME, NATIVE_DIR, SHARED_DIR].into_iter().filter(|path| project.path(path).exists()).collect();
-    if !existing.is_empty() && !args.force {
-        return Err(miette!(
-            code = "init::already_initialized",
-            help = "run `lairport sync` to regenerate the native files, or pass --force to overwrite the starter files",
-            "this project already has {}",
-            existing.join(", ")
-        ));
+    // `lairport.toml` is written last, so with it the app is set up. `apps/native` alone is what an
+    // interrupted run left, and this one adds the rest.
+    let had_settings = project.path(FILE_NAME).exists();
+    let had_native = project.path(NATIVE_DIR).exists();
+    if !args.force {
+        if had_settings {
+            return Err(miette!(
+                code = "init::already_initialized",
+                help = "run `lairport sync` to regenerate the native files, or pass --force to replace lairport.toml and the starter files in apps/native",
+                "this project already has {FILE_NAME}"
+            ));
+        }
+        if had_native && !project.path(NATIVE_MANIFEST).exists() {
+            return Err(miette!(
+                code = "init::already_initialized",
+                help = format!("move {NATIVE_DIR} to another folder, or pass --force to add the starter files to it"),
+                "this project already has an {NATIVE_DIR} folder, which isn't a Lairport app: it has no Cargo.toml"
+            ));
+        }
     }
 
     // Before the prompts and the first write, as --force would replace a newer CLI's files.
@@ -118,12 +134,9 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
     }
 
     if let Some(kit) = args.starter_kit {
-        kit.check(&project)?;
+        kit.check(&project, args.force)?;
     }
-    let (answers, mut features, starter_kit) = ask(&project, &args).map_err(|error| match ui::cancelled(&error) {
-        true => miette!(code = "cli::cancelled", "Cancelled. Nothing was written."),
-        false => error,
-    })?;
+    let (answers, mut features, starter_kit) = ask(&project, &args).map_err(nothing_written)?;
     paid::check_plan(&install::paid_plugins(&features)).map_err(|error| match paid::is_not_in_plan(&error) {
         true => miette!(
             code = "paid::not_in_plan",
@@ -156,38 +169,57 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
         }
     };
     let (app_path, inertia_path) = (project.server_path(APP_PATH), project.server_path(INERTIA_PATH));
-    // The kit's own files go first, so the steps below see its package.json and middleware.
-    if let Some(kit) = starter_kit {
-        if !features.contains(&Feature::Tabs) {
-            features.insert(0, Feature::Tabs);
-        }
-        if !args.dry_run {
-            let written = kit.write(&project)?;
-            ui::success(format!(
-                "Added the {} starter kit's {written} files: login, registration, settings, and a layout for the web and the app.",
-                kit.name()
-            ));
-        }
+    if starter_kit.is_some() && !features.contains(&Feature::Tabs) {
+        features.insert(0, Feature::Tabs);
     }
 
-    let mut writes: Vec<(String, Vec<u8>)> = vec![(FILE_NAME.into(), answers.render().into_bytes())];
-    writes.extend(TEMPLATES.iter().map(|(path, contents)| ((*path).to_owned(), contents.to_vec())));
-    writes.extend(skill::files().into_iter().map(|(path, contents)| (path, contents.to_vec())));
+    // The files init owns. Everything is worked out here, before the first write, so a problem in one
+    // of the app's files leaves the app as it was.
+    let had_shared = project.path(SHARED_MANIFEST).exists();
+    let mut files: Vec<(String, Vec<u8>)> = Vec::new();
+    for (path, contents) in TEMPLATES {
+        let missing = !project.path(path).exists();
+        let wanted = if path.starts_with(SHARED_DIR) { missing && !had_shared } else { missing || args.force };
+        if wanted {
+            files.push(((*path).to_owned(), contents.to_vec()));
+        }
+    }
+    let kit_files = starter_kit.map(StarterKit::contents).unwrap_or_default();
+    files.extend(kit_files.iter().map(|(path, contents)| (path.clone(), contents.to_vec())));
     if !project.path(ICON_PATH).exists() {
-        writes.push((ICON_PATH.into(), ICON.to_vec()));
+        files.push((ICON_PATH.into(), ICON.to_vec()));
     }
     // Only for an app that already runs GitHub Actions, as a new Laravel Rust app does.
     if project.path(".github/workflows").is_dir() && !project.path(WORKFLOW_PATH).exists() {
         let workflow = WORKFLOW.replace("{{CLI_VERSION}}", env!("CARGO_PKG_VERSION"));
-        writes.push((WORKFLOW_PATH.into(), workflow.into_bytes()));
+        files.push((WORKFLOW_PATH.into(), workflow.into_bytes()));
     }
+    // Last, because it says that the app is set up.
+    files.push((FILE_NAME.into(), answers.render().into_bytes()));
+    files.retain(|(path, contents)| std::fs::read(project.path(path)).ok().as_ref() != Some(contents));
+    let replaced: Vec<String> =
+        files.iter().map(|(path, _)| path).filter(|path| project.path(path).exists()).cloned().collect();
+    // Not the developer's own: `sync` replaces them with this version's.
+    let skills: Vec<(String, Vec<u8>)> =
+        skill::files().into_iter().map(|(path, contents)| (path, contents.to_vec())).collect();
+
     // The device API adapter and the Tauri CLI arrive with the project's own `npm install`,
     // like the rest of its tooling. An app without a package.json, such as one that builds its
     // pages without Vite, gets one to hold them.
-    let package = std::fs::read_to_string(project.path("package.json")).ok();
-    let new_package = match &package {
-        Some(text) => tauri::add_to_package_json(text)?,
-        None => tauri::add_to_package_json("{\n  \"private\": true\n}\n")?,
+    let package_path = project.path("package.json");
+    let package = match std::fs::read_to_string(&package_path) {
+        Ok(text) => Some(text),
+        Err(error) if error.kind() == ErrorKind::NotFound => None,
+        Err(error) => return Err(cannot_read(&package_path)(error)),
+    };
+    let text = package.as_deref().unwrap_or("{\n  \"private\": true\n}\n");
+    let with_kit = match starter_kit {
+        Some(kit) => tauri::add_packages(text, kit.packages())?.map(|(updated, _)| updated),
+        None => None,
+    };
+    let new_package = match tauri::add_to_package_json(with_kit.as_deref().unwrap_or(text))? {
+        Some((updated, added)) => Some((updated, added.join(" and "))),
+        None => with_kit.map(|updated| (updated, "the starter kit's packages".to_owned())),
     };
     let manager = PackageManager::detect(&project.root);
     // The Laravel package: its provider in src/app.rs and the `native` prop on every page. The same
@@ -201,9 +233,30 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
     });
     let view = std::fs::read_to_string(project.path(VIEW_PATH)).unwrap_or_default();
     let new_view = starter_kit.and_then(|_| starter_kit::fit_view(&view));
-    let inertia_rs = std::fs::read_to_string(project.path(&inertia_path)).unwrap_or_default();
+    let inertia_rs = match kit_files.get(&inertia_path) {
+        Some(contents) => String::from_utf8_lossy(contents).into_owned(),
+        None => std::fs::read_to_string(project.path(&inertia_path)).unwrap_or_default(),
+    };
     let new_inertia_rs = share_native_prop(&inertia_rs);
-    let added = new_package.as_ref().map(|(_, added)| added.join(" and ")).unwrap_or_default();
+    let added = new_package.as_ref().map(|(_, added)| added.as_str()).unwrap_or_default();
+
+    if !args.dry_run {
+        refuse_to_lose_work(&project, &replaced, args.force)?;
+        if args.force && !args.yes && ui::interactive() && !replaced.is_empty() {
+            ui::warn("--force replaces these files:");
+            for path in &replaced {
+                ui::err_line(format_args!("  {path}"));
+            }
+            let replace = ui::answer(cliclack::confirm("Replace them?").initial_value(false).interact());
+            if !replace.map_err(nothing_written)? {
+                ui::info("Stopped. Nothing was written.");
+                return Ok(0);
+            }
+        }
+    }
+    if ui::interactive() && !args.yes {
+        ui::answer(cliclack::outro("Writing your iOS, Android, and desktop apps"))?;
+    }
 
     if args.dry_run {
         let mut steps = Vec::new();
@@ -211,11 +264,15 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
             steps.push(format!(
                 "add the {} starter kit: {} files, and its packages in package.json",
                 kit.name(),
-                kit.paths().len()
+                kit_files.len()
             ));
         }
-        for (path, _) in &writes {
-            steps.push(format!("create {path}"));
+        for (path, _) in &files {
+            let verb = if replaced.contains(path) { "replace" } else { "create" };
+            steps.push(format!("{verb} {path}"));
+        }
+        if had_shared {
+            steps.push(format!("keep {SHARED_DIR}, which is already in this project"));
         }
         if new_cargo != cargo {
             if parent_ws.is_some() {
@@ -262,6 +319,7 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
             steps.push("update AGENTS.md: list the building-native-apps and releasing-to-the-stores skills".to_owned());
         }
         let config = Config::parse(&answers.render(), FILE_NAME)?;
+        steps.extend(skills.iter().map(|(path, _)| format!("generate {path}")));
         for file in config.generated_files(&[]) {
             steps.push(format!("generate {NATIVE_DIR}/{}", file.path));
         }
@@ -275,15 +333,19 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
         return Ok(0);
     }
 
-    for (path, contents) in &writes {
+    let write = |(path, contents): &(String, Vec<u8>)| -> Result<()> {
         let full = project.path(path);
         if let Some(parent) = full.parent() {
             std::fs::create_dir_all(parent).map_err(cannot_write(parent))?;
         }
         write_atomic(&full, contents)
-            .map_err(|error| miette!(code = "init::cannot_write", "cannot write {path}: {error}"))?;
-    }
-    ui::data("files", writes.iter().map(|(path, _)| path).collect::<Vec<_>>());
+            .map_err(|error| miette!(code = "init::cannot_write", "cannot write {path}: {error}"))
+    };
+    let (settings, others) = match files.split_last() {
+        Some((last, others)) if last.0 == FILE_NAME => (Some(last), others),
+        _ => (None, &files[..]),
+    };
+    others.iter().chain(&skills).try_for_each(write)?;
     if new_cargo != cargo {
         project.write("Cargo.toml", &new_cargo)?;
     }
@@ -312,12 +374,38 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
     if let Some((new_package, _)) = &new_package {
         project.write("package.json", new_package)?;
     }
+    settings.map_or(Ok(()), write)?;
+    ui::data("files", files.iter().chain(&skills).map(|(path, _)| path).collect::<Vec<_>>());
+    ui::data("replaced", &replaced);
 
     let config = project.config()?;
     let plan = sync::plan(&project, &config, None)?;
     sync::write(&plan)?;
 
-    ui::success(format!("Created {FILE_NAME}, {NATIVE_DIR}, and {SHARED_DIR}."));
+    if let Some(kit) = starter_kit {
+        ui::success(format!(
+            "Added the {} starter kit's {} files: login, registration, settings, and a layout for the web and the app.",
+            kit.name(),
+            kit_files.len()
+        ));
+    }
+    let created = [(FILE_NAME, had_settings), (NATIVE_DIR, had_native), (SHARED_DIR, had_shared)];
+    let created: Vec<&str> = created.into_iter().filter(|(_, had)| !had).map(|(path, _)| path).collect();
+    match created[..] {
+        [] => {}
+        [one] => ui::success(format!("Created {one}.")),
+        [one, two] => ui::success(format!("Created {one} and {two}.")),
+        _ => ui::success(format!("Created {}, {}, and {}.", created[0], created[1], created[2])),
+    }
+    if !replaced.is_empty() {
+        ui::info(format!("Replaced {}.", replaced.join(", ")));
+    }
+    if had_native && !args.force {
+        ui::info(format!("`{NATIVE_DIR}` is already in this project. Lairport added only what was missing."));
+    }
+    if had_shared {
+        ui::info(format!("`{SHARED_DIR}` is already in this project. Lairport keeps it."));
+    }
     if new_cargo != cargo {
         let msg = if let Some((ws_path, _)) = &parent_ws {
             format!("Added {NATIVE_DIR} and {SHARED_DIR} to {}, and {PACKAGE} to Cargo.toml.", ws_path.display())
@@ -372,6 +460,24 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
         }
         None => {}
     }
+    if local_url(&config.server.url) {
+        ui::warn(format!(
+            "server.url is {}, which your users' phones can't reach. `lairport dev` uses this machine either way. \
+             Before a store build, set your production URL with `lairport profiles set production --url \
+             https://acme.com`. A build with `--profile development` picks its server on the phone instead.",
+            config.server.url
+        ));
+    }
+
+    // The updater needs the Tauri CLI, which arrives with the packages. The rest goes first, so
+    // Ctrl+C while they install leaves nothing out of lairport.toml.
+    let updater = |feature: &&Feature| **feature == Feature::Updater;
+    for feature in features.iter().filter(|feature| !updater(feature)) {
+        install::add(&project, *feature)?;
+    }
+    if let Some(kit) = starter_kit {
+        kit.configure(&project)?;
+    }
     let mut install_failed = false;
     match &new_package {
         Some(_) if args.no_install => {
@@ -389,20 +495,8 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
         }
         None => {}
     }
-    if local_url(&config.server.url) {
-        ui::warn(format!(
-            "server.url is {}, which your users' phones can't reach. `lairport dev` uses this machine either way. \
-             Before a store build, set your production URL with `lairport profiles set production --url \
-             https://acme.com`. A build with `--profile development` picks its server on the phone instead.",
-            config.server.url
-        ));
-    }
-
-    for feature in &features {
+    for feature in features.iter().filter(updater) {
         install::add(&project, *feature)?;
-    }
-    if let Some(kit) = starter_kit {
-        kit.configure(&project)?;
     }
     upgrade::repair_lock(&project);
 
@@ -471,27 +565,61 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
     Ok(0)
 }
 
+/// A prompt that was cancelled before the first write says so.
+fn nothing_written(error: Report) -> Report {
+    match ui::cancelled(&error) {
+        true => miette!(code = "cli::cancelled", "Cancelled. Nothing was written."),
+        false => error,
+    }
+}
+
+/// Stops before init replaces files with work the developer hasn't committed. A starter kit
+/// replaces the files of a new app, which Git may not track yet, so only `force` counts those.
+fn refuse_to_lose_work(project: &Project, replaced: &[String], force: bool) -> Result<()> {
+    // Without a commit there is nothing to compare with.
+    let Some(mut work) = project.uncommitted(replaced) else { return Ok(()) };
+    if force {
+        work.changed.append(&mut work.untracked);
+    }
+    if work.changed.is_empty() {
+        return Ok(());
+    }
+    Err(miette!(
+        code = "init::uncommitted_changes",
+        help = "nothing was written; commit these files or move them somewhere else, then run this command again",
+        "init would replace uncommitted work in {}",
+        work.changed.join(", ")
+    ))
+}
+
 /// What to ask a coding agent, whose `building-native-apps` skill knows how to review the app.
 const REVIEW_PROMPT: &str = "Review this app for native features with the building-native-apps skill";
 
-/// The answers from flags, then prompts in a terminal, then defaults from `.env` and `Cargo.toml`,
-/// the features to add, and the starter kit, if any.
+/// The answers from flags, then prompts in a terminal, then defaults from `lairport.toml`,
+/// `.env` and `Cargo.toml`, the features to add, and the starter kit, if any.
 fn ask(project: &Project, args: &InitArgs) -> Result<(Answers, Vec<Feature>, Option<StarterKit>)> {
     let env = project.env();
+    // With --force, what the app is called now.
+    let current = project.document().ok();
+    let setting = |table: &str, key: &str| -> Option<String> {
+        let text = current.as_ref()?.get(table)?.get(key)?.as_str()?;
+        (!text.is_empty()).then(|| text.to_owned())
+    };
+    let given_id = args.id.clone().or_else(|| setting("app", "id"));
     let mut answers = Answers {
-        name: args.name.clone().unwrap_or_else(|| {
+        name: args.name.clone().or_else(|| setting("app", "name")).unwrap_or_else(|| {
             env.get("APP_NAME")
                 .filter(|name| !name.is_empty() && *name != "Laravel")
                 .map(|name| shorten(name))
                 .unwrap_or_else(|| title_case(&project.package_name))
         }),
         id: String::new(),
-        url: args.url.clone().unwrap_or_else(|| {
+        url: args.url.clone().or_else(|| setting("server", "url")).unwrap_or_else(|| {
             env.get("APP_URL").filter(|url| !url.is_empty()).cloned().unwrap_or_else(|| "http://localhost:8000".into())
         }),
     };
     answers.url = answers.url.trim_end_matches('/').to_owned();
-    answers.id = args.id.clone().unwrap_or_else(|| suggested_id(&answers.url, &project.package_name));
+    answers.id = given_id.clone().unwrap_or_else(|| suggested_id(&answers.url, &project.package_name));
     let mut features = args.with.clone();
     let mut starter_kit = args.starter_kit;
 
@@ -515,7 +643,7 @@ fn ask(project: &Project, args: &InitArgs) -> Result<(Answers, Vec<Feature>, Opt
                     .interact(),
             )?;
             set(&mut answers, "server.url", url.trim());
-            if args.id.is_none() {
+            if given_id.is_none() {
                 answers.id = suggested_id(&answers.url, &project.package_name);
             }
         }
@@ -529,14 +657,15 @@ fn ask(project: &Project, args: &InitArgs) -> Result<(Answers, Vec<Feature>, Opt
         let accepted = valid && {
             let summary =
                 format!("App name     {}\nBundle ID    {}\nServer URL   {}", answers.name, answers.id, answers.url);
-            ui::answer(cliclack::note("From your .env and Cargo.toml", summary))?;
+            let source = if current.is_some() { FILE_NAME } else { ".env and Cargo.toml" };
+            ui::answer(cliclack::note(format!("From your {source}"), summary))?;
             ui::answer(cliclack::confirm("Use these?").initial_value(true).interact())?
         };
         for (path, prompt, ask) in prompts {
             if accepted || !ask {
                 continue;
             }
-            if path == "app.id" {
+            if path == "app.id" && given_id.is_none() {
                 answers.id = suggested_id(&answers.url, &project.package_name);
             }
             let current = answers.clone();
@@ -560,7 +689,7 @@ fn ask(project: &Project, args: &InitArgs) -> Result<(Answers, Vec<Feature>, Opt
         }
         // Only a new app is offered a kit, and the default is no: most apps already have pages.
         if starter_kit.is_none()
-            && StarterKit::Hybrid.check(project).is_ok()
+            && StarterKit::Hybrid.check(project, false).is_ok()
             && ui::answer(
                 cliclack::confirm("Add the starter kit's login, registration, and settings pages?")
                     .initial_value(false)
@@ -579,7 +708,6 @@ fn ask(project: &Project, args: &InitArgs) -> Result<(Answers, Vec<Feature>, Opt
             }
             features = ui::answer(prompt.interact())?;
         }
-        ui::answer(cliclack::outro("Writing your iOS, Android, and desktop apps"))?;
     }
 
     let problems: Vec<String> = [("app.name", "--name"), ("app.id", "--id"), ("server.url", "--url")]

@@ -1,6 +1,8 @@
 //! `lairport init --starter-kit`: login, registration, settings, and a layout made for both the
 //! web and the app, added to a new `laravel new --rust` app.
 
+use std::collections::BTreeMap;
+
 use clap::ValueEnum;
 use include_dir::{Dir, include_dir};
 use lairport_config::Config;
@@ -8,8 +10,8 @@ use miette::{Result, miette};
 use toml_edit::{Array, ArrayOfTables, Item, Table, value};
 
 use crate::commands::sync;
-use crate::project::{Project, cannot_write, laravel_rust_upgrade, minor_version, write_atomic};
-use crate::tauri;
+use crate::project::{Project, laravel_rust_upgrade, minor_version};
+use crate::{source, ui};
 
 /// A starter kit `init` can add.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -43,6 +45,17 @@ const APP_ATTRIBUTE: &str =
 /// network from this version on.
 const OLDEST_LARAVEL_RUST: (u64, u64) = (0, 5);
 
+/// The folders where an app keeps code that a kit replaces or can't use, with the files of a new
+/// `laravel new --rust` app.
+const NEW_APP_FILES: &[(&str, &[&str])] = &[
+    ("resources/js/pages", &["Welcome.tsx", "Error.tsx"]),
+    ("src/http/handlers", &["mod.rs", "welcome.rs"]),
+    ("src/models", &["mod.rs", "user.rs"]),
+];
+
+/// The routes files a kit replaces, with the one route each has in a new app.
+const NEW_APP_ROUTES: &[(&str, &str)] = &[("src/routes/web.rs", "/"), ("src/routes/api.rs", "/version")];
+
 /// The packages the hybrid kit's interface imports, which `laravel new --rust` doesn't install.
 /// `@ui-sdk` is exact while it is in beta: raise it by hand, once the visual checks pass.
 const HYBRID_PACKAGES: &[(&str, &str, &str)] = &[
@@ -60,8 +73,9 @@ impl StarterKit {
         self.to_possible_value().expect("no skipped kits").get_name().to_owned()
     }
 
-    fn files(self) -> Vec<(String, &'static [u8])> {
-        let mut files = Vec::new();
+    /// The kit's files, by their path in the app.
+    pub fn contents(self) -> BTreeMap<String, &'static [u8]> {
+        let mut files = BTreeMap::new();
         collect(&HYBRID, &mut files);
         if self == StarterKit::Native {
             collect(&NATIVE, &mut files);
@@ -114,29 +128,22 @@ impl StarterKit {
         sync::write(&sync::plan(project, &project.config()?, None)?)
     }
 
-    fn packages(self) -> &'static [(&'static str, &'static str, &'static str)] {
+    /// The packages the kit's pages import: the table in `package.json`, the name, and the version.
+    pub fn packages(self) -> &'static [(&'static str, &'static str, &'static str)] {
         HYBRID_PACKAGES
     }
 
-    /// The paths the kit writes, for `init --dry-run`.
-    pub fn paths(self) -> Vec<String> {
-        self.files().into_iter().map(|(path, _)| path).collect()
-    }
-
     /// Refuses unless the app is a new `laravel new --rust` app, whose pages the kit replaces, on a
-    /// `laravel-rust` the kits are written for.
-    pub fn check(self, project: &Project) -> Result<()> {
-        let routes = std::fs::read_to_string(project.path("src/routes/web.rs")).unwrap_or_default();
-        let pages: Vec<String> = std::fs::read_dir(project.path("resources/js/pages"))
-            .map(|entries| entries.flatten().map(|entry| entry.file_name().to_string_lossy().into_owned()).collect())
-            .unwrap_or_default();
-        let own_pages: Vec<&String> =
-            pages.iter().filter(|page| !["Welcome.tsx", "Error.tsx"].contains(&page.as_str())).collect();
-        if routes.contains("\"/login\"") || !own_pages.is_empty() {
+    /// `laravel-rust` the kits are written for. With `force`, any app will do.
+    pub fn check(self, project: &Project, force: bool) -> Result<()> {
+        let own = if force { Vec::new() } else { self.own_files(project) };
+        if !own.is_empty() {
+            let shown = own.iter().take(5).cloned().collect::<Vec<_>>().join(", ");
+            let more = if own.len() > 5 { format!(", and {} more", own.len() - 5) } else { String::new() };
             return Err(miette!(
                 code = "init::not_a_new_app",
                 help = "run `lairport init` without --starter-kit to add the app to this one, or start from `laravel new my-app --rust`",
-                "the {} starter kit only goes on a new app, and this one already has its own pages",
+                "the {} starter kit only goes on a new app, and this one has code of its own in {shown}{more}",
                 self.name()
             ));
         }
@@ -154,25 +161,48 @@ impl StarterKit {
         Ok(())
     }
 
-    /// Writes the kit's files over the new app's, and adds its packages to `package.json`.
-    pub fn write(self, project: &Project) -> Result<usize> {
-        let files = self.files();
-        for (path, contents) in &files {
-            let full = project.path(path);
-            if let Some(parent) = full.parent() {
-                std::fs::create_dir_all(parent).map_err(cannot_write(parent))?;
+    /// The pages, models, handlers, and routes that neither a new `laravel new --rust` app nor this
+    /// kit has. The kit's own are there when an earlier `init` stopped halfway.
+    fn own_files(self, project: &Project) -> Vec<String> {
+        let kit = self.contents();
+        let read = |path: &str| std::fs::read(project.path(path)).unwrap_or_default();
+        let mut own = Vec::new();
+        for (folder, new_app) in NEW_APP_FILES {
+            let folder = project.path(folder);
+            let files = sync::files_under(&folder).into_iter();
+            own.extend(
+                files
+                    .filter(|file| {
+                        let name = ui::relative(file, &folder);
+                        !new_app.contains(&name.as_str()) && !name.rsplit('/').next().unwrap_or(&name).starts_with('.')
+                    })
+                    .map(|file| ui::relative(&file, &project.root)),
+            );
+        }
+        for (path, route) in NEW_APP_ROUTES {
+            if has_other_routes(&String::from_utf8_lossy(&read(path)), route) {
+                own.push((*path).to_owned());
             }
-            write_atomic(&full, contents)
-                .map_err(|error| miette!(code = "init::cannot_write", "cannot write {path}: {error}"))?;
         }
-        let package_path = project.path("package.json");
-        if let Ok(text) = std::fs::read_to_string(&package_path)
-            && let Some((updated, _)) = tauri::add_packages(&text, self.packages())?
-        {
-            write_atomic(&package_path, updated).map_err(cannot_write(&package_path))?;
-        }
-        Ok(files.len())
+        own.retain(|path| kit.get(path).is_none_or(|contents| read(path) != *contents));
+        own.sort();
+        own
     }
+}
+
+/// Whether a routes file has a route besides `known`, the one of a new app. A new app's `/` shows
+/// its welcome page.
+fn has_other_routes(text: &str, known: &str) -> bool {
+    let code = source::without_comments(text, b"\"");
+    code.match_indices('(').any(|(open, _)| {
+        let Some((path, handler)) =
+            code[open + 1..].trim_start().strip_prefix('"').and_then(|rest| rest.split_once('"'))
+        else {
+            return false;
+        };
+        let handler = &handler[..handler.find(';').unwrap_or(handler.len())];
+        path.starts_with('/') && (path != known || path == "/" && !handler.to_lowercase().contains("welcome"))
+    })
 }
 
 /// The root view of a `laravel new` app, made to fit the kit: marked in the app, with fonts that
@@ -263,9 +293,9 @@ pub fn screen_registries() -> [(&'static str, String); 2] {
     })
 }
 
-fn collect(dir: &'static Dir<'static>, files: &mut Vec<(String, &'static [u8])>) {
+fn collect(dir: &'static Dir<'static>, files: &mut BTreeMap<String, &'static [u8]>) {
     for file in dir.files() {
-        files.push((file.path().to_string_lossy().replace('\\', "/"), file.contents()));
+        files.insert(file.path().to_string_lossy().replace('\\', "/"), file.contents());
     }
     for dir in dir.dirs() {
         collect(dir, files);
@@ -322,6 +352,27 @@ mod tests {
 </html>"#
         );
         assert_eq!(add_nonces(&updated), updated, "a second run changes nothing");
+    }
+
+    #[test]
+    fn a_new_apps_routes_are_not_its_own() {
+        // laravel/rust 0.5, and 0.2 with its middleware.
+        for web in [
+            "pub fn routes(route: &mut Router) {\n    route.get(\"/\", welcome::show);\n\n    route.fallback(async || laravel::abort(404));\n}\n",
+            "    route.get(\"/\", welcome::show);\n    // route.get(\"/about\", about::show);\n    route\n        .fallback(async || laravel::abort(404))\n        .without_middleware::<PreventRequestForgery>();\n",
+        ] {
+            assert!(!has_other_routes(web, "/"), "{web}");
+        }
+        let api = "    route.get(\"/version\", async || Json(json!({ \"laravel\": laravel::VERSION })));\n";
+        assert!(!has_other_routes(api, "/version"));
+
+        for own in [
+            "route.get(\"/\", home::show);",
+            "route.get(\"/\", welcome::show);\nroute.get(\n    \"/about\",\n    async || \"Hello\",\n);",
+            "route.prefix(\"/admin\").group(admin);",
+        ] {
+            assert!(has_other_routes(own, "/"), "{own}");
+        }
     }
 
     #[test]

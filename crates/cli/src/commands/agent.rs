@@ -71,7 +71,7 @@ pub fn pull(cwd: &Path, run: &str, force: bool, dry_run: bool) -> Result<u8> {
         .collect();
     let differs = !touched.is_empty();
     if !force && !dry_run {
-        refuse_to_lose_work(root, &touched)?;
+        refuse_to_lose_work(&project, &touched)?;
     }
 
     let started = build["git"]["sha"].as_str();
@@ -197,28 +197,12 @@ fn find_run(cloud: &Cloud, app: &str, run: &str) -> Result<String> {
 }
 
 /// Stops before the run replaces or deletes files with work the developer hasn't committed.
-fn refuse_to_lose_work(root: &Path, touched: &[&PathBuf]) -> Result<()> {
+fn refuse_to_lose_work(project: &Project, touched: &[&PathBuf]) -> Result<()> {
     if touched.is_empty() {
         return Ok(());
     }
     let paths: Vec<String> = touched.iter().map(|path| path.display().to_string()).collect();
-    let listed = |args: &[&str]| -> Option<Vec<String>> {
-        let mut command = Command::new("git");
-        command.arg("--literal-pathspecs").args(args).arg("--").args(&paths).current_dir(root);
-        let out = command.output().ok().filter(|out| out.status.success())?;
-        Some(
-            String::from_utf8_lossy(&out.stdout)
-                .split('\0')
-                .filter(|line| !line.is_empty())
-                .map(str::to_owned)
-                .collect(),
-        )
-    };
-    let uncommitted = listed(&["diff", "--name-only", "--relative", "-z", "HEAD"])
-        // Without --exclude-standard, so it lists ignored files too: Git can't bring those back.
-        .zip(listed(&["ls-files", "--others", "-z"]))
-        .map(|(changed, untracked)| [changed, untracked].concat());
-    match uncommitted {
+    match project.uncommitted(&paths).map(|work| [work.changed, work.untracked].concat()) {
         Some(files) if files.is_empty() => Ok(()),
         Some(files) => Err(miette!(
             code = "agent::uncommitted_changes",
@@ -231,7 +215,7 @@ fn refuse_to_lose_work(root: &Path, touched: &[&PathBuf]) -> Result<()> {
             help =
                 "run it in a Git checkout to review the changes with `git diff`, or pass --force to write them anyway",
             "{} isn't a Git checkout, so the {} the agent replaces couldn't be recovered",
-            root.display(),
+            project.root.display(),
             files(touched.len())
         )),
     }

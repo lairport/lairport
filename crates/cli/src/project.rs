@@ -340,6 +340,15 @@ impl Drop for DevMarker {
     }
 }
 
+/// Files with work that Git can't bring back, relative to the project.
+#[derive(Debug, Default)]
+pub struct Uncommitted {
+    /// Files Git tracks, with changes since the last commit.
+    pub changed: Vec<String>,
+    /// Files Git doesn't track, ignored ones too.
+    pub untracked: Vec<String>,
+}
+
 /// A Laravel Rust application: the directory whose `Cargo.toml` depends on `laravel-rust`.
 #[derive(Debug, Clone)]
 pub struct Project {
@@ -604,6 +613,27 @@ impl Project {
                 "invalid TOML syntax in {}: {error}",
                 self.config_file()
             ),
+        })
+    }
+
+    /// What Git has no commit of among `files`, relative to the root, so a command that replaces them
+    /// would lose it. `None` without a Git repository, or before its first commit.
+    pub fn uncommitted(&self, files: &[String]) -> Option<Uncommitted> {
+        // Without a path, Git lists every file.
+        if files.is_empty() {
+            return Some(Uncommitted::default());
+        }
+        let listed = |args: &[&str]| -> Option<Vec<String>> {
+            let mut command = std::process::Command::new("git");
+            command.arg("--literal-pathspecs").args(args).arg("--").args(files).current_dir(&self.root);
+            let out = command.output().ok().filter(|out| out.status.success())?;
+            let text = String::from_utf8_lossy(&out.stdout);
+            Some(text.split('\0').filter(|line| !line.is_empty()).map(str::to_owned).collect())
+        };
+        Some(Uncommitted {
+            changed: listed(&["diff", "--name-only", "--relative", "-z", "HEAD"])?,
+            // Without --exclude-standard, so it lists ignored files too: Git can't bring those back.
+            untracked: listed(&["ls-files", "--others", "-z"])?,
         })
     }
 

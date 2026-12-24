@@ -75,7 +75,7 @@ lairport docs tabs                   # Read the docs for this app's version of L
 
 Add iOS, Android, and desktop apps to a Laravel Rust project.
 
-Writes lairport.toml, the Tauri v2 shell in apps/native, and the crates/shared crate, and adds both crates to the Cargo workspace. Prompts for the app's name, ID, and URL in a terminal; pass --yes to accept the defaults.
+Writes lairport.toml, the Tauri v2 shell in apps/native, and the crates/shared crate, and adds both crates to the Cargo workspace. Prompts for the app's name, ID, and URL in a terminal; pass --yes to accept the defaults. Keeps a crates/shared you already have. When a run stops halfway, run it again to add what is missing.
 
 **Usage:** `lairport init [OPTIONS]`
 
@@ -85,7 +85,9 @@ Writes lairport.toml, the Tauri v2 shell in apps/native, and the crates/shared c
 * `--id <ID>` — The bundle ID and Android application ID, such as com.acme.app
 * `--url <URL>` — The production URL the app loads, such as https://acme.com
 * `-y`, `--yes` — Accept the defaults instead of prompting
-* `--force` — Overwrite lairport.toml, apps/native, and crates/shared if they exist
+* `--force` — Replace lairport.toml and the starter files in apps/native if they exist.
+
+   Keeps the app's name, ID, and URL, and never writes in a crates/shared you have. In a terminal, init lists the files and asks first, unless you pass --yes. It stops when one of them has changes you haven't committed to Git. With --starter-kit, the kit also goes on an app that isn't new, and replaces the files they share.
 * `--no-install` — Add the Tauri CLI to package.json without running `npm install`
 * `--dry-run` — Show the changes without writing anything
 * `--with <FEATURES>` — Also add these features, as `lairport install` does. In a terminal, init asks
