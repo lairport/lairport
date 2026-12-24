@@ -23,7 +23,7 @@ Read [The Device](https://docs.lairport.app/device/) guide.
 
 ## In Any Tauri App
 
-The plugin works in any Tauri 2 app, without Lairport. Add the crate to your app and the JavaScript package to its frontend:
+The plugin works in any app on Tauri 2.8 or later, without Lairport. Add the crate to your app and the JavaScript package to its frontend:
 
 ```sh
 cargo add lairport-device@0.2.0-alpha.1

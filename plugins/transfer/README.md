@@ -13,7 +13,7 @@ Then call `native.files` from `@lairport/core` in your Inertia pages. Read the [
 
 ## In Any Tauri App
 
-The plugin works in any Tauri 2 app, without Lairport, on iOS, Android, macOS, Windows and Linux. Add the crate:
+The plugin works in any app on Tauri 2.13 or later, without Lairport, on iOS, Android, macOS, Windows and Linux. Add the crate:
 
 ```sh
 cargo add lairport-transfer@0.1.0-alpha.1

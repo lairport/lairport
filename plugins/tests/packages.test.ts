@@ -553,3 +553,27 @@ describe('every plugin goes by one name, and one version', () => {
         expect(version).not.toMatch(/^0\.[01]\./);
     });
 });
+
+describe('the Tauri version each plugin needs', () => {
+    const manifests = import.meta.glob<string>('../*/Cargo.toml', { query: '?raw', import: 'default', eager: true });
+    const readmes = import.meta.glob<string>('../*/README.md', { query: '?raw', import: 'default', eager: true });
+    const kotlin = import.meta.glob<string>('../*/android/src/main/java/*.kt', { query: '?raw', import: 'default', eager: true });
+    const plugins = Object.entries(manifests).map(([path, manifest]) => ({
+        name: path.split('/')[1],
+        tauri: manifest.match(/^tauri = \{ version = "2\.(\d+)"/m)?.[1],
+    }));
+
+    it.each(plugins)('the README of $name names it', ({ name, tauri }) => {
+        expect(readmes[`../${name}/README.md`]).toContain(`any app on Tauri 2.${tauri} or later`);
+    });
+
+    // Tauri 2.12 is the first with all of these methods, so on an older one the Kotlin doesn't compile.
+    it.each(plugins)('$name has the Android methods it overrides', ({ name, tauri }) => {
+        const code = Object.entries(kotlin).filter(([path]) => path.startsWith(`../${name}/`)).map(([, code]) => code);
+        const overrides = /override fun on(Pause|Resume|Restart|Stop|Destroy)\(activity: AppCompatActivity\)/;
+
+        if (code.some((code) => overrides.test(code))) {
+            expect(Number(tauri)).toBeGreaterThanOrEqual(12);
+        }
+    });
+});

@@ -44,7 +44,7 @@ Read [Playing Media](https://docs.lairport.app/media/) guide.
 
 ## In Any Tauri App
 
-The plugin works in any Tauri 2 app, without Lairport. Add the crate to your app and the JavaScript package to its frontend:
+The plugin works in any app on Tauri 2.13 or later, without Lairport. Add the crate to your app and the JavaScript package to its frontend:
 
 ```sh
 cargo add lairport-media@0.2.0-alpha.1
