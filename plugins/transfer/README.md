@@ -9,7 +9,7 @@ You don't add this crate yourself. Enable it in your app's `lairport.toml`, and 
 transfer = true
 ```
 
-Then call `native.files` from `@lairport/core` in your Inertia pages. Read the [Transfers](https://docs.lairport.app/transfers/) guide.
+Then call `native.files` from `@lairport/core` in your Inertia pages. Read the [Files](https://docs.lairport.app/files/) guide.
 
 ## In Any Tauri App
 

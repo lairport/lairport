@@ -7,8 +7,7 @@
 # saves a photo and a video to the photo library, and finds them there. The last two runs end the app,
 # and then only its screen, behind the camera, and restore the photo. Takes a screenshot at each
 # screen into out/, and exits non-zero unless every check passes. It removes the photos it pushed and
-# saved when it ends, pass or fail. With tests/visual in the tree, `results.mjs` then compares
-# done.png with its reference for the public screenshot runs.
+# saved when it ends, pass or fail.
 #
 #   plugins/camera/tests/check-android out/camera.apk
 set -euo pipefail

@@ -4,8 +4,7 @@
 # anything is sent), and cancels a sheet with two files, one with a file the page wrote in pieces,
 # and one with a 50 MB file by its path and as a MediaFile, whose copies must be gone a minute later.
 # SHARE_TARGETS="Drive Gmail" picks other apps to try. Takes a screenshot of each sheet into out/, and exits non-zero unless every check
-# passes. With tests/visual in the tree,
-# `results.mjs` then compares done.png with its reference for the public screenshot runs.
+# passes.
 #
 #   plugins/share/tests/check-android out/share.apk
 set -euo pipefail

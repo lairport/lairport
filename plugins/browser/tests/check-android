@@ -2,8 +2,7 @@
 # Runs the in-app browser check page on a running Android emulator or phone: opens a page in a
 # Custom Tab and closes it with Back, twice, then once more with a red toolbar. It also checks that
 # a file URL and a bad color are refused, and that `close` answers false. Takes a screenshot of
-# each page into out/, and exits non-zero unless every check passes. With tests/visual in the
-# tree, `results.mjs` then compares done.png with its reference for the public screenshot runs.
+# each page into out/, and exits non-zero unless every check passes.
 #
 #   plugins/browser/tests/check-android out/browser.apk
 set -euo pipefail
