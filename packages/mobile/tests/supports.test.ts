@@ -77,6 +77,23 @@ describe('native.supports', () => {
         expect(['camera', 'toast', 'gallery.save', 'check_amount'].filter((feature) => native.supports(feature))).toEqual([]);
     });
 
+    it('is false for a method that came after the app', async () => {
+        // The table is not exported. The package lists its rows once as it loads, which gives it to the test.
+        const values = vi.spyOn(Object, 'values');
+        vi.resetModules();
+        const { native } = await import('../src/index');
+        const methods = values.mock.calls.map(([table]) => table as Record<string, object>).find((table) => 'gallery.save' in table)!;
+        values.mockRestore();
+        methods['camera.scanDocument'] = { plugin: 'camera', since: '0.15.0' };
+
+        appThatSays(details);
+        expect(native.supports('camera.scanDocument')).toBe(false);
+        appThatSays({ ...details, lairport: '0.15.0' });
+        expect(native.supports('camera.scanDocument')).toBe(true);
+        appThatSays({ ...details, lairport: '1.0.0', plugins: ['dialog'] });
+        expect(native.supports('camera.scanDocument')).toBe(false);
+    });
+
     it('is false in a browser and on the server', () => {
         globals.window = {};
         expect(native.supports('toast')).toBe(false);
