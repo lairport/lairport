@@ -36,7 +36,7 @@ await native.media.play({
 });
 ```
 
-The `url` may be an `https://` address, a path on your app's server such as the one above, or a file in your app's own folders, such as a [download](/transfers/)'s `path` or a [recording](/microphone/)'s `path`. Plain `http://` plays only from `localhost` and your app's own server, so [`lairport dev`](/running/) works over your Wi-Fi.
+The `url` may be an `https://` address, a path on your app's server such as the one above, or a file in your app's own folders, such as a [download](/files/)'s `path` or a [recording](/microphone/)'s `path`. Plain `http://` plays only from `localhost` and your app's own server, so [`lairport dev`](/running/) works over your Wi-Fi.
 
 ### Pausing, Resuming, and Seeking
 
@@ -127,4 +127,4 @@ For a video, or a short sound inside a page, keep using `<video>` and `<audio>` 
 
 ## Next Steps
 
-Read the [Uploads and Downloads](/transfers/) guide to download episodes for listening offline, and the [JavaScript Adapter](/js-adapter/) guide for the rest of `@lairport/core`. The [configuration](/configuration/#plugins) reference lists every plugin key.
+Read the [Files](/files/) guide to download episodes for listening offline, and the [JavaScript Adapter](/js-adapter/) guide for the rest of `@lairport/core`. The [configuration](/configuration/#plugins) reference lists every plugin key.

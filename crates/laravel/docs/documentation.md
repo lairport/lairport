@@ -17,9 +17,9 @@ These guides match the version of `lairport` this application depends on.
 - [The Device](device.md): Read an ID for this install, the phone's model and battery, turn on the flashlight, and open your app's page in Settings.
 - [Playing Media](media.md): Play podcasts, music, and audiobooks that keep playing in the background, with controls on the lock screen and in the notification.
 - [The Microphone](microphone.md): Record from the phone's microphone with pause, resume, and a level meter, and upload the recording to your Laravel app.
+- [Files](files.md): Download and upload files with a progress bar and a Cancel button, read and write your app's own files, and learn which folders your pages can reach.
 - [Store Reviews](reviews.md): Ask for a rating with the store's own review prompt, Google Play's in-app review on Android and StoreKit's on iOS, without leaving your app.
 - [Directory Structure](structure.md): Where lairport init places your mobile app, which files are yours to edit, and which are generated for you.
-- [Uploads and Downloads](transfers.md): Download files onto the phone and upload them with a progress bar, through Tauri's upload plugin.
 - [Native Plugins](native-plugins.md): Add native features such as haptics, Face ID, and notifications to your app from lairport.toml, without writing Swift or Kotlin.
 - [Building Your App](building.md): Build your app on your own machine for the iOS simulator, a device, Google Play, or the App Store with the lairport build command.
 - [Shared Rust](shared-rust.md): Write validation, domain types, and encryption once in crates/shared and compile them into both your server and your app.

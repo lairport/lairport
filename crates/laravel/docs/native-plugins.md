@@ -69,7 +69,7 @@ The following official plugins are available today:
 | `review` | The store's own review prompt: Google Play's in-app review on Android and StoreKit's on iOS. See [Store Reviews](/reviews/). Alpha |
 | `share` | Sharing files through the system share sheet. See [Sharing](/sharing/). Alpha |
 | `store` | A persistent key-value store. |
-| `transfer` | Downloads and uploads with progress, through Tauri's upload plugin. See [Uploads and Downloads](/transfers/). Alpha |
+| `transfer` | Downloads and uploads with progress, cancel, and resume, for `native.files`. See [Files](/files/). Alpha |
 
 The [configuration](/configuration/#plugins) documentation describes each of them in detail. To call them from your pages, use the [JavaScript adapter](/js-adapter/).
 
@@ -429,7 +429,7 @@ A web page needs your server to open, so without a connection the app shows its 
 
 A [native screen](/one-repository/#native-screens) with `save_offline = true` in its rule opens again without a connection, and with the `offline` plugin its forms wait on the phone too. The app says "Saved. It will send when you're back online.", and the form goes out when the app next opens a page of your server. Such a form belongs to the user you named with `native.offline.as`, or else to the page's `auth.user`. A form with files, or on a page that names no user, asks the user to connect first. These forms usually answer with a redirect, so their routes need `lairport::idempotent`.
 
-`native.offline` sends JSON, so it refuses a `File`, a `Blob`, or a `FormData` anywhere in the data, in a browser too. Save the text offline, then upload the file with [`native.files.upload`](/transfers/) while the phone is online. It needs `transfer = true` under `[plugins]`:
+`native.offline` sends JSON, so it refuses a `File`, a `Blob`, or a `FormData` anywhere in the data, in a browser too. Save the text offline, then upload the file with [`native.files.upload`](/files/#uploading-files) while the phone is online. It needs `transfer = true` under `[plugins]`:
 
 ```ts
 const result = await native.offline.post('/receipts', { title });

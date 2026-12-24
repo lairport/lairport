@@ -104,7 +104,7 @@ pub struct StoreNote {
 }
 ```
 
-For a long recording, you may upload it with a progress bar instead by passing its `path` to [`native.files.upload`](/transfers/), which needs `transfer = true` under `[plugins]`. The app sends the file as the request's body, which suits a `storage::temporary_upload_url`. In a browser, `path` is `null`, so post the `file` there instead:
+For a long recording, you may upload it with a progress bar instead by passing its `path` to [`native.files.upload`](/files/#uploading-files-from-the-device), which needs `transfer = true` under `[plugins]`. The app sends the file as the request's body, which suits a `storage::temporary_upload_url`. In a browser, `path` is `null`, so post the `file` there instead:
 
 ```js
 if (recording.path) {
@@ -150,4 +150,4 @@ If you already record with `getUserMedia` and `MediaRecorder` yourself, that kee
 
 ## Next Steps
 
-Read the [Uploads and Downloads](/transfers/) guide to upload long recordings with progress, and the [JavaScript Adapter](/js-adapter/) guide for the rest of `@lairport/core`. The [configuration](/configuration/#plugins) reference lists every plugin key.
+Read the [Files](/files/) guide to upload long recordings with progress, and the [JavaScript Adapter](/js-adapter/) guide for the rest of `@lairport/core`. The [configuration](/configuration/#plugins) reference lists every plugin key.
