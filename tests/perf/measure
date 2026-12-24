@@ -96,6 +96,8 @@ async function startAndroid(app, only) {
     const activity = adb('shell', 'cmd', 'package', 'resolve-activity', '--brief', '-a', 'android.intent.action.MAIN', '-c', 'android.intent.category.LAUNCHER', app)
         .trim().split('\n').at(-1).trim();
     if (!activity.startsWith(`${app}/`)) throw new Error(`${app} is not on the device. Pass the app ID of the bundle as --app.`);
+    // A loaded emulator says Google Play services isn't responding, over the page.
+    adb('shell', 'settings', 'put', 'global', 'hide_error_dialogs', '1');
     const times = [];
     for (let start = 0; start < (only.includes('launch') ? STARTS : 1); start++) {
         adb('shell', 'am', 'force-stop', app);
@@ -123,13 +125,18 @@ async function startAndroid(app, only) {
 async function androidPage(app) {
     const { nodes } = androidDriver({ adb: (...list) => ({ stdout: adb(...list) }), sleep });
     let offline = false;
+    let shown = [];
     for (let tries = 0; tries < 60; tries++) {
-        const page = ((await nodes(1)) ?? []).filter((node) => node.web);
+        shown = (await nodes(1)) ?? [];
+        const page = shown.filter((node) => node.web);
         offline = page.some((node) => node.id === 'retry');
         if (!offline && page.some((node) => node.text || node.description)) return;
         await sleep(2000);
     }
-    throw new Error(`${app} ${offline ? 'stayed on its offline page' : 'never showed a page'}. Check that the device reaches the app's server.url.`);
+    // What the screen shows instead, such as a system dialog over the app.
+    const texts = [...new Set(shown.flatMap((node) => [node.text, node.description]).filter(Boolean))];
+    const screen = texts.length ? ` The screen shows: ${texts.slice(0, 15).join(' | ')}.` : ' The screen shows no text.';
+    throw new Error(`${app} ${offline ? 'stayed on its offline page' : 'never showed a page'}. Check that the device reaches the app's server.url.${screen}`);
 }
 
 async function measureIos({ bundle, app, only, port, simulator }) {
