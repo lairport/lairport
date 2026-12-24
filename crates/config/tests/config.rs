@@ -2767,17 +2767,15 @@ fn core_permissions_match_the_adapter() {
         call.captures_iter(&adapter).map(|call| call.extract::<2>().1.into()).collect();
     assert!(calls.contains(&("event", "listen")), "{calls:?}");
 
-    let free: Vec<&str> = PLUGINS
+    let own: Vec<&str> = PLUGINS
         .iter()
-        .filter(|plugin| plugin.maintainer == Maintainer::Lairport && plugin.registry.is_none())
+        .filter(|plugin| plugin.maintainer == Maintainer::Lairport)
         .map(|plugin| plugin.key)
         .filter(|key| *key != "transfer")
         .collect();
     let renamed = between(&adapter, "const RENAMED = new Set([\n", "]);");
     let renamed: Vec<&str> = renamed.lines().map(|line| line.trim().trim_matches(['\'', ','])).collect();
-    assert!(free.iter().all(|key| renamed.contains(key)), "{renamed:?}");
-    // The paid plugins are in the list too, and take their new names with their next version.
-    let renamed: Vec<&str> = renamed.into_iter().filter(|key| free.contains(key)).collect();
+    assert!(own.iter().all(|key| renamed.contains(key)), "{renamed:?}");
 
     for (plugin, command) in calls {
         let command = command.replace('_', "-");
@@ -2950,6 +2948,23 @@ fn every_free_plugin_pin_matches_its_crate() {
     assert_eq!(pins, crates);
 }
 
+/// The names in the permissions and in `tauri.conf.json` are the ones Tauri takes from `links`.
+#[test]
+fn every_paid_plugin_matches_its_crate() {
+    // Neither the published crate nor the public repository has the paid plugins.
+    if !std::path::Path::new("../../premium").exists() {
+        return;
+    }
+    for plugin in PLUGINS.iter().filter(|plugin| plugin.registry.is_some()) {
+        let manifest = std::fs::read_to_string(format!("../../premium/{}/Cargo.toml", plugin.key)).unwrap();
+        let package = &manifest.parse::<toml::Table>().unwrap()["package"];
+        assert_eq!(package["name"].as_str(), Some(plugin.crate_name));
+        assert!(package["version"].as_str().unwrap().starts_with(&format!("{}.", plugin.version)), "{}", plugin.key);
+        let name = package["links"].as_str().unwrap().trim_start_matches("tauri-plugin-");
+        assert_eq!(plugin.permissions, [format!("{name}:default")]);
+    }
+}
+
 #[test]
 fn only_the_tauri_teams_plugins_count_as_theirs_and_have_a_tested_floor() {
     let tauri: Vec<(&str, &str)> = PLUGINS
@@ -3041,7 +3056,7 @@ fn secure_storage_is_granted_and_its_secrets_stay_out_of_backups() {
     assert_eq!(plugin.registry, Some("lairport"));
 
     let capability = config.capability("mobile", &[config.origin_pattern()]);
-    assert!(capability["permissions"].as_array().unwrap().contains(&json!("secure-storage:default")));
+    assert!(capability["permissions"].as_array().unwrap().contains(&json!("lairport-secure-storage:default")));
     assert!(
         config
             .plugins_rs()
@@ -3230,7 +3245,7 @@ fn biometric_login_needs_the_biometrics_reason() {
     )
     .unwrap();
     let capability = config.capability("mobile", &[config.origin_pattern()]);
-    assert!(capability["permissions"].as_array().unwrap().contains(&json!("biometric-login:default")));
+    assert!(capability["permissions"].as_array().unwrap().contains(&json!("lairport-biometric-login:default")));
     assert!(config.plugins_rs().contains("builder.plugin(lairport_biometric_login::init())"));
     assert!(config.android_backup_rules()[0].contents.contains(r#"path="lairport_biometric_login.xml""#));
 }
@@ -3239,7 +3254,7 @@ fn biometric_login_needs_the_biometrics_reason() {
 fn sqlite_is_granted_and_its_database_stays_in_backups() {
     let config = Config::parse(&format!("{MINIMAL}\n[plugins]\nsqlite = true\n"), "lairport.toml").unwrap();
     let capability = config.capability("mobile", &[config.origin_pattern()]);
-    assert!(capability["permissions"].as_array().unwrap().contains(&json!("sqlite:default")));
+    assert!(capability["permissions"].as_array().unwrap().contains(&json!("lairport-sqlite:default")));
     assert!(config.plugins_rs().contains("builder.plugin(lairport_sqlite::init())"));
     assert!(!config.android_backup_rules()[0].contents.contains("databases"));
 }
@@ -3248,7 +3263,7 @@ fn sqlite_is_granted_and_its_database_stays_in_backups() {
 fn offline_is_granted_and_its_outbox_stays_out_of_backups() {
     let config = Config::parse(&format!("{MINIMAL}\n[plugins]\noffline = true\n"), "lairport.toml").unwrap();
     let capability = config.capability("mobile", &[config.origin_pattern()]);
-    assert!(capability["permissions"].as_array().unwrap().contains(&json!("offline:default")));
+    assert!(capability["permissions"].as_array().unwrap().contains(&json!("lairport-offline:default")));
     assert!(config.plugins_rs().contains("builder.plugin(lairport_offline::init())"));
     for rules in config.android_backup_rules() {
         assert!(rules.contents.contains(r#"<exclude domain="root" path="lairport-outbox" />"#), "{}", rules.contents);
@@ -3983,6 +3998,33 @@ fn tauri_config_only_configures_plugins_that_take_settings() {
         .map(|plugins| plugins.keys().cloned().collect())
         .unwrap_or_default();
     assert_eq!(configured, ["cli", "http", "updater", "deep-link"]);
+}
+
+/// An app that opens many servers keeps the data of each apart. Every other app gets no
+/// `perServer`, or the data its users already have would no longer be found.
+#[test]
+fn paid_plugins_keep_data_per_server_only_when_the_app_picks_its_server() {
+    let app = |server: &str, plugins: &str| {
+        Config::parse(&format!("{MINIMAL}{server}\n[plugins]\n{plugins}"), "lairport.toml").unwrap()
+    };
+    let all = "secure-storage = true\nsqlite = true\noffline = true\n";
+    let settings = |config: &Config| config.tauri_config()["plugins"].clone();
+    let per_server = json!({ "perServer": true });
+    let each = json!({
+        "lairport-secure-storage": per_server,
+        "lairport-sqlite": per_server,
+        "lairport-offline": per_server,
+    });
+
+    let mut development = app("", all);
+    assert_eq!(settings(&development), json!(null));
+    development.server.connect = Some(Vec::new());
+    assert_eq!(settings(&development), each);
+
+    assert_eq!(settings(&app("preview = true\n", all)), each);
+    // The settings of a plugin that is off would do nothing.
+    assert_eq!(settings(&app("preview = true\n", "sqlite = true\n")), json!({ "lairport-sqlite": per_server }));
+    assert_eq!(settings(&app("preview = true\n", "oauth = false\n")), json!(null));
 }
 
 /// Apps run `cargo fmt --check` beside `lairport sync --check`, so the Rust that `sync` writes
@@ -5688,7 +5730,7 @@ fn every_plugin_on_each_system() {
         names(&[
             "barcode-scanner:default",
             "biometric:default",
-            "biometric-login:default",
+            "lairport-biometric-login:default",
             "lairport-browser:default",
             "lairport-camera:default",
             "clipboard-manager:allow-read-text",
@@ -5718,18 +5760,18 @@ fn every_plugin_on_each_system() {
             "nfc:default",
             "nfc:allow-write",
             "notifications:default",
-            "oauth:default",
-            "offline:default",
+            "lairport-oauth:default",
+            "lairport-offline:default",
             "opener:allow-open-url",
             "opener:allow-default-urls",
             "os:default",
-            "privacy-screen:default",
+            "lairport-privacy-screen:default",
             "lairport-review:default",
-            "secure-storage:default",
+            "lairport-secure-storage:default",
             "lairport-share:default",
         ]),
         names(&sql),
-        names(&["sqlite:default", "store:default"]),
+        names(&["lairport-sqlite:default", "store:default"]),
         names(&stronghold),
         names(&["upload:default", "lairport-transfer:default", "websocket:default"]),
     ]

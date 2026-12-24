@@ -5282,6 +5282,20 @@ impl Config {
                 "requireSignedVersion": true,
             });
         }
+        // Only here: the plugins look elsewhere for their data with it, so the users of an app with one
+        // server would lose theirs.
+        if self.picks_server() {
+            let plugins = &self.plugins;
+            for (on, name) in [
+                (plugins.secure_storage, "lairport-secure-storage"),
+                (plugins.sqlite, "lairport-sqlite"),
+                (plugins.offline, "lairport-offline"),
+            ] {
+                if on {
+                    config["plugins"][name] = json!({ "perServer": true });
+                }
+            }
+        }
         if !self.deep_links.is_empty() {
             let schemes = (!self.deep_links.schemes.is_empty())
                 .then(|| json!({ "scheme": self.deep_links.schemes, "appLink": false }));

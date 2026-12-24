@@ -287,7 +287,7 @@ pub const PLUGINS: &[Plugin] = &[
             "biometric-login",
             "lairport-biometric-login",
             "lairport_biometric_login::init()",
-            &["biometric-login:default"],
+            &["lairport-biometric-login:default"],
             &["sharedpref:lairport_biometric_login.xml"],
         )
     },
@@ -491,7 +491,13 @@ pub const PLUGINS: &[Plugin] = &[
             PHONES,
         )
     },
-    paid("oauth", "lairport-oauth", "lairport_oauth::init()", &["oauth:default"], &["sharedpref:lairport_oauth.xml"]),
+    paid(
+        "oauth",
+        "lairport-oauth",
+        "lairport_oauth::init()",
+        &["lairport-oauth:default"],
+        &["sharedpref:lairport_oauth.xml"],
+    ),
     Plugin {
         stage: Stage::Beta,
         required_reasons: SQLITE_REASONS,
@@ -500,7 +506,7 @@ pub const PLUGINS: &[Plugin] = &[
             "offline",
             "lairport-offline",
             "lairport_offline::init()",
-            &["offline:default"],
+            &["lairport-offline:default"],
             &["root:lairport-outbox"],
         )
     },
@@ -552,7 +558,7 @@ pub const PLUGINS: &[Plugin] = &[
             "privacy-screen",
             "lairport-privacy-screen",
             "lairport_privacy_screen::init()",
-            &["privacy-screen:default"],
+            &["lairport-privacy-screen:default"],
             &[],
         )
     },
@@ -566,7 +572,7 @@ pub const PLUGINS: &[Plugin] = &[
             "secure-storage",
             "lairport-secure-storage",
             "lairport_secure_storage::init()",
-            &["secure-storage:default"],
+            &["lairport-secure-storage:default"],
             &["sharedpref:lairport_secure_storage.xml"],
         )
     },
@@ -595,7 +601,7 @@ pub const PLUGINS: &[Plugin] = &[
     Plugin {
         stage: Stage::Beta,
         required_reasons: SQLITE_REASONS,
-        ..paid("sqlite", "lairport-sqlite", "lairport_sqlite::init()", &["sqlite:default"], &[])
+        ..paid("sqlite", "lairport-sqlite", "lairport_sqlite::init()", &["lairport-sqlite:default"], &[])
     },
     Plugin {
         guard: Some("app_files::store"),
