@@ -9,17 +9,20 @@ import { runInNewContext } from 'node:vm';
 const html = readFileSync(new URL('../../src/connect.html', import.meta.url), 'utf8');
 const script = html.split('<script>')[1].split('</script>')[0];
 
-/** Opens the page in an app with these plugins, and answers what it shows. */
-function open(plugins) {
+/** Loads the page in an app with these plugins, at the address `search`, with the app's `settings`. */
+function load(plugins, { search = '', settings } = {}) {
     const element = () => ({
         hidden: true, dataset: {}, style: {}, classList: { toggle() {} },
-        append() {}, after() {}, replaceChildren() {}, showModal() {}, scrollIntoView() {},
+        append() {}, after() {}, replaceChildren() {}, showModal() {}, close() {}, scrollIntoView() {},
+        querySelectorAll: () => [],
     });
-    const elements = {};
+    const go = { value: 'go' };
+    const elements = { '#confirm': { ...element(), querySelectorAll: () => [go] } };
+    const location = { search, pathname: '/' };
     const typed = [...html.matchAll(/data-typed="([^"]*)">([^<]*)</g)].map(([, text, textContent]) => ({
         dataset: { typed: text }, textContent,
     }));
-    const window = { __TAURI_INTERNALS__: { invoke: async () => {} }, __LAIRPORT__: { plugins }, scrollTo() {} };
+    const window = { __TAURI_INTERNALS__: { invoke: async () => {} }, __LAIRPORT__: { plugins }, __LAIRPORT_CONNECT__: settings, scrollTo() {} };
     runInNewContext(script, {
         window,
         URL,
@@ -29,13 +32,20 @@ function open(plugins) {
             querySelector: (selector) => (elements[selector] ??= element()),
             querySelectorAll: (selector) => (selector === '[data-typed]' ? typed : []),
         },
-        location: { search: '', pathname: '/' },
+        location,
+        history: { replaceState() {} },
         localStorage: { getItem: () => null, setItem() {} },
         matchMedia: () => ({ addEventListener() {} }),
         getComputedStyle: () => ({ getPropertyValue: () => '' }),
     });
+    return { elements, typed, go, location };
+}
+
+/** What the page shows in an app with these plugins. */
+function open(plugins) {
+    const { elements, typed } = load(plugins);
     // The button is hidden in the page itself, until the script shows it.
-    return { scan: elements['#scan']?.hidden === false,steps: typed.map((step) => step.textContent) };
+    return { scan: elements['#scan']?.hidden === false, steps: typed.map((step) => step.textContent) };
 }
 
 test('an app with the scanner offers to scan the code', () => {
@@ -44,4 +54,19 @@ test('an app with the scanner offers to scan the code', () => {
 
 test('the desktop app has no scanner, so it asks for the address', () => {
     assert.deepEqual(open(['store']), { scan: false, steps: ['Type the address', 'type the address'] });
+});
+
+test('a link to a page asks, then opens it on the first server', async () => {
+    const settings = { servers: ['https://demo.test'], startPath: '/features', preview: true };
+    const link = (page) => `?page=${encodeURIComponent(page)}`;
+    const { elements, go, location } = load([], { search: link('http://tauri.localhost/deep?from=cold#a'), settings });
+    assert.equal(elements['#host'].textContent, 'demo.test');
+    assert.equal(location.href, undefined);
+    go.onclick();
+    await new Promise(setImmediate);
+    assert.equal(location.href, 'https://demo.test/deep?from=cold#a');
+
+    // The path of a link can't name another server.
+    const other = load([], { search: link('http://tauri.localhost//evil.test/'), settings });
+    assert.equal(other.elements['#host'].textContent, 'demo.test');
 });

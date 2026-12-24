@@ -243,6 +243,7 @@ This release ties offline requests to the user who made them, limits what a scri
 
 #### Pages and the App
 
+- A deep link opens its page in Lairport Preview and in development builds, on the server you opened last. When the link starts the app, the connect page asks first. Before, the link did nothing.
 - One offline request that always gets a `500` no longer blocks the queue: after 8 in a row, over at least an hour, it is marked `failed`. A handler that answers with a redirect no longer runs again on every sync, and a request survives the app closing during a slow send.
 - After a logout, or a login as another user, tabs open their own page, not the last user's. Back skips pages you replaced, and closing a sheet returns to the page under it.
 - A tab such as `/{household}` no longer takes the pages of `/settings`. The more exact tab wins.

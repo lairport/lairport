@@ -1491,6 +1491,24 @@ fn a_preview_link_names_its_server_after_the_hash_or_in_the_query() {
     assert!(page.contains("new URLSearchParams(url.hash.slice(1)).get('url') || url.searchParams.get('url')"));
 }
 
+/// The connect page asks before it opens a page on a server, so a link that starts the app goes there.
+#[test]
+fn a_deep_link_opens_its_page_on_the_server_the_user_picked() {
+    let toml = format!("{MINIMAL}preview = true\n\n[deep_links]\nschemes = [\"acme\"]\n");
+    let config = Config::parse(&toml, "lairport.toml").unwrap();
+    let plugins = config.plugins_rs();
+    assert!(plugins.contains("*LAST.lock().unwrap_or_else(PoisonError::into_inner) = Some(url.clone());"));
+    let page_for = between(&plugins, "\nfn page_for(", "\n}\n");
+    assert!(page_for.contains("servers::last().or_else(|| start_page(config))"), "{page_for}");
+    assert!(page_for.contains("append_pair(\"page\", page.as_str())"), "{page_for}");
+
+    let own = Config::parse(&format!("{MINIMAL}\n[deep_links]\nschemes = [\"acme\"]\n"), "lairport.toml").unwrap();
+    let plugins = own.plugins_rs();
+    let page_for = between(&plugins, "\nfn page_for(", "\n}\n");
+    assert!(page_for.contains("let mut page = start_page(config)?;"), "{page_for}");
+    assert!(!page_for.contains("servers::") && !page_for.contains("_SERVER"), "{page_for}");
+}
+
 #[test]
 fn the_ios_tab_bar_comes_from_tabs_and_rules() {
     let config = Config::parse(FULL, "lairport.toml").unwrap();

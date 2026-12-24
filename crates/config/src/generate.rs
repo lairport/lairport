@@ -7059,8 +7059,11 @@ dependencies {{
         source.push_str(&files_rs(&self.enabled_plugins()));
         if deep_links {
             let list = |items: &[String]| items.iter().map(|item| format!("{item:?}")).collect::<Vec<_>>().join(", ");
+            let [server, no_server] = if self.picks_server() { PICKED_SERVER } else { OWN_SERVER };
             source.push_str(
                 &DEEP_LINKS_RS
+                    .replace("    PAGE_SERVER\n", server)
+                    .replace("    NO_SERVER_YET\n", no_server)
                     .replace("        OAUTH_REDIRECT\n", if self.plugins.oauth { OAUTH_REDIRECT } else { "" })
                     .replace("SCHEMES_PLACEHOLDER", &list(&self.deep_links.schemes))
                     .replace("LINK_HOSTS_PLACEHOLDER", &list(&self.deep_links.hosts)),
@@ -7401,8 +7404,12 @@ fn page_for(config: &tauri::Config, link: &tauri::Url) -> Option<tauri::Url> {
             page.query_pairs_mut().append_pair("open", &server);
             return Some(page);
         }
+        // Any other link to Lairport Preview's website is not a page of a server.
+        if https {
+            return None;
+        }
     }
-    let mut page = start_page(config)?;
+    PAGE_SERVER
     let path = match (link.scheme(), link.host_str()) {
         // `acme://lairport/…` comes back to the app's own plugins, such as OAuth sign-in.
         (scheme, Some(host)) if ours(scheme) && plugins(host) => return None,
@@ -7417,9 +7424,27 @@ fn page_for(config: &tauri::Config, link: &tauri::Url) -> Option<tauri::Url> {
     page.set_path(&path);
     page.set_query(link.query());
     page.set_fragment(link.fragment());
+    NO_SERVER_YET
     Some(page)
 }
 "#;
+
+/// How `page_for` finds the app's server, in place of `PAGE_SERVER`, and what it answers when there
+/// is none yet, in place of `NO_SERVER_YET`: in an app with its own server, and in one that picks it.
+const OWN_SERVER: [&str; 2] = ["    let mut page = start_page(config)?;\n", ""];
+const PICKED_SERVER: [&str; 2] = [
+    "    // The server the user opened last, or none when the link starts the app.
+    let server = servers::last().or_else(|| start_page(config));
+    let mut page = server.clone().unwrap_or_else(connect_page);
+",
+    "    if server.is_none() {
+        // The connect page asks before it opens this page on the first server it offers.
+        let mut connect = connect_page();
+        connect.query_pairs_mut().append_pair(\"page\", page.as_str());
+        return Some(connect);
+    }
+",
+];
 
 /// The arm of `page_for` that leaves an https redirect to the `oauth` plugin.
 const OAUTH_REDIRECT: &str = r#"        // The same, for a provider that only sends people back to an https address.
@@ -8615,6 +8640,13 @@ mod servers {
     ];
 
     static OPEN: Mutex<Vec<Url>> = Mutex::new(Vec::new());
+    static LAST: Mutex<Option<Url>> = Mutex::new(None);
+
+    /// The server the user opened last, where deep links open their page.
+    #[allow(dead_code, reason = "an app without deep links doesn't ask")]
+    pub fn last() -> Option<Url> {
+        LAST.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
 
     /// Whether the user opened the server of the page at `url`.
     #[cfg(desktop)]
@@ -8630,6 +8662,7 @@ mod servers {
     pub fn open_server<R: Runtime>(app: AppHandle<R>, url: &str) -> Result<Vec<String>, String> {
         let url = Url::parse(url).map_err(|error| format!("{url} isn't an address: {error}."))?;
         let servers = opened_with(&url)?;
+        *LAST.lock().unwrap_or_else(PoisonError::into_inner) = Some(url.clone());
         let address = |url: &Url| url.origin().ascii_serialization();
         let addresses = servers.iter().map(address).collect();
         let mut open = OPEN.lock().unwrap_or_else(PoisonError::into_inner);
