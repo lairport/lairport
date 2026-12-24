@@ -20,8 +20,12 @@ li { overflow-wrap: anywhere; }
 <ol id="results"></ol>
 <script type="module">
 // Downloads a 4 MiB file with native.files, uploads it back by its path, posts a File as a form,
-// and checks that refusals throw a TransferError. server.py checks the bytes and the form.
+// and checks that refusals throw a TransferError. server.py checks the bytes and the form. Then it
+// cancels and resumes, moves and copies, shares, and asks for files the app must refuse. The check
+// scripts make those files first.
 import { native, TransferError } from './core.js';
+// The last version before 0.14, as pages that are already deployed have it.
+import { native as released } from './released.js';
 
 const list = document.getElementById('results');
 const bar = document.getElementById('bar');
@@ -104,6 +108,185 @@ await step('a refused upload throws', async () => {
     const error = await native.files.upload('/invalid', new File(['x'], 'a.txt')).then(() => null, (error) => error);
     return [error instanceof TransferError && error.status === 422, `${error?.name} ${error?.status} ${error?.body}`];
 });
+
+const tauri = window.__TAURI_INTERNALS__;
+const channel = () => `__CHANNEL__:${tauri.transformCallback(() => {})}`;
+const address = (path) => new URL(path, location.href).href;
+const names = async () => (await native.files.list()).map((file) => file.name);
+const sent = async (path) => JSON.parse(await native.files.upload('/raw', path, { method: 'PUT' })).ok;
+const reason = (error) => String(error?.message ?? error);
+/** The app's data folder, where cookies, preferences and databases are. */
+const data = await tauri.invoke('plugin:path|resolve_directory', { directory: 14, path: 'check.txt' }).then(
+    (path) => path.replace(/[/\\]check\.txt$/, ''),
+    reason,
+);
+const outside = {
+    android: [`${data}/shared_prefs/check.xml`, `${data}/app_webview/check.txt`, `${data}/check.txt`],
+    ios: [`${data}/check.txt`, `${data}/../../Cookies/check.txt`],
+}[native.platform()] ?? [`${data}/check.txt`, '/etc/passwd'];
+const refusal = /outside the app's own folders|isn't a full path|isn't in the app's folders|isn't a file name/;
+
+/** Runs each call, which the app must refuse for its path, and tells about those it did not. */
+async function allRefused(calls) {
+    const wrong = [];
+    for (const [name, run] of calls) {
+        const answer = await run().then((value) => `it worked: ${JSON.stringify(value)}`, reason);
+        if (!refusal.test(answer)) wrong.push(`${name}: ${answer}`);
+    }
+    return [wrong.length === 0 && calls.length > 0, wrong.join('; ') || `${calls.length} refused`];
+}
+
+await step('refuses to upload other files', () =>
+    allRefused(
+        [...outside, `${data}/lairport-files/../check.txt`, '../check.txt'].flatMap((path) => [
+            [path, () => native.files.upload('/stolen', path, { method: 'PUT' })],
+            // The plugin that pages from before 0.14 call.
+            [`upload plugin, ${path}`, () => tauri.invoke('plugin:upload|upload', { url: address('/stolen'), filePath: path, headers: {}, method: 'PUT', onProgress: channel() })],
+        ]),
+    ));
+
+await step('refuses to download elsewhere', () =>
+    allRefused([
+        ...[outside[0], `${data}/stolen.txt`, `${data}/lairport-files/../stolen.txt`, '../stolen.txt', 'stolen.txt'].map((path) => [
+            `upload plugin, ${path}`,
+            () => tauri.invoke('plugin:upload|download', { url: address('/stolen'), filePath: path, headers: {}, onProgress: channel() }),
+        ]),
+        ...[`${data}/stolen.txt`, '../stolen.txt', 'folder/stolen.txt'].map((name) => [
+            name,
+            () => tauri.invoke('plugin:lairport-transfer|download', { url: address('/stolen'), name, overwrite: true, onProgress: channel() }),
+        ]),
+    ]));
+
+await step('refuses to move, copy, list and delete other files', () =>
+    allRefused([
+        ...outside.flatMap((path) => [
+            [`copy ${path}`, () => native.files.copy(path, 'stolen.txt')],
+            [`move ${path}`, () => native.files.move(path, 'stolen.txt')],
+            [`delete ${path}`, () => native.files.delete(path)],
+        ]),
+        ['copy to the data folder', () => native.files.copy(saved.path, `${data}/stolen.txt`)],
+        ['move to the data folder', () => native.files.move(saved.path, `${data}/stolen.txt`)],
+        ['list the data folder', () => native.files.list(data)],
+    ]));
+
+await step('the store opens only its own files', async () => {
+    const opened = [];
+    for (const path of ['/tmp/x.json', '../x.json', `${data}/x.json`, 'x.db']) {
+        const answer = await tauri.invoke('plugin:store|load', { path, options: {} }).then(() => 'it opened', reason);
+        if (!answer.includes('can only open a .json file')) opened.push(`${path}: ${answer}`);
+    }
+    await tauri.invoke('plugin:store|load', { path: 'lairport.json', options: {} });
+    const value = `kept ${Date.now()}`;
+    await native.storage.put('transfer-check', value);
+    return [opened.length === 0 && (await native.storage.get('transfer-check')) === value, opened.join('; ')];
+});
+
+await step('copy, copy onto itself, move, list and delete', async () => {
+    const copy = await native.files.copy(saved.path, 'copy.bin');
+    const taken = await native.files.copy(saved.path, 'copy.bin').then(() => 'it was replaced', reason);
+    const same = await native.files.copy(copy, copy, { overwrite: true });
+    const listed = (await native.files.list()).find((file) => file.name === 'copy.bin');
+    const whole = same === copy && listed?.size === SIZE && (await sent('copy.bin'));
+    const moved = await native.files.move('copy.bin', 'moved.bin');
+    const after = await names();
+    const isMoved = after.includes('moved.bin') && !after.includes('copy.bin') && (await sent(moved));
+    await native.files.delete(moved);
+    const isDeleted = !(await names()).includes('moved.bin');
+    return [whole && isMoved && isDeleted && taken.includes('already exists'), JSON.stringify({ taken, listed, after, whole, isMoved, isDeleted })];
+});
+
+await step('cancel a download and an upload', async () => {
+    const cancelled = async (run) => {
+        const cancel = new AbortController();
+        const heard = [];
+        const error = await run({
+            signal: cancel.signal,
+            onProgress: (progress) => {
+                heard.push(progress.loaded);
+                cancel.abort();
+            },
+        }).then(() => null, (error) => error);
+        return [error?.name === 'AbortError' && heard.length === 1 && heard[0] < SIZE, `${error?.name} after ${heard}`];
+    };
+    const [download, first] = await cancelled((options) => native.files.download('/slow.bin', options));
+    const [upload, second] = await cancelled((options) => native.files.upload('/slow', saved.path, { method: 'PUT', ...options }));
+    const left = (await names()).filter((name) => name.startsWith('slow'));
+    // The name is free again at once.
+    const again = await native.files.download('/big.bin', { name: 'slow.bin' });
+    const free = again.name === 'slow.bin';
+    await native.files.delete(again.path);
+    return [download && upload && left.length === 0 && free, `${first}; ${second}; left ${JSON.stringify(left)}; then ${again.name}`];
+});
+
+await step('resume a download that was cut off', async () => {
+    // The server cuts the connection each time it is asked for the whole file.
+    const first = await native.files.download('/cut.bin', { resume: true }).then(() => null, (error) => error);
+    const seen = [];
+    const whole = await native.files.download('/cut.bin', { resume: true, onProgress: ({ loaded }) => seen.push(loaded) });
+    const same = await sent(whole.path);
+    await native.files.delete(whole.path);
+    return [['network', 'incomplete'].includes(first?.code) && whole.name === 'cut.bin' && whole.size === SIZE && same, `${first?.code}, then from ${seen[0]} to ${seen.at(-1)}, ${same ? 'the same bytes' : 'other bytes'}`];
+});
+
+await step('a page on @lairport/core 0.13.1 downloads and uploads', async () => {
+    const file = await released.files.download('/big.bin', { name: 'released.bin' });
+    const answer = JSON.parse(await released.files.upload('/raw', file.path, { method: 'PUT' }));
+    await native.files.delete(file.path);
+    return [file.size === SIZE && answer.ok, JSON.stringify(file)];
+});
+
+await step('the page moves during a 200 MB copy', async () => {
+    const size = 200 * 1024 * 1024;
+    const file = await native.files.download(`/large.bin?size=${size}`, { name: 'large.bin' });
+    let frames = 0;
+    let longest = 0;
+    let running = true;
+    let last = performance.now();
+    const began = last;
+    const seen = () => {
+        const now = performance.now();
+        longest = Math.max(longest, now - last);
+        last = now;
+    };
+    const frame = () => {
+        frames++;
+        seen();
+        if (running) requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
+    const copy = await native.files.copy(file.path, 'large copy.bin');
+    seen();
+    running = false;
+    const took = last - began;
+    const copied = (await native.files.list()).find((file) => file.name === 'large copy.bin')?.size;
+    await native.files.delete(copy);
+    await native.files.delete(file.path);
+    // A copy on the main thread would hold back every frame until it ends. One that takes a moment,
+    // as on a disk that shares the bytes, proves nothing.
+    const moving = longest < Math.max(50, Math.min(took / 2, 500));
+    return [moving && copied === size, `${frames} frames in ${Math.round(took)} ms, the longest wait ${Math.round(longest)} ms${took < 100 ? ', too short to tell' : ''}`];
+});
+
+if (native.isMobile()) {
+    await step('upload a recording by its path', async () => {
+        await native.microphone.start();
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        const recording = await native.microphone.stop();
+        const answer = JSON.parse(await native.files.upload('/raw', recording.path, { method: 'PUT' }));
+        return [answer.sound && answer.size === recording.size, `${recording.path}, ${JSON.stringify(answer)}`];
+    });
+
+    if (await fetch('/shares').then((response) => response.json())) {
+        await step('share a 50 MB file by its path', async () => {
+            const file = await native.files.download(`/large.bin?size=${50 * 1024 * 1024}`, { name: 'Tour.bin' });
+            await report('sheet opens', true);
+            // The check script, or you, close the sheet without a choice.
+            const shared = await native.share({ files: [file.path] });
+            await native.files.delete(file.path);
+            return [shared === false, `resolved ${shared}`];
+        });
+    }
+}
 
 document.getElementById('step').textContent = 'Done';
 await fetch(`/result?${new URLSearchParams({ name: 'done', pass: true, detail: list.querySelectorAll('.fail').length + ' failed' })}`);

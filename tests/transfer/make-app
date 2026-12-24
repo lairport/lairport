@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Makes a test app with the transfer plugin (Tauri's upload plugin) in <dir>, loading the check
-# page from http://127.0.0.1:8000 (serve it with server.py; on a phone, `adb reverse tcp:8000 tcp:8000`).
+# Makes a test app with the transfer plugin in <dir>, and the plugins whose files it meets: store,
+# microphone and share. It loads the check page from http://127.0.0.1:8000 (serve it with server.py;
+# on a phone, `adb reverse tcp:8000 tcp:8000`).
 #
 #   tests/transfer/make-app /tmp/transfer-app
 #   cd /tmp/transfer-app && lairport build android --debug --apk
@@ -41,11 +42,18 @@ for (const deps of [app.dependencies, app.devDependencies]) {
 fs.writeFileSync("package.json", JSON.stringify(app, null, 2) + "\n");
 '
 npm install --no-audit --no-fund --loglevel=error
-perl -pi -e 's/^\[plugins\]$/[plugins]\ntransfer = true/' lairport.toml
+perl -pi -e 's/^\[plugins\]$/[plugins]\ntransfer = true\nstore = true\nmicrophone = true\nshare = true/' lairport.toml
 grep -q '^transfer = true' lairport.toml
+printf '\n[permissions]\nmicrophone = "Record audio for the transfer check."\n' >> lairport.toml
 "$lairport" sync
-# The plugin as it is in this repository, not the published one.
-"$repo/plugins/tests/use-plugins" "$PWD" transfer
+# The plugins as they are in this repository, not the published ones. An app that LAIRPORT makes with a
+# version before 0.14, which the checks must fail, has no transfer plugin of ours and keeps its own.
+if grep -q '^lairport-transfer = ' apps/native/Cargo.toml; then
+    "$repo/plugins/tests/use-plugins" "$PWD" transfer microphone share
+fi
+# The @lairport/core that pages deployed before 0.14 have, which must work in this app too.
+npm install --no-save --no-audit --no-fund --loglevel=error 'released-core@npm:@lairport/core@0.13.1'
+cp node_modules/released-core/dist/index.js "$here/page/released.js"
 
 # The page imports the JS package as it is in this repository. A fresh checkout has no
 # node_modules there yet, so install them first.

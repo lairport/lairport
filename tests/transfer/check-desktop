@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# Runs the transfer check page in the Linux desktop app, as check-android runs it on a phone, without
+# the recording and the share sheet, which only phones have. The app gets a home folder of its own, so
+# your Downloads stay as they are. With GTK's broadwayd installed, no window opens on your screen.
+# A copy on a disk that shares the bytes takes no time, and then says nothing about the page meanwhile.
+# TMPDIR=/dev/shm puts the home folder in memory, where it takes long enough. Exits non-zero unless
+# every check passes.
+#
+#   tests/transfer/make-app /tmp/transfer-app
+#   cd /tmp/transfer-app && lairport build desktop --debug -- --no-bundle
+#   tests/transfer/check-desktop /tmp/transfer-app/target/debug/transfer-check
+set -euo pipefail
+
+app="$(realpath "${1:?usage: check-desktop <app>}")"
+here="$(cd "$(dirname "$0")" && pwd)"
+out="$here/out"
+log="$out/server.log"
+mkdir -p "$out"
+home="$(mktemp -d)"
+
+finish() {
+    kill "${running:-}" "${screen:-}" "${server:-}" 2>/dev/null || true
+    wait 2>/dev/null || true
+    rm -rf "$home"
+}
+trap finish EXIT
+
+export HOME="$home" XDG_CONFIG_HOME="$home/config" XDG_DATA_HOME="$home/data" XDG_CACHE_HOME="$home/cache"
+data="$XDG_DATA_HOME/app.lairport.transfercheck"
+mkdir -p "$home/Downloads" "$home/work" "$XDG_CONFIG_HOME" "$data"
+echo 'XDG_DOWNLOAD_DIR="$HOME/Downloads"' > "$XDG_CONFIG_HOME/user-dirs.dirs"
+# A file outside the folders a page may reach. The page asks for it.
+echo secret > "$data/check.txt"
+
+python3 -u "$here/server.py" > "$log" 2>&1 &
+server=$!
+for _ in $(seq 1 100); do
+    python3 -c 'import urllib.request; urllib.request.urlopen("http://127.0.0.1:8000/", timeout=1)' 2>/dev/null && break
+    sleep 0.2
+done
+if command -v broadwayd > /dev/null; then
+    broadwayd --address 127.0.0.1 --port 8087 :7 > /dev/null 2>&1 &
+    screen=$!
+    export GDK_BACKEND=broadway BROADWAY_DISPLAY=:7
+    sleep 1
+fi
+# An app from before 0.14 writes a relative path in the folder it was started from.
+cd "$home/work"
+"$app" > "$out/app.log" 2>&1 &
+running=$!
+
+for _ in $(seq 1 180); do
+    grep -q '^PASS done' "$log" && break
+    kill -0 "$running" 2>/dev/null || { echo 'The app closed:'; tail -20 "$out/app.log"; break; }
+    sleep 1
+done
+size="$(stat -c %s "$home/Downloads/big check.bin" || true)"
+echo "The download is $size bytes."
+# Unfinished downloads are hidden from the page, so look in the folders.
+left="$(find "$home" -name '*.part*' -o -name 'stolen*')"
+[[ -z "$left" ]] || echo "FAIL left behind: $left" >> "$log"
+[[ "$(cat "$data/check.txt")" == secret ]] || echo "FAIL changed: $data/check.txt" >> "$log"
+cat "$log"
+grep -q '^PASS done 0 failed' "$log" && ! grep -q '^FAIL' "$log" && [[ "$size" == 4194304 ]]
