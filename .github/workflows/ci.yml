@@ -199,6 +199,10 @@ jobs:
         working-directory: .
         run: node --test tests/visual/report.test.mjs
 
+      - name: Test the driver for native screens
+        working-directory: .
+        run: node --test tests/visual/native-driver.test.mjs
+
       - run: npm ci
 
       # The script that every app puts in its pages, against the Inertia that `npm ci` installed.

@@ -1,12 +1,28 @@
 // The screens each starter kit's check takes, in order. A step can switch the device to dark mode,
 // visit a page, click a button, fill and submit a form, run SQL against the app's database, check
 // what the server stored with `query` and `equals`, and take a screenshot named `screen`, whose
-// page must match `expect`. On Android, `recreate: true` makes the app's activity again, and
-// `native` is text the step's native screen must show. A step with `phone: true` runs only on the
-// iOS and Android apps, and one with `debug: true` only on debug builds, not the cloud's release
-// APK. Against a deployed server (`--upstream`), steps with `upstream: true` run too, SQL is
-// skipped, and a `query` is checked with its `page` instead: a prop on that page, such as the
-// signed-in user's name.
+// page must match `expect`. On Android, `recreate: true` makes the app's activity again. A step
+// with `phone: true` runs only on the iOS and Android apps, and one with `debug: true` only on
+// debug builds, not the cloud's release APK. Against a deployed server (`--upstream`), steps with
+// `upstream: true` run too, SQL is skipped, and a `query` is checked with its `page` instead: a
+// prop on that page, such as the signed-in user's name.
+//
+// These work a native screen by touch, on the iOS and Android apps. A control is named by its test
+// name, such as a field's `email` or a form's `submit`, or else by its text:
+//   nativeFill: { email: '...' }   types in each field, in place of what it holds
+//   nativeScroll: 'Log out'        scrolls down until the control is on screen
+//   nativeTap: 'submit'            taps the control
+//   nativeText: '...'              the screen must show this text
+//   nativeGone: '...'              the screen must no longer show it
+// These break the server on purpose, at the proxy in front of it:
+//   fault: { path: '/login', method: 'POST', status: 500, headers: {} }
+//                                  each request to the path gets this answer. In place of `status`,
+//                                  `close: true` drops the connection, `delay: 3000` waits that many
+//                                  milliseconds, and `rewrite: (body) => body` changes the reply.
+//                                  Without `method`, every request to the path.
+//   faultClear: true               the server answers again
+//   requests: { method: 'POST', path: '/login', equals: 1 }
+//                                  how many requests came since the last `fault`
 const user = { name: 'Ada Lovelace', email: 'ada@example.com', password: 'cleared-for-takeoff' };
 
 const firstPage = [
@@ -95,8 +111,8 @@ export const plans = {
     ],
 
     // The hybrid kit's pages, with login, register, the dashboard, and the settings pages drawn as
-    // the kit's SwiftUI and Compose screens. The check drives the page under each screen, which
-    // still makes every visit, so the screenshots show what each screen drew from the page's props.
+    // the kit's SwiftUI and Compose screens. The check registers and moves between pages on the page
+    // under each screen, which still makes every visit, and logs out and in by touch.
     native: [
         { visit: '/login', screen: 'login', label: 'Log in, a native screen', expect: '^/login$' },
         { visit: '/register', screen: 'register', label: 'Register, a native screen without the header', expect: '^/register$' },
@@ -104,15 +120,23 @@ export const plans = {
         { query: `select count(*) from users where email = '${user.email}'`, equals: '1', label: 'Registering creates the user on the server' },
         { sql: `update users set email_verified_at = now() where email = '${user.email}'` },
         { visit: '/dashboard', screen: 'dashboard', label: "Dashboard, a native screen with the user's name from its props", expect: '^/dashboard$' },
-        { visit: '/settings/profile', screen: 'settings', label: "Profile settings, a native screen with the user's email", expect: '^/settings/profile$', native: user.email },
+        // By touch: each tap and typed letter goes to the native screen, not to the page under it.
+        { nativeScroll: 'Log out', nativeTap: 'Log out', nativeGone: user.name, label: 'Log out on the native dashboard leaves it' },
+        { visit: '/dashboard', expectPath: '/login', label: 'Log out on the native dashboard signs the app out' },
+        {
+            nativeFill: { email: user.email, password: 'wrong-password' }, nativeTap: 'submit',
+            nativeText: 'These credentials do not match our records.', label: 'A wrong password on the native login screen shows the error',
+        },
+        { nativeFill: { password: user.password }, nativeTap: 'submit', nativeText: user.name, label: 'The right password on the native login screen opens the dashboard' },
+        { visit: '/settings/profile', screen: 'settings', label: "Profile settings, a native screen with the user's email", expect: '^/settings/profile$', nativeText: user.email },
         { visit: '/settings/password', screen: 'password', label: 'Password settings, a native screen', expect: '^/settings/password$' },
-        { visit: '/settings/appearance', screen: 'appearance', label: 'Appearance settings, a native screen', expect: '^/settings/appearance$', native: 'System' },
+        { visit: '/settings/appearance', screen: 'appearance', label: 'Appearance settings, a native screen', expect: '^/settings/appearance$', nativeText: 'System' },
         { dark: true },
         { visit: '/dashboard', screen: 'dashboard-dark', label: 'Dashboard in dark mode', expect: '^/dashboard$' },
         { dark: false },
         // Android makes the activity again after a change such as a theme overlay. The plugin must
         // move to the new activity, or no screen shows over the new WebView.
-        { recreate: true, visit: '/dashboard', native: user.name, label: 'The native dashboard shows again after Android makes the activity again' },
+        { recreate: true, visit: '/dashboard', nativeText: user.name, label: 'The native dashboard shows again after Android makes the activity again' },
         { secrets: true, label: 'No session or CSRF cookie in the device log' },
     ],
 

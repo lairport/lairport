@@ -16,15 +16,18 @@
 // The app must be built and migrated, with DATABASE_URL set. Android needs a running emulator,
 // iOS a booted simulator. Exits 1 when a screen differs from its reference or can't be taken; a
 // screen without a reference yet is reported as new and doesn't fail the run.
+//
+// On Android the check changes a few of the device's settings, such as dark mode and the text
+// size, and puts them back when it ends, also after an error or Ctrl+C.
 import { spawn, spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync, createWriteStream } from 'node:fs';
-import http from 'node:http';
-import https from 'node:https';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { compare } from './compare.mjs';
+import { androidDriver, CUTOUT_OVERLAY, iosDriver, saveAndroidSettings } from './native-driver.mjs';
 import { plans } from './plans.mjs';
+import { startProxy } from './proxy.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const { values: args } = parseArgs({
@@ -96,165 +99,25 @@ const stopTree = (child) => {
     }
 };
 process.on('exit', () => stopTree(server));
+// Ctrl+C and a stopped job end the check through `exit` too, so what it started and changed is
+// put back.
+for (const [signal, code] of [['SIGINT', 130], ['SIGTERM', 143], ['SIGHUP', 129]]) process.on(signal, () => process.exit(code));
 server?.stdout.pipe(serverLog);
 server?.stderr.pipe(serverLog);
 
-// The proxy: commands for driver.js, its reports, and every other request passed to the server.
-const driver = readFileSync(join(here, '../../crates/cli/verify/driver.js'), 'utf8');
-const reports = [];
-const commands = [];
-let waiting = [];
-let currentPage = null;
-let reportArrived = () => {};
-// The session and CSRF cookies the server hands out, which must never show up in a log.
-const secrets = new Set();
-// With --upstream, the props of the last full page the server sent, such as auth.user.
-let lastProps = null;
-const pageProps = (html) => {
-    const json = /<script[^>]*data-page[^>]*>([\s\S]*?)<\/script>/.exec(html)?.[1]
-        ?? /data-page="([^"]*)"/.exec(html)?.[1]?.replace(/&quot;/g, '"').replace(/&#039;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
-    try {
-        return JSON.parse(json ?? 'null')?.props ?? null;
-    } catch {
-        return null;
-    }
-};
-// Full page loads by address, so a deep link can be shown to open its page exactly once.
-const pageLoads = new Map();
-// Right to left: each page gets dir="rtl", as an app in Arabic or Hebrew would set it.
-let rtl = false;
-// A page that shows the safe areas and has a field at the bottom of the screen, for the keyboard.
-const insetsPage = `<!doctype html><html><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>Insets</title>
-<style>body { margin: 0; min-height: 100vh; font: 16px system-ui, sans-serif; background: #fff; color: #18181b; }
-main { padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) 0 max(16px, env(safe-area-inset-left)); }
-textarea { position: fixed; left: 0; right: 0; bottom: 0; height: 22vh; box-sizing: border-box; width: 100%; border: 0; border-top: 2px solid #18181b;
-  padding: 12px 16px env(safe-area-inset-bottom); font: inherit; background: #f4f4f5; }</style>
-<script src="/__lairport/driver.js"></script></head>
-<body><main><h1>Safe areas</h1><p>The page starts below the status bar, and the field stays above the keyboard.</p></main>
-<textarea aria-label="Note" placeholder="Type a note"></textarea></body></html>`;
-
-// Sends the next command to the page that reported last, which is the one on screen.
-function deliver() {
-    const index = waiting.findIndex((poll) => poll.page === currentPage);
-    if (commands.length && index >= 0) {
-        const [{ response }] = waiting.splice(index, 1);
-        const next = commands.shift();
-        log(`Sending ${next.type} ${next.path ?? next.text ?? Object.keys(next.fields ?? {}).join(', ')}.`);
-        response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(next));
-    }
-}
-
-const proxy = http.createServer((request, response) => {
-    if (request.url === '/__lairport/insets') {
-        return response.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }).end(insetsPage);
-    }
-    if (request.url === '/__lairport/driver.js') {
-        return response.writeHead(200, { 'content-type': 'text/javascript', 'cache-control': 'no-store' }).end(driver);
-    }
-    if (request.url.startsWith('/__lairport/next')) {
-        const poll = { page: new URL(request.url, 'http://check').searchParams.get('page'), response };
-        waiting.push(poll);
-        const timer = setTimeout(() => {
-            waiting = waiting.filter((other) => other !== poll);
-            if (!response.writableEnded) response.writeHead(204).end();
-        }, 20000);
-        response.on('close', () => {
-            clearTimeout(timer);
-            waiting = waiting.filter((other) => other !== poll);
-        });
-        return deliver();
-    }
-    if (request.url === '/__lairport/report') {
-        let body = '';
-        request.on('data', (chunk) => (body += chunk));
-        request.on('end', () => {
-            const report = JSON.parse(body);
-            reports.push(report);
-            if (report.type === 'ready') currentPage = report.page;
-            log(`Page reports ${report.type}: ${report.path ?? ''} ${report.message ?? ''}`.trim());
-            reportArrived();
-            response.writeHead(204).end();
-            deliver();
-        });
-        return;
-    }
-    const headers = { ...request.headers };
-    delete headers['accept-encoding'];
-    // A deployed server sees its own address, as if the app had loaded it directly.
-    if (upstreamUrl) {
-        headers.host = upstreamUrl.host;
-        for (const name of ['origin', 'referer']) {
-            if (headers[name]) headers[name] = headers[name].replace(/^https?:\/\/[^/]+/, upstreamUrl.origin);
-        }
-    }
-    const target = upstreamUrl
-        ? { protocol: 'https:', host: upstreamUrl.hostname, port: upstreamUrl.port || 443, servername: upstreamUrl.hostname }
-        : { host: '127.0.0.1', port: port + 1 };
-    const upstream = (upstreamUrl ? https : http).request({ ...target, method: request.method, path: request.url, headers }, (reply) => {
-        if (upstreamUrl) {
-            // The app talks plain http to the proxy: keep its redirects here, and its cookies too,
-            // which a Secure flag would keep off http.
-            if (reply.headers.location?.startsWith(upstreamUrl.origin)) {
-                reply.headers.location = reply.headers.location.slice(upstreamUrl.origin.length) || '/';
-            }
-            reply.headers['set-cookie'] &&= [reply.headers['set-cookie']].flat()
-                .map((cookie) => cookie.replace(/;\s*secure/gi, '').replace(/;\s*(domain=[^;]*|partitioned)/gi, '').replace(/samesite=none/gi, 'SameSite=Lax'));
-            delete reply.headers['strict-transport-security'];
-        }
-        // Behind a tunnel the server sees plain http and doesn't trust its X-Forwarded-Proto (Laravel
-        // Cloud is trusted on its own), so it redirects to http://<public host>. A release build
-        // won't load that; put back the https the app came in on.
-        if (publicUrl && reply.headers.location?.startsWith(`http://${publicUrl.host}`)) {
-            reply.headers.location = `https://${reply.headers.location.slice('http://'.length)}`;
-        }
-        for (const cookie of [reply.headers['set-cookie'] ?? []].flat()) {
-            const [, name, value] = /^([^=]+)=([^;]*)/.exec(cookie) ?? [];
-            if (value && /session|xsrf/i.test(name)) {
-                secrets.add(value);
-                secrets.add(decodeURIComponent(value));
-            }
-        }
-        const html = (reply.headers['content-type'] ?? '').includes('text/html');
-        if (html && request.method === 'GET') pageLoads.set(request.url, (pageLoads.get(request.url) ?? 0) + 1);
-        if (!html) {
-            response.writeHead(reply.statusCode, reply.headers);
-            return reply.pipe(response);
-        }
-        const chunks = [];
-        reply.on('data', (chunk) => chunks.push(chunk));
-        reply.on('end', () => {
-            const tag = `${rtl ? '<script>document.documentElement.dir = "rtl";</script>' : ''}<script src="/__lairport/driver.js"></script>`;
-            let page = Buffer.concat(chunks).toString('utf8');
-            if (upstreamUrl) {
-                page = page.replaceAll(upstreamUrl.origin, '');
-                if (request.method === 'GET') lastProps = pageProps(page);
-            }
-            page = page.includes('</head>') ? page.replace('</head>', `${tag}</head>`) : tag + page;
-            const replyHeaders = { ...reply.headers };
-            delete replyHeaders['content-length'];
-            response.writeHead(reply.statusCode, replyHeaders);
-            response.end(page);
-        });
-    });
-    upstream.on('error', (error) => response.writeHead(502).end(String(error)));
-    request.pipe(upstream);
-});
-await new Promise((done) => proxy.listen(port, '127.0.0.1', done));
-// Also on IPv6's loopback, where `localhost` can point, for the check that another origin can't
-// call native code.
-const proxy6 = http.createServer((request, response) => proxy.emit('request', request, response));
-proxy6.on('error', () => {});
-proxy6.listen(port, '::1');
 // With TLS_CERT and TLS_KEY (PEM files), the proxy also answers HTTPS on --url's port, for a
 // release build whose server.url names a host that resolves to 127.0.0.1, such as
 // ci-device.lairport.app: adb reverse carries the device's 127.0.0.1 to this machine.
 const tlsPort = publicUrl?.protocol === 'https:' && process.env.TLS_CERT ? Number(publicUrl.port || 443) : null;
-if (tlsPort) {
-    const secure = https.createServer({ cert: readFileSync(process.env.TLS_CERT), key: readFileSync(process.env.TLS_KEY) },
-        (request, response) => proxy.emit('request', request, response));
-    await new Promise((done) => secure.listen(tlsPort, '127.0.0.1', done));
-}
+const proxy = await startProxy({
+    port,
+    serverPort: port + 1,
+    publicUrl,
+    upstreamUrl,
+    tls: tlsPort && { port: tlsPort, cert: readFileSync(process.env.TLS_CERT), key: readFileSync(process.env.TLS_KEY) },
+    log,
+});
+const { reports, secrets, pageLoads, nextReport, command } = proxy;
 
 async function waitFor(what, test, seconds) {
     const deadline = Date.now() + seconds * 1000;
@@ -274,30 +137,16 @@ if (!up) {
 }
 log(`The Laravel server answers at ${serverUrl}, behind the proxy on ${port}.`);
 
-// Waits for driver.js to report after the given count of reports.
-async function nextReport(after, seconds) {
-    const deadline = Date.now() + seconds * 1000;
-    while (reports.length <= after && Date.now() < deadline) {
-        await new Promise((done) => {
-            reportArrived = done;
-            setTimeout(done, 1000);
-        });
-    }
-    return reports.length > after ? reports[reports.length - 1] : null;
-}
-
-let commandId = 0;
-async function command(body, seconds = 60) {
-    const after = reports.length;
-    commands.push({ id: ++commandId, ...body });
-    deliver();
-    return nextReport(after, seconds);
-}
-
 // Each platform's way to install, launch, switch to dark mode, and take a screenshot.
 const adb = (...list) => run('adb', list, { allowFailure: true });
 const simctl = (...list) => run('xcrun', ['simctl', ...list], { allowFailure: true });
+const axe = (...list) => {
+    const booted = JSON.parse(simctl('list', 'devices', 'booted', '--json').stdout || '{}');
+    const udid = Object.values(booted.devices ?? {}).flat()[0]?.udid;
+    return run('axe', [...list, '--udid', udid], { allowFailure: true });
+};
 const appId = /\nid = "([^"]+)"/.exec(readFileSync(join(app, 'lairport.toml'), 'utf8'))?.[1];
+const android = androidDriver({ adb, sleep });
 let desktopApp;
 let iosRtl = false;
 let androidLog = '';
@@ -314,7 +163,9 @@ function androidDemoMode() {
 }
 const platforms = {
     android: {
+        native: android,
         prepare() {
+            process.on('exit', saveAndroidSettings(adb, appId));
             adb('reverse', `tcp:${port}`, `tcp:${port}`);
             if (tlsPort) adb('reverse', `tcp:${tlsPort}`, `tcp:${tlsPort}`);
             adb('install', '-r', args.bundle);
@@ -371,38 +222,18 @@ const platforms = {
         // Android makes the activity again for a change the app doesn't take itself, such as a
         // theme overlay turned on after boot. A display cutout overlay is one.
         recreate(on) {
-            adb('shell', 'cmd', 'overlay', on ? 'enable' : 'disable', 'com.android.internal.display.cutout.emulation.corner');
+            adb('shell', 'cmd', 'overlay', on ? 'enable' : 'disable', CUTOUT_OVERLAY);
         },
-        // The text of the native screen, which a uiautomator dump lists under its ComposeView.
-        nativeText() {
-            adb('shell', 'uiautomator', 'dump', '/sdcard/ui.xml');
-            const ui = adb('shell', 'cat', '/sdcard/ui.xml').stdout ?? '';
-            const texts = [];
-            let depth = 0;
-            for (const [tag] of ui.matchAll(/<\/node>|<node [^>]*>/g)) {
-                if (tag === '</node>') {
-                    if (depth) depth--;
-                    continue;
-                }
-                if (depth || tag.includes('class="androidx.compose.ui.platform.ComposeView"')) {
-                    const text = /\btext="([^"]+)"/.exec(tag)?.[1];
-                    if (text) texts.push(text);
-                    if (!tag.endsWith('/>')) depth++;
-                }
-            }
-            return texts.join(' | ');
-        },
-        screenshot() {
+        async screenshot() {
             // A loaded CI emulator shows "System UI isn't responding" and the like over the app;
             // tap Wait until it's gone, so the screenshot shows the app.
             for (let tries = 0; tries < 5; tries++) {
-                adb('shell', 'uiautomator', 'dump', '/sdcard/ui.xml');
-                const ui = adb('shell', 'cat', '/sdcard/ui.xml').stdout ?? '';
-                if (!ui.includes("isn't responding")) break;
-                const wait = /text="Wait"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/.exec(ui);
+                const nodes = (await android.nodes(1)) ?? [];
+                if (!nodes.some((node) => node.text.includes("isn't responding"))) break;
                 log(`Dismissing a system "isn't responding" dialog.`);
-                if (wait) adb('shell', 'input', 'tap', String((+wait[1] + +wait[3]) >> 1), String((+wait[2] + +wait[4]) >> 1));
-                spawnSync(process.execPath, ['-e', 'setTimeout(() => {}, 1500)']);
+                // The dialog can close on its own before the tap.
+                if (nodes.some((node) => node.text === 'Wait')) await android.tap('Wait').catch(() => {});
+                await sleep(1500);
             }
             return run('adb', ['exec-out', 'screencap', '-p'], { encoding: 'buffer' }).stdout;
         },
@@ -412,6 +243,7 @@ const platforms = {
         },
     },
     ios: {
+        native: iosDriver({ axe, sleep, log }),
         prepare() {
             if (!existsSync(args.bundle)) throw new Error(`No app at ${args.bundle}.`);
             simctl('status_bar', 'booted', 'override', '--time', '9:41', '--dataNetwork', 'wifi', '--wifiMode', 'active', '--wifiBars', '3',
@@ -426,29 +258,11 @@ const platforms = {
         stop() {
             simctl('terminate', 'booted', appId);
         },
-        // The text of the native screen: the app's accessibility tree, which leaves out the page
-        // under a screen, so it lists the screen's labels and field values and the native chrome.
-        nativeText() {
-            const booted = JSON.parse(simctl('list', 'devices', 'booted', '--json').stdout || '{}');
-            const udid = Object.values(booted.devices ?? {}).flat()[0]?.udid;
-            const described = run('axe', ['describe-ui', '--udid', udid], { allowFailure: true });
-            if (!described.stdout) log(`axe describe-ui: ${(described.stderr || described.error?.message || 'no output').trim()}`);
-            const ui = described.stdout || '[]';
-            const texts = [];
-            const walk = (node) => {
-                for (const text of [node.AXLabel, node.AXValue]) if (typeof text === 'string' && text) texts.push(text);
-                (node.children ?? []).forEach(walk);
-            };
-            [JSON.parse(ui)].flat().forEach(walk);
-            return texts.join(' | ');
-        },
         link(url) {
             simctl('openurl', 'booted', url);
             // iOS asks "Open in “App”?" before a link from outside any app opens one with a custom
             // scheme. Tap Open, as a person would; AXe works the simulator's accessibility tree.
-            const booted = JSON.parse(simctl('list', 'devices', 'booted', '--json').stdout || '{}');
-            const udid = Object.values(booted.devices ?? {}).flat()[0]?.udid;
-            const tapped = run('axe', ['tap', '--label', 'Open', '--wait-timeout', '8', '--udid', udid], { allowFailure: true });
+            const tapped = axe('tap', '--label', 'Open', '--wait-timeout', '8');
             if (tapped.status !== 0) log(`No "Open in" alert to tap: ${(tapped.stderr || tapped.stdout || tapped.error?.message || '').trim()}`);
         },
         textSize(large) {
@@ -573,7 +387,7 @@ async function screen(step, landed) {
     try {
         // The native header and tab bar update after the page; give them a moment.
         await sleep(1500);
-        const raw = device.screenshot();
+        const raw = await device.screenshot();
         writeFileSync(join(out, `${step.screen}.full.png`), raw);
         Object.assign(entry, await compare(raw, join(references, `${step.screen}.png`), out, step.screen, step.tolerance));
         if (!landed) {
@@ -625,11 +439,19 @@ try {
         if (step.rtl !== undefined) {
             // Every page gets dir="rtl" from the proxy; the phones also flip their native views,
             // which needs a fresh launch.
-            rtl = step.rtl;
+            proxy.rtl = step.rtl;
             if (device.rtl) {
-                device.rtl(rtl);
+                device.rtl(proxy.rtl);
                 landed = await relaunch();
             }
+            return;
+        }
+        if (step.fault) {
+            proxy.fault(step.fault);
+            return;
+        }
+        if (step.faultClear) {
+            proxy.clearFaults();
             return;
         }
         if (step.link) {
@@ -713,15 +535,41 @@ try {
         if (step.visit && step.expectPath) {
             check(step.label, !clickError && landed?.path === step.expectPath, step.expectPath, clickError ?? landed?.path ?? 'no page');
         }
-        if (step.native && device.nativeText) {
-            // Compose draws a moment after the page, and the simulator's accessibility tree can
-            // come back empty while it settles, so read it a few times before failing.
-            let text = '';
-            for (let tries = 0; tries < 5 && !text.includes(step.native); tries++) {
-                await sleep(1500);
-                text = device.nativeText();
+        if (device.native) {
+            try {
+                for (const [name, value] of Object.entries(step.nativeFill ?? {})) await device.native.fill(name, value);
+                if (step.nativeScroll) await device.native.scrollTo(step.nativeScroll);
+                if (step.nativeTap) await device.native.tap(step.nativeTap);
+            } catch (error) {
+                check(step.label ?? `Use ${step.nativeTap ?? step.nativeScroll ?? Object.keys(step.nativeFill).join(', ')} on the native screen`, false, 'the control to answer', error.message);
+                return;
             }
-            check(step.label, text.includes(step.native), `${step.native} on the native screen`, text || 'no native screen');
+            // A screen draws a moment after its page, and a form takes the server a moment, so read
+            // it a few times before failing. Text that can't be read isn't gone.
+            const reads = async (test) => {
+                let text = null;
+                for (let tries = 0; tries < 10; tries++) {
+                    await sleep(1500);
+                    text = await device.native.text();
+                    if (text !== null && test(text)) return [true, text];
+                }
+                return [false, text];
+            };
+            if (step.nativeText) {
+                const [ok, text] = await reads((shown) => shown.includes(step.nativeText));
+                check(step.label, ok, `${step.nativeText} on the native screen`, text || 'no native screen');
+            }
+            if (step.nativeGone) {
+                const [ok, text] = await reads((shown) => !shown.includes(step.nativeGone));
+                check(step.label, ok, `no ${step.nativeGone} on the native screen`, text ?? 'a screen that could not be read');
+            }
+        }
+        if (step.requests) {
+            const { method, path, equals } = step.requests;
+            // Long enough for a request too many to show up.
+            await sleep(3000);
+            const count = proxy.requestCount(method, path);
+            check(step.label, count === equals, `${equals} of ${method} ${path}`, String(count));
         }
         if (step.fill) landed = await command({ type: 'fill', fields: step.fill, submit: step.submit, stay: step.stay });
         if (step.sql && !upstreamUrl) {
@@ -731,7 +579,7 @@ try {
         // A deployed server's database is out of reach: read what it stored from a page's props.
         if (step.query && upstreamUrl && step.page) {
             landed = await command({ type: 'visit', path: step.page.visit });
-            const got = step.page.prop.split('.').reduce((value, key) => value?.[key], lastProps) ?? null;
+            const got = step.page.prop.split('.').reduce((value, key) => value?.[key], proxy.lastProps) ?? null;
             const status = got === step.page.equals ? 'pass' : 'fail';
             results.checks.push({ label: step.label, status, expected: String(step.page.equals), got: String(got) });
             log(`${step.label}: ${status} (expected ${step.page.equals}, got ${got})`);
@@ -782,10 +630,8 @@ try {
     stopTree(desktopApp);
     stopTree(server);
     device.textSize?.(false);
-    if (rtl) device.rtl?.(false);
+    if (proxy.rtl) device.rtl?.(false);
     proxy.close();
-    proxy.closeAllConnections?.();
-    proxy6.close();
 }
 
 writeFileSync(join(out, 'results.json'), JSON.stringify(results, null, 2));
