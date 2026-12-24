@@ -206,6 +206,43 @@ impl AppStore {
         }
     }
 
+    /// The highest build number App Store Connect has for the iOS app, or for one `version` of it;
+    /// 0 for none. Of a number such as `7.1`, only the 7 counts.
+    pub fn highest_build(&self, app: &str, version: Option<&str>) -> Result<u64> {
+        let mut path = format!(
+            "/v1/builds?filter[app]={app}&filter[preReleaseVersion.platform]=IOS&fields[builds]=version&limit=200"
+        );
+        if let Some(version) = version {
+            path.push_str(&format!("&filter[preReleaseVersion.version]={version}"));
+        }
+        let mut highest = 0;
+        loop {
+            let body = self.get(&path, "read builds")?;
+            for build in data(&body) {
+                let number = build["attributes"]["version"].as_str().unwrap_or_default();
+                let first = number.split('.').next().and_then(|first| first.parse().ok()).ok_or_else(|| {
+                    miette!(
+                        code = "app_store::unexpected_answer",
+                        help = "look up the highest build number in App Store Connect under TestFlight",
+                        "App Store Connect has a build with the number `{number}`, which is not a number"
+                    )
+                })?;
+                highest = highest.max(first);
+            }
+            let Some(next) = body["links"]["next"].as_str() else { return Ok(highest) };
+            path = next
+                .strip_prefix(&self.base)
+                .ok_or_else(|| {
+                    miette!(
+                        code = "app_store::unexpected_answer",
+                        help = "look up the highest build number in App Store Connect under TestFlight",
+                        "App Store Connect's next page of builds is at another address: {next}"
+                    )
+                })?
+                .to_owned();
+        }
+    }
+
     /// Gives these TestFlight groups the build.
     pub fn add_to_groups(&self, build: &str, groups: &[String]) -> Result<()> {
         let data: Vec<Value> = groups.iter().map(|id| json!({ "type": "betaGroups", "id": id })).collect();

@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use ureq::ResponseExt;
 
+use crate::commands::build;
 use crate::commands::credentials::profile_flag;
 use crate::commands::sync;
 use crate::commands::upgrade::{self, Skew};
@@ -1500,7 +1501,7 @@ fn release_checks(project: &Project, config: &Config, platform: Option<Platform>
     checks.extend(sync::config_warnings(project, &with_screens).into_iter().map(|(key, why)| Check::warn(G, key, why)));
 
     if platform.is_none_or(|p| p == Platform::Android) {
-        match crate::commands::build::check_upload_key(config, profile) {
+        match build::check_upload_key(config, profile) {
             Ok(()) => checks.push(Check::ok(G, "Android upload key", format!("~/{}", config.android_key_file()))),
             Err(error) => {
                 let missing =
@@ -1522,6 +1523,7 @@ fn release_checks(project: &Project, config: &Config, platform: Option<Platform>
                     .manual_fix(format!("lairport credentials android setup{flag}")),
             ),
         }
+        checks.extend(build_number_check(project, config, Platform::Android));
         let gradle = project.native_dir().join(lairport_config::ANDROID_GRADLE);
         // The last `targetSdk` wins: `sync` writes `android.target_sdk` after Tauri's own.
         let target = std::fs::read_to_string(&gradle).ok().and_then(|text| {
@@ -1602,8 +1604,42 @@ fn release_checks(project: &Project, config: &Config, platform: Option<Platform>
                 Check::fail(G, "App Store Connect key", "APPLE_API_KEY and APPLE_API_ISSUER are not set").hint(hint),
             ),
         }
+        checks.extend(build_number_check(project, config, Platform::Ios));
     }
     checks
+}
+
+/// Whether the store takes `app.build`, and the next number it takes when it doesn't. Without the
+/// store's key there is nothing to read it with, which has a check of its own.
+fn build_number_check(project: &Project, config: &Config, platform: Platform) -> Option<Check> {
+    const G: &str = "Release";
+    const NAME: &str = "Build number";
+    if !build::has_store_key(config, platform) {
+        return None;
+    }
+    let (store, number) = (build::store(platform), config.app.build);
+    Some(match build::taken(config, platform, number) {
+        Ok(None) => Check::ok(G, NAME, format!("{number} is free in {store}")),
+        Ok(Some(highest)) => {
+            let next = highest + 1;
+            Check::warn(
+                G,
+                NAME,
+                format!("app.build is {number}, but {store} already has build {highest}; the next free one is {next}"),
+            )
+            .hint(format!(
+                "set `build = {next}` under [app] in {}, or build with `--build-number auto`",
+                project.config_file()
+            ))
+        }
+        Err(error) => {
+            let check = Check::warn(G, NAME, format!("not checked in {store}: {error}"));
+            match error.help() {
+                Some(help) => check.hint(help.to_string()),
+                None => check,
+            }
+        }
+    })
 }
 
 /// The home directory: HOME, or USERPROFILE on Windows, which does not set HOME.

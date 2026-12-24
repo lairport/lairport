@@ -376,7 +376,7 @@ Creates the Xcode or Gradle project in apps/native/gen if it is missing, generat
 * `--apk` — Android only: build an APK
 * `--aab` — Android only: build an AAB for Google Play
 * `--release` — Build for the stores: an .ipa for App Store Connect, or an AAB with the architectures in release.android_targets
-* `--build-number <NUMBER>` — Use this build number instead of app.build. Stores reject a number they have already seen
+* `--build-number <NUMBER>` — Use this build number instead of app.build. Stores reject a number they have already seen. `auto` is one above the highest number in Google Play or App Store Connect, or app.build if that is higher. It reads the store with the key that `submit` uses
 * `--cloud` — Build on Lairport Cloud instead of this machine, then download the build to target/mobile-cloud: Android's APK, or its AAB with --aab or --release, or the desktop's Linux and Windows installers (alpha), signed with the keys on the app's Signing page in the dashboard. An APK ends with a QR code that installs it on a phone. Asks first when the app has no upload key in the cloud. Needs `lairport login`
 * `--target <SYSTEM>` — Desktop with --cloud: build installers only for this system, linux or windows. Repeat it for both, the default. macOS cloud builds are coming soon
 

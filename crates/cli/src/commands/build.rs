@@ -8,12 +8,14 @@ use std::time::SystemTime;
 use lairport_config::{ANDROID_SIGNING_ENV, Config};
 use miette::{Result, miette};
 
+use crate::app_store::{ApiKey, AppStore};
 use crate::artifact::{self, BuildRecord};
-use crate::commands::sync;
+use crate::commands::{submit, sync};
+use crate::play::{Play, ServiceAccount};
 use crate::process::Process;
 use crate::project::{DEVELOPMENT, DevState, PRODUCTION, Project, local_url, on_this_machine};
 use crate::tauri::PackageManager;
-use crate::{BuildArgs, DesktopTarget, Platform, native, tauri, ui, updater};
+use crate::{BuildArgs, BuildNumber, DesktopTarget, Platform, native, tauri, ui, updater};
 
 /// `build android --cloud` and `build desktop --cloud`: checks what the cloud can't fix for the
 /// developer, then builds there.
@@ -144,13 +146,16 @@ fn cloud(project: &Project, config: &Config, args: &BuildArgs) -> Result<u8> {
     };
     // The prompt may have saved a new server.url, which the build reports to the cloud.
     let config = &project.config()?;
-    let track =
-        args.submit.as_ref().map(|to| to.clone().unwrap_or_else(|| crate::commands::submit::play_track(&built)));
+    let track = args.submit.as_ref().map(|to| to.clone().unwrap_or_else(|| submit::play_track(&built)));
     crate::cloud::build(
         project,
         config,
         kind,
-        args.build_number,
+        // Without a number, the cloud picks one above the store's highest itself.
+        match args.build_number {
+            Some(BuildNumber::Number(number)) => Some(number),
+            Some(BuildNumber::Auto) | None => None,
+        },
         profile.as_deref().filter(|name| *name != PRODUCTION),
         args.environment.as_deref(),
         !args.no_wait,
@@ -298,8 +303,99 @@ fn check_quick_tunnel(project: &Project, config: &Config, key: &str, for_stores:
     Ok(())
 }
 
+/// The store that takes the platform's builds.
+pub(crate) fn store(platform: Platform) -> &'static str {
+    if platform == Platform::Ios { "App Store Connect" } else { "Google Play" }
+}
+
+/// Whether this machine has the key that reads the platform's store.
+pub(crate) fn has_store_key(config: &Config, platform: Platform) -> bool {
+    match platform {
+        Platform::Android => submit::play_key(&config.app.id).is_ok(),
+        Platform::Ios => ApiKey::find().is_ok_and(|key| key.path.exists()),
+        Platform::Desktop => false,
+    }
+}
+
+/// The highest build number the platform's store has for the app, or 0 for none. For iOS, `version`
+/// asks about the builds of one version only.
+fn highest_in_store(config: &Config, platform: Platform, version: Option<&str>) -> Result<u64> {
+    let id = &config.app.id;
+    if platform != Platform::Ios {
+        let account = ServiceAccount::read(&submit::play_key(id)?)?;
+        return Play::sign_in(&account)?.highest_version_code(id);
+    }
+    let store = AppStore::sign_in(&ApiKey::find()?)?;
+    // A key of another team finds no app either, so this is not the same as an app without builds.
+    let app = store.app_id(id)?.ok_or_else(|| {
+        miette!(
+            code = "submit::no_app",
+            help = "create the app in App Store Connect, or use an API key of the team that has it",
+            "App Store Connect has no app for {id}"
+        )
+    })?;
+    store.highest_build(&app, version)
+}
+
+/// The highest build number in the store, when `number` is not above it. An iOS build number only
+/// has to be new for its version.
+pub(crate) fn taken(config: &Config, platform: Platform, number: u32) -> Result<Option<u64>> {
+    let highest = highest_in_store(config, platform, Some(&config.app.version))?;
+    Ok((u64::from(number) <= highest).then_some(highest))
+}
+
+/// The number `--build-number` gives this build, looked up in the store for `auto`; `None` leaves
+/// `app.build`.
+fn build_number(config: &Config, args: &BuildArgs) -> Result<Option<u32>> {
+    match args.build_number {
+        None => return Ok(None),
+        Some(BuildNumber::Number(number)) => return Ok(Some(number)),
+        Some(BuildNumber::Auto) => {}
+    }
+    let store = store(args.platform);
+    ui::step(format!("Reading the highest build number from {store}..."));
+    let highest = highest_in_store(config, args.platform, None).map_err(|error| {
+        let fix = error.help().map(|help| format!("{help}. Or ")).unwrap_or_default();
+        miette!(
+            code = "build::number_lookup_failed",
+            help = format!("{fix}pass the number yourself, such as `--build-number 42`"),
+            "cannot read the highest build number from {store}: {error}"
+        )
+    })?;
+    let next = u32::try_from(highest + 1).ok().filter(|next| *next <= BuildNumber::HIGHEST).ok_or_else(|| {
+        miette!(
+            code = "build::no_higher_number",
+            help = match args.platform {
+                Platform::Ios =>
+                    "raise app.version in lairport.toml, then pass `--build-number 1`: a new version may start again",
+                _ => "publish the app under a new app.id, because Google Play takes no higher number",
+            },
+            "{store} already has build {highest}, and build numbers end at {}",
+            BuildNumber::HIGHEST
+        )
+    })?;
+    Ok(Some(next.max(config.app.build)))
+}
+
+/// Says before a long build that the store will refuse its number. A store that can't be read does
+/// not stop the build.
+fn warn_when_taken(project: &Project, config: &Config, platform: Platform, number: u32) {
+    let store = store(platform);
+    match taken(config, platform, number) {
+        Ok(None) => {}
+        Ok(Some(highest)) => ui::warn(format!(
+            "This is build {number}, but {store} already has build {highest}. Pass `--build-number auto`, or set \
+             `build = {}` under [app] in {}.",
+            highest + 1,
+            project.config_file()
+        )),
+        Err(error) => ui::warn(format!("Could not check whether {store} already has build {number}: {error}.")),
+    }
+}
+
 /// The `tauri <platform> build` command for these arguments, after checking they make sense together.
-pub fn tauri_build(project: &Project, config: &Config, args: &BuildArgs) -> Result<Process> {
+/// `number` is the build number that replaces `app.build`.
+pub fn tauri_build(project: &Project, config: &Config, args: &BuildArgs, number: Option<u32>) -> Result<Process> {
     let usage =
         |message: String, help: &str| miette!(code = "build::invalid_flags", help = help.to_owned(), "{message}");
     match args.platform {
@@ -386,7 +482,7 @@ pub fn tauri_build(project: &Project, config: &Config, args: &BuildArgs) -> Resu
             Platform::Desktop => {}
         }
     }
-    if let Some(number) = args.build_number {
+    if let Some(number) = number {
         let bundle = match args.platform {
             Platform::Ios => serde_json::json!({ "bundle": { "iOS": { "bundleVersion": number.to_string() } } }),
             Platform::Android => serde_json::json!({ "bundle": { "android": { "versionCode": number } } }),
@@ -443,13 +539,22 @@ pub fn run(cwd: &Path, args: BuildArgs) -> Result<u8> {
             "--rollout, --notes, and --notes-file go with the release --submit makes"
         ));
     }
+    if args.platform == Platform::Desktop && args.build_number == Some(BuildNumber::Auto) {
+        return Err(miette!(
+            code = "build::invalid_flags",
+            help = "drop --build-number, or pass a number, such as `--build-number 42`",
+            "--build-number auto is for Android and iOS; a desktop app has no store to read the highest number from"
+        ));
+    }
     let project = Project::find(cwd)?;
     // A cloud build's profile may be one from the dashboard, which the cloud lays over the file.
     let config = project.config_with(args.profile.as_deref().filter(|_| !args.cloud))?;
     if args.cloud {
         return cloud(&project, &config, &args);
     }
-    let build = tauri_build(&project, &config, &args)?;
+    let build_number = build_number(&config, &args)?;
+    let build = tauri_build(&project, &config, &args, build_number)?;
+    let number = build_number.unwrap_or(config.app.build);
     if args.release || args.aab {
         sync::show_config_warnings(&project, &config);
     }
@@ -482,6 +587,10 @@ pub fn run(cwd: &Path, args: BuildArgs) -> Result<u8> {
                 "a lairport dev that was killed left its processes running, and Tauri holds the build until they stop"
             ));
         }
+    }
+
+    if args.release && args.build_number != Some(BuildNumber::Auto) && has_store_key(&config, args.platform) {
+        warn_when_taken(&project, &config, args.platform, number);
     }
 
     let plan = sync::plan(&project, &config, Some(args.platform))?;
@@ -553,7 +662,6 @@ pub fn run(cwd: &Path, args: BuildArgs) -> Result<u8> {
         false => updater::Update::default(),
     };
     ui::err_line("");
-    let number = args.build_number.unwrap_or(config.app.build);
     let system = built_for(&args);
     ui::success(match args.platform {
         Platform::Desktop => format!("Built the desktop app for {system}."),

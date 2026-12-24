@@ -165,6 +165,23 @@ impl Play {
         Ok(())
     }
 
+    /// The highest version code Google Play has for `package` in any bundle or APK, or 0 for none.
+    /// Reads them in an edit, which it then discards.
+    pub fn highest_version_code(&self, package: &str) -> Result<u64> {
+        let edit = self.start_edit(package)?;
+        let list = |kind: &str| {
+            let (url, auth) = (format!("{}/edits/{edit}/{kind}", self.app_url(package)), self.auth()?);
+            let body = check(
+                http::retry(|| self.agent.get(&url).header("Authorization", &auth).call()),
+                "list the app's version codes",
+            )?;
+            Ok(body[kind].as_array().into_iter().flatten().filter_map(|item| item["versionCode"].as_u64()).max())
+        };
+        let highest = list("bundles").and_then(|bundles| Ok(bundles.max(list("apks")?)));
+        self.discard(package, &edit);
+        highest.map(Option::unwrap_or_default)
+    }
+
     fn app_url(&self, package: &str) -> String {
         format!("{}/androidpublisher/v3/applications/{package}", self.base)
     }
@@ -420,7 +437,7 @@ fn check(response: Result<Response<String>, ureq::Error>, action: &str) -> Resul
     let used = message.to_lowercase().contains("version code") && message.contains("already been used");
     let help = match status.as_u16() {
         _ if used => {
-            "raise app.build in lairport.toml above the highest version code Google Play has, or pass --build-number, then build again"
+            "raise app.build in lairport.toml above the highest version code Google Play has, or build again with `--build-number auto`"
         }
         401 | 403 => &format!(
             "in Play Console, open Users and permissions in the developer account's menu (not an app's), invite the service account's email, and give it {TESTING_PERMISSION} for this app. The production track also needs {PRODUCTION_PERMISSION}"

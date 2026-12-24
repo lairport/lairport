@@ -4777,6 +4777,206 @@ fn play_submission(root: &Path, server: &mut mockito::ServerGuard, bundle: &[u8]
     command
 }
 
+/// Google Play with these version codes in its bundles, and one lower one in an APK. Each lookup
+/// signs in and opens the edit `e`, and `lookups` of them are expected to delete it.
+fn play_with_bundles(server: &mut mockito::ServerGuard, codes: &[u64], lookups: usize) -> mockito::Mock {
+    let api = "/androidpublisher/v3/applications/com.acme.app/edits";
+    let bundles: Vec<_> = codes.iter().map(|code| serde_json::json!({ "versionCode": code })).collect();
+    server.mock("POST", "/token").with_body(r#"{"access_token":"t"}"#).create();
+    server.mock("POST", api).with_body(r#"{"id":"e"}"#).create();
+    server
+        .mock("GET", format!("{api}/e/bundles").as_str())
+        .with_body(serde_json::json!({ "bundles": bundles }).to_string())
+        .create();
+    server.mock("GET", format!("{api}/e/apks").as_str()).with_body(r#"{"apks":[{"versionCode":3}]}"#).create();
+    server.mock("DELETE", format!("{api}/e").as_str()).expect(lookups).create()
+}
+
+/// Saves an App Store Connect key in `home`, and returns the variables that name it.
+fn save_apple_key(home: &Path) -> [(&'static str, &'static str); 2] {
+    let keys = home.join(".appstoreconnect/private_keys");
+    std::fs::create_dir_all(&keys).unwrap();
+    let key = std::process::Command::new("openssl")
+        .args(["genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256"])
+        .output()
+        .expect("openssl generates the test key");
+    std::fs::write(keys.join("AuthKey_KEY1234567.p8"), key.stdout).unwrap();
+    [("APPLE_API_KEY", "KEY1234567"), ("APPLE_API_ISSUER", "issuer-uuid")]
+}
+
+#[test]
+fn build_number_auto_is_one_above_the_stores_highest() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let home = root.join("home");
+    save_play_key(&home);
+    let apple = save_apple_key(&home);
+    let auto = |platform: &str, server: &str| {
+        let mut command = cli(root);
+        crate::home(command.args(["build", platform, "--build-number", "auto", "--dry-run"]), &home)
+            .env("LAIRPORT_GOOGLE_API", server)
+            .env("LAIRPORT_APPLE_API", server)
+            .env("APPLE_DEVELOPMENT_TEAM", "ABCDE12345")
+            .envs(apple);
+        command.assert()
+    };
+
+    let mut server = mockito::Server::new();
+    let deleted = play_with_bundles(&mut server, &[7, 41], 2);
+    auto("android", &server.url())
+        .success()
+        .stderr(predicate::str::contains("Reading the highest build number from Google Play..."))
+        .stderr(predicate::str::contains(r#"{"bundle":{"android":{"versionCode":42}}}"#));
+    // app.build wins when it is higher.
+    cli(root).args(["config", "set", "app.build", "50"]).assert().success();
+    auto("android", &server.url()).success().stderr(predicate::str::contains(r#""versionCode":50"#));
+    deleted.assert();
+
+    // App Store Connect answers in pages, and a build number may have dots.
+    server
+        .mock("GET", "/v1/apps")
+        .match_query(mockito::Matcher::UrlEncoded("filter[bundleId]".into(), "com.acme.app".into()))
+        .with_body(r#"{"data":[{"id":"app-1","attributes":{"bundleId":"com.acme.app","name":"Acme"}}]}"#)
+        .create();
+    let next = format!("{}/v1/builds?cursor=2", server.url());
+    server
+        .mock("GET", "/v1/builds")
+        .match_query(mockito::Matcher::AllOf(vec![
+            mockito::Matcher::UrlEncoded("filter[app]".into(), "app-1".into()),
+            mockito::Matcher::UrlEncoded("filter[preReleaseVersion.platform]".into(), "IOS".into()),
+        ]))
+        .with_body(
+            serde_json::json!({ "data": [{ "attributes": { "version": "9" } }], "links": { "next": next } })
+                .to_string(),
+        )
+        .create();
+    server
+        .mock("GET", "/v1/builds")
+        .match_query(mockito::Matcher::UrlEncoded("cursor".into(), "2".into()))
+        .with_body(r#"{"data":[{"attributes":{"version":"120.4"}}],"links":{}}"#)
+        .create();
+    auto("ios", &server.url())
+        .success()
+        .stderr(predicate::str::contains("from App Store Connect"))
+        .stderr(predicate::str::contains(r#""bundleVersion":"121""#));
+
+    let mut full = mockito::Server::new();
+    play_with_bundles(&mut full, &[2_100_000_000], 1);
+    auto("android", &full.url()).code(1).stderr(predicate::str::contains("build::no_higher_number"));
+
+    auto("desktop", &server.url())
+        .code(1)
+        .stderr(predicate::str::contains("build::invalid_flags"))
+        .stderr(predicate::str::contains("drop --build-number, or pass a number"));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_build_uses_and_records_the_number_it_looked_up() {
+    let app = committed_app_with_a_tauri_that("true");
+    let root = app.path();
+    let home = root.join("home");
+    save_play_key(&home);
+    let mut server = mockito::Server::new();
+    let deleted = play_with_bundles(&mut server, &[41], 1);
+    let mut command = cli(root);
+    crate::home(command.args(["build", "android", "--aab", "--build-number", "auto"]), &home)
+        .env("LAIRPORT_GOOGLE_API", server.url())
+        .env("ANDROID_HOME", root.join("sdk"))
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("(build 42)"));
+    assert!(root.join("target/lairport/builds/production/1.0.0-42/lairport-build.json").exists());
+    deleted.assert();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_failed_lookup_stops_the_build() {
+    let app = committed_app_with_a_tauri_that("touch built");
+    let root = app.path();
+    let home = root.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let mut server = mockito::Server::new();
+    let url = server.url();
+    let build = || {
+        let mut command = cli(root);
+        crate::home(command.args(["build", "android", "--aab", "--build-number", "auto"]), &home)
+            .env("LAIRPORT_GOOGLE_API", &url)
+            .env("LAIRPORT_CLOUD_SECOND_MS", "1")
+            .env("ANDROID_HOME", root.join("sdk"));
+        command
+            .assert()
+            .code(1)
+            .stderr(predicate::str::contains("build::number_lookup_failed"))
+            .stderr(predicate::str::contains("cannot read the highest build number from Google Play"))
+            .stderr(predicate::str::contains("--build-number 42"))
+    };
+
+    build().stderr(predicate::str::contains("lairport credentials android setup"));
+
+    // Half an answer is not enough, and the edit still goes away.
+    save_play_key(&home);
+    let api = "/androidpublisher/v3/applications/com.acme.app/edits";
+    server.mock("POST", "/token").with_body(r#"{"access_token":"t"}"#).create();
+    server.mock("POST", api).with_body(r#"{"id":"e"}"#).create();
+    server.mock("GET", format!("{api}/e/bundles").as_str()).with_body(r#"{"bundles":[{"versionCode":7}]}"#).create();
+    server.mock("GET", format!("{api}/e/apks").as_str()).with_status(503).create();
+    let deleted = server.mock("DELETE", format!("{api}/e").as_str()).create();
+    build().stderr(predicate::str::contains("503"));
+    deleted.assert();
+    assert!(!root.join("apps/native/built").exists(), "the build itself never starts");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_release_build_warns_about_a_number_the_store_has() {
+    let app = committed_app_with_a_tauri_that("true");
+    let root = app.path();
+    let home = root.join("home");
+    save_play_key(&home);
+    let keys = home.join(".lairport/keystores");
+    std::fs::create_dir_all(&keys).unwrap();
+    std::fs::write(keys.join("com.acme.app.properties"), key_properties(&root.join("Cargo.toml"))).unwrap();
+    let mut server = mockito::Server::new();
+    play_with_bundles(&mut server, &[41], 3);
+    let build = |args: &[&str]| {
+        let mut command = cli(root);
+        crate::home(command.args(["build", "android"]).args(args), &home)
+            .env("LAIRPORT_GOOGLE_API", server.url())
+            .env("ANDROID_HOME", root.join("sdk"));
+        command.assert().success()
+    };
+    let taken = "Google Play already has build 41. Pass `--build-number auto`, or set `build = 42` under [app] in lairport.toml.";
+    build(&["--release"]).stderr(predicate::str::contains(format!("This is build 1, but {taken}")));
+    build(&["--release", "--build-number", "41"]).stderr(predicate::str::contains(taken));
+    build(&["--release", "--build-number", "42"]).stderr(predicate::str::contains("already has build").not());
+    build(&["--aab"]).stderr(predicate::str::contains("already has build").not());
+}
+
+#[test]
+fn a_cloud_build_picks_its_own_number_for_auto() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    lock_packages(root);
+    let mut server = mockito::Server::new();
+    server.mock("GET", "/v1/projects").with_body("[]").create();
+    let asked = server
+        .mock("POST", "/v1/builds")
+        .match_body(mockito::Matcher::PartialJson(serde_json::json!({ "build_number": null })))
+        .with_status(422)
+        .with_body(r#"{"error":"test","message":"The request arrived."}"#)
+        .create();
+    cloud_build(root, &server.url())
+        .args(["--build-number", "auto"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("The request arrived."));
+    asked.assert();
+}
+
 #[test]
 fn submit_android_resumes_an_interrupted_upload() {
     let app = laravel_app();
@@ -5258,6 +5458,30 @@ fn doctor_release_checks_what_the_stores_need() {
     assert_eq!(release("server.url").unwrap()["status"], "fail");
     std::fs::write(root.join("lairport.toml"), toml.replace("https://acme.com", "https://192.168.1.20")).unwrap();
     assert_eq!(release("server.url").unwrap()["status"], "fail");
+
+    // The build number, which only the key that `submit` uses can check. The URL above is local, so
+    // nothing here asks the internet.
+    let unread = release("Build number").unwrap();
+    assert_eq!(unread["status"], "warn");
+    assert!(unread["detail"].as_str().unwrap().contains("not checked in Google Play"), "{unread}");
+    save_play_key(&home);
+    let build_number = |codes: &[u64]| {
+        let mut server = mockito::Server::new();
+        let deleted = play_with_bundles(&mut server, codes, 1);
+        let mut command = cli(root);
+        crate::home(command.args(["doctor", "--json", "--release", "--platform", "android"]), &home)
+            .env("LAIRPORT_GOOGLE_API", server.url());
+        let output = command.output().unwrap();
+        deleted.assert();
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        check(report["checks"].as_array().unwrap(), "Build number").clone()
+    };
+    let taken = build_number(&[7]);
+    assert_eq!(taken["status"], "warn");
+    assert_eq!(taken["detail"], "app.build is 1, but Google Play already has build 7; the next free one is 8");
+    assert!(taken["hint"].as_str().unwrap().contains("set `build = 8` under [app] in lairport.toml"), "{taken}");
+    cli(root).args(["config", "set", "app.build", "8"]).assert().success();
+    assert_eq!(build_number(&[7])["detail"], "8 is free in Google Play");
 }
 
 #[cfg(unix)]

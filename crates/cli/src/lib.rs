@@ -927,6 +927,27 @@ pub struct DevArgs {
     pub verbose: bool,
 }
 
+/// What `--build-number` takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BuildNumber {
+    /// One above the highest number in the store.
+    Auto,
+    Number(u32),
+}
+
+impl BuildNumber {
+    /// The highest version code Google Play takes.
+    pub const HIGHEST: u32 = 2_100_000_000;
+
+    fn parse(text: &str) -> Result<Self, String> {
+        if text == "auto" {
+            return Ok(Self::Auto);
+        }
+        let number = text.parse().ok().filter(|number| (1..=Self::HIGHEST).contains(number));
+        number.map(Self::Number).ok_or_else(|| format!("use a number in 1..={}, or auto", Self::HIGHEST))
+    }
+}
+
 #[derive(Debug, Args)]
 pub struct BuildArgs {
     /// The platform to build for.
@@ -955,8 +976,10 @@ pub struct BuildArgs {
     pub release: bool,
 
     /// Use this build number instead of app.build. Stores reject a number they have already seen.
-    #[arg(long, value_name = "NUMBER", value_parser = clap::value_parser!(u32).range(1..=2_100_000_000))]
-    pub build_number: Option<u32>,
+    /// `auto` is one above the highest number in Google Play or App Store Connect, or app.build if
+    /// that is higher. It reads the store with the key that `submit` uses.
+    #[arg(long, value_name = "NUMBER", value_parser = BuildNumber::parse)]
+    pub build_number: Option<BuildNumber>,
 
     /// Build on Lairport Cloud instead of this machine, then download the build to
     /// target/mobile-cloud: Android's APK, or its AAB with --aab or --release, or the desktop's
