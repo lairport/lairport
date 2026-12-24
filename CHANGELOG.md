@@ -4,10 +4,316 @@ Every Lairport release ships the same version of `lairport` (the CLI), `lairport
 
 New features are Alpha until the [status page](https://docs.lairport.app/status/) says otherwise.
 
-## Unreleased
+## [v0.14.0](https://github.com/lairport/lairport/compare/v0.13.1...v0.14.0) - Unreleased
 
-- Native screens: a `[[rules]]` entry with `presentation = "native"` shows your own SwiftUI or Compose screen for the page, drawn from the props its Inertia handler already sends. The app still makes each visit as an Inertia visit, so the session, redirects, validation errors, the header, the tabs, and Back need no API. A component with no screen opens as the web page. A native page the user opened before opens again while the server can't be reached; a form sent from it says the app is offline. Pull to refresh loads a screen's props again, and `navigator.theme()` and `setTheme` change the app's Appearance from a screen. `lairport install native-screens` adds the two screen registries, and `lairport init --starter-kit=native` no longer needs `LAIRPORT_PREVIEW_NATIVE_KIT` and draws login, register, the dashboard, and the profile, password, and appearance settings natively. `@lairport/core` hands the app each page object, and needs this release's app.
-- `lairport init --starter-kit=hybrid` and `native` load the scaffold's web font without blocking the page, so on a slow or captive network the app shows its first page in a few seconds instead of after half a minute.
+`lairport`, `lairport-laravel`, `lairport-config`, `@lairport/core`, and `lairport-cli` 0.14.0. New free plugin `lairport-transfer` 0.1.0-alpha.1. The free plugins `lairport-browser`, `lairport-camera`, `lairport-device`, `lairport-keyboard`, `lairport-media`, `lairport-microphone`, `lairport-review`, and `lairport-share`, with their JavaScript packages, are 0.2.0-alpha.1, and the six paid plugins are 0.2.0.
+
+This release ties offline requests to the user who made them, limits what a script on your page can reach, moves an app to a new version with one command, and adds native screens in alpha. Read Upgrading before you deploy: the order matters.
+
+### Upgrading
+
+#### Moving Your App
+
+- Run `rustup update`, because `lairport-laravel` needs Rust 1.99, as Laravel Rust does. Then run `cargo install lairport --locked --force` and `lairport upgrade`. Read `git diff`, and commit everything it changed, lock files and `apps/native/.lairport-version` included. The [upgrade guide](https://docs.lairport.app/upgrading/) has each step.
+- **Deploy your web app first, then release the new build.** Lairport's own plugins have new names in the new app, and `@lairport/core` 0.13.1 and older can't call them. The new `@lairport/core` works with the new app and with the apps people already have.
+- The deploy alone gives installed apps the offline request fixes, your server's push and `lairport::idempotent` fixes, `native.app.atLeast()`, and the `lairport::minimum_version` middleware. The guards on files and stores, native screens, and every new native method need a new build.
+- Stop `lairport dev` before you upgrade, and ask everyone on your team to install 0.14. Lairport 0.13 and older don't read `apps/native/.lairport-version`, and can still overwrite newer files.
+- With a paid plugin on, `lairport upgrade` gives `apps/native` its own Cargo workspace. Commit `Cargo.toml`, both `Cargo.lock` files, and `apps/native/.cargo/config.toml`. Then remove `CARGO_REGISTRIES_LAIRPORT_TOKEN` and `CARGO_REGISTRIES_LAIRPORT_CREDENTIAL_PROVIDER` from your server's build, unless `upgrade` says that your app keeps one workspace. Run your own Cargo commands for the app in `apps/native`.
+- If your app is locked to a Tauri version before 2.13, which the paid plugins and most free ones need, run `cargo update -p tauri --precise 2.13.1` in the folder with your native app's `Cargo.lock`.
+- `lairport sync` adds a `server.fs.deny` list to `vite.config.ts` once, so commit it. If your config has `server.fs` options of its own, `sync` leaves them alone and `lairport doctor` prints the list to add.
+- `sync`, `dev`, `build`, and `verify` overwrite your changes to the `building-native-apps` and `releasing-to-the-stores` skills. Put your team's rules in a skill of your own.
+
+#### Native Projects and Builds
+
+- The first `dev` or `build` makes the projects in `apps/native/gen` again, once. Your old Xcode project moves to `target/lairport/replaced/apple`. The Android project is deleted, so first move any file of your own out of `apps/native/gen/android`, such as an upload key.
+- Move changes you made by hand in `gen` to where they last: entitlements to `[ios.entitlements]`, and Android entries to `manifest.xml` and `build.gradle.kts` in `resources/native/android`. Your App ID may need new capabilities, such as Associated Domains for an `https` OAuth sign-in or NFC Tag Reading for `nfc`.
+- `lairport submit` needs a build made by this version, because older ones have no record. Build again, or pass the file with `--path`. If you build with `--profile staging`, add `--profile staging` to `submit` too.
+- `lairport submit ios` refuses an `.ipa` without a privacy manifest, or built with an SDK older than iOS 26. Update Xcode and build again.
+- `lairport build android --profile development` makes only an APK, because a development build can't go to Google Play.
+- On a Mac, `lairport build desktop --release` needs a Developer ID and the variables that notarize the app. Set `APPLE_SIGNING_IDENTITY`, `APPLE_API_ISSUER`, `APPLE_API_KEY`, and `APPLE_API_KEY_PATH`, or drop `--release` for a test build.
+- `lairport dev ios` over your network needs Tauri CLI 2.9 or later. Run `npm install --save-dev @tauri-apps/cli@^2`, then `cargo update -p tauri-utils` in `apps/native`.
+- To serve your app on your own network, use `lairport dev --host`. `--url`, `[dev] url`, and `LAIRPORT_DEV_URL` now refuse private addresses and `.test`, `.internal`, and `.local` names. A tunnel program that runs in a container needs your computer's network, such as with `docker run --network host`.
+
+#### CI and Scripts
+
+- Releasing to Google Play's production track now asks first. In CI, add `--force` to `submit android`, `build android --cloud --submit`, `promote`, or `rollout`, or the command stops with `submit::needs_force`. Testing tracks need no change.
+- If your CI changes files before `lairport build android --cloud --submit`, commit them first or add `--allow-dirty`. Without it, the command stops with `cloud::uncommitted_changes`.
+- A submission from Lairport Cloud that is still pending after 20 minutes exits with 3, not 0. Allow exit code 3 if your CI should accept that.
+- If your CI builds an unsigned AAB in the cloud on purpose, add `--allow-unsigned`.
+- `lairport sync --check` fails when part of your app is from another minor version of Lairport, and when any profile in `lairport.toml` has a mistake.
+- `lairport doctor --fix` needs `--yes` where there is no terminal, and no longer accepts the Android SDK licenses. Run `yes | sdkmanager --licenses` yourself first.
+- `lairport init --force` stops when a file it replaces has changes you haven't committed.
+- A script that looks for `process::failed` after `lairport build` can now get a more exact code, such as `build::no_ndk`. One that reads `apps/native/tauri.conf.json` after a build with a profile finds the profile's values in `lairport-build.json`, beside the build in `target/lairport/builds`.
+- `lairport upgrade` changes only the install line in an existing `lairport.yml`. For the other changes to the workflows, copy `lairport.yml` and `lairport-android.yml` from a new app.
+- If your app has a paid plugin and its repository is public, delete the caches under Actions, Caches on GitHub, and remove the `Swatinem/rust-cache` step from `lairport.yml`. Pull requests from forks can read that cache.
+
+#### What Your Pages May Reach
+
+- `native.files` reaches only the app's own folders: `lairport-files` in the app's data and cache folders and, on phones, the documents folder and recordings. A page that lists or opens another folder there now gets an error.
+- On the desktop, `native.files.list()` no longer shows files that an earlier version kept in Documents or saved in Downloads. They are still on the user's disk.
+- A page that calls the `store` plugin itself must name the store with one file name that ends in `.json`, such as `draft.json`. A page that opens `settings.dat` gets an error. One that calls the `upload` plugin itself must pass a full path from `native.files` or `native.microphone`.
+- Your pages may call only the Tauri core commands that `@lairport/core` uses, no longer all of `core:default`. List the permission of any other command, such as `plugin:app|version`, or of `revealItemInDir` from the `opener` plugin, in a table under `[plugins.custom]`.
+- If you call one of Lairport's plugins with `native.invoke()`, or name its permission in a capability file, use the new name, such as `plugin:lairport-camera|pick` and `lairport-camera:default`. A refusal from the `browser`, `camera`, `microphone`, or `share` plugin is now an object with `message` and `code`, not a string.
+- `native.gallery.save()` and `native.media.play()` take a path only in the app's own folders. Save files in `lairport-files` first.
+
+#### Pages and `@lairport/core`
+
+- Share `auth.user` with its `id`, as the starter kits do. Without it, call `native.offline.as(user.id)` on each page load, `native.navigation.reset()` after a login or logout, and `native.forgetPages()` on logout.
+- Offline requests queued before this version have no owner. `native.offline.queued()` lists them as `failed`, and they aren't sent by themselves. Before you deploy, show failed requests in your app, with `native.offline.retry(id)`, which sends one as the present user, and `native.offline.forget(id)`.
+- Add `lairport::idempotent` to your `web` middleware if a handler answers offline requests with a redirect, or can take longer than 15 seconds. Without it, a request that got a redirect does not count as sent in a sync, and is marked `failed`.
+- Check `result.response.ok` when `native.offline.post()` answers `sent`, and tell the user to log in when a queued result's `reason` is `signed-out`.
+- **Breaking:** When your user doesn't allow the camera or the photo library, `native.camera` and `native.gallery.save()` throw a `CameraError` with the code `permissionDenied`, where they gave `null`. Catch it, and keep the check for `null`, which means that they cancelled and which older apps still give for both.
+- **Breaking:** Photos no longer hold the location they were taken at. If you read it, pass `keepLocation: true`.
+- **Breaking:** `native.invoke()` rejects with a `NativeError`. Read `error.message` or `error.cause` where you compared a string. For a missing plugin, check `error instanceof UnsupportedError`, not the text.
+- `native.biometrics.authenticate()` rejects when the app lacks the plugin, where it gave `false`. `native.push.register()` rejects after 15 seconds without an answer from the push service. `native.secureStorage.get()` on Android can reject for a moment: try again, and don't treat it as signed out.
+- Store the `name` of a downloaded file, not its `path`, which iOS can change in an update. Delete each recording with `native.microphone.delete(recording.path)` once you have uploaded it, because the phone no longer clears them.
+- `useNativeChrome()` and `native.chrome` describe the current page, so `chrome.tabs` is `false` on a page under no tab. A layout that shows your sidebar then does so in the phone app too. [Test the platform instead](https://docs.lairport.app/upgrading/#layouts-that-test-chrometabs).
+- `ON DELETE CASCADE` no longer runs inside a SQLite migration. If a migration deletes parent rows, delete their child rows in it too.
+- Your own `resources/native/offline.html` keeps its old script. To get the new one, move your file away, run `lairport install offline-page`, and make your changes again.
+- Check your pages on an iPhone with large text, as they now follow the phone's text size. With a right to left language in `lang/`, such as `ar.json`, iOS also mirrors the header and tab bar.
+- Keep your page's own Cancel button for the barcode scanner. Android and older iOS apps need it.
+
+#### `lairport.toml`
+
+- Deploy `lairport-laravel` 0.14 before you add a key that is new in this release. A server on 0.13 refuses to boot with a key it doesn't know.
+- `server.url` and `dev.url` can't hold a user name or password, because the file ships inside the app. Remove them before you upgrade, and change that password if you have shipped a build with it.
+- If `server.url` redirects to another host, such as from `acme.com` to `www.acme.com`, set it to the final address. Pages of another host show no tabs.
+- If a form posts to another host, such as a payment page, add that host to `server.allowed_hosts`, or redirect to it. On Android, the browser now opens the address without what the form sent.
+- If a plugin of your own reads the photo library on Android, set `photo_library = true` under `[android]`. `permissions.photos` no longer adds the Android permissions. If your app can't work without a camera, microphone, or GPS, name the feature in `required_features` under `[android]`.
+- Move `NFCReaderUsageDescription` from `[ios.info_plist]` to `nfc` under `[permissions]`. An `app.id` with a Java keyword in it, such as `com.new.app`, is refused, also for a desktop app.
+- If `lairport doctor` warns about your iOS version with Tailwind CSS 4, set `minimum_version = "16.4"` under `[ios]`. Phones on iOS 15 to 16.3 then keep the version they have.
+- `ipad = false` under `[ios]` is a choice for before your first release. Apple refuses an update that drops the iPad.
+
+#### Your Rust Code
+
+- **Breaking:** `push::Device`, `PushMessage`, `PushSettings`, `DeviceGone`, `Platform`, `Native`, and `Chrome` can get new fields and variants in later versions. Replace `push::Device { token, platform }` with `push::Device::new(token, platform)`, build a message with `PushMessage::new()`, and add a `_` arm to a `match` on `Platform`.
+- Sending the same `PushMessage`, or a clone of it, again within an hour skips the phones it reached. Make a new message for a new push.
+- If your server only decodes the ID token from `native.oauth.signIn()`, anyone can log in as anyone. Verify it with `lairport::oauth::IdTokenVerifier`, and pass a nonce from your server.
+- `lairport::native` also lets the desktop app in. Use `lairport::phone` for a route that needs a phone.
+- Idempotency keys saved before this update belong to the session, so a retry that crosses your deploy can run once more.
+- On the desktop, `get_webview_window("main")` is `None` in your app's own `setup` and in `RunEvent::Ready`. To change the window as it opens, [register a small plugin](https://docs.lairport.app/desktop-apps/#changing-the-window-from-rust) with `on_window_ready`. If you register `tauri-plugin-window-state` yourself, remove that line.
+- Code that compares the whole user agent marker needs to allow for its new parts, as in `Lairport/1.2.0 (ios; header; tabs; actions; lairport/0.14.0)`.
+
+#### Old Android WebViews and Test Builds
+
+- On a phone with a very old Android System WebView, your pages work but can't use device features until the user updates it. The app asks them to.
+- Development and Preview builds no longer show the secrets, SQLite data, and queued requests they stored before. Sign in again. Store builds keep theirs. In these builds, only the servers you open on the connect screen have native access.
+
+#### Lairport Cloud
+
+- API tokens with the Builds scope that you made earlier can still release to production. Replace them with a new Builds token, or with a Releases token for a job that releases. A server that only downloads paid plugins needs only a "Paid plugins only" token.
+- `lairport login` ends after 180 days. Run it again now to get the token for Cargo that only downloads paid plugins.
+- If a branch protection rule requires the `Lairport Cloud` check, require the new names, such as `Lairport Cloud / com.acme.notes / Nightly`. The old name goes on in 0.14, for the first automation on a commit, and stops in the version after it.
+- Cloud builds make no `.msi`. Share the `-setup.exe` instead.
+- To send a staging build to production, name its profile with `--profile staging`. If you stored an upload key for a staging app ID, that app's next cloud build is signed with it, and phones that have the old staging app must uninstall it first.
+- If your `.npmrc` or `.yarnrc.yml` holds a token, cloud builds no longer get the file. Write `${NPM_TOKEN}` in its place, and set `NPM_TOKEN` with `lairport environments set`.
+- `paths` and `ignore_paths` need 0.14 on your server and for everyone on the app. If you set them and have a `lang` folder, add `"lang/**"`.
+
+#### Starter Kit Fixes to Copy
+
+`lairport init` doesn't change an app you already made. To get these fixes in yours:
+
+- In `src/http/handlers/auth/sessions.rs`, replace the `rate_limit` calls with `auth.attempt(&form.email, &form.password).remember(form.remember).throttle(Limit::per_minute(5)).await?`. Wrong passwords sent at the same moment were all checked before.
+- Add `#[transform(lowercase)]` above `#[validate(...)]` on the email field in `sessions.rs`, `registrations.rs`, `password_reset_links.rs`, `password_resets.rs`, and `settings/profile.rs`. **Before you deploy that, lowercase the emails you already store, or those users can't log in.** First look for accounts that differ only in case: `select lower(email), count(*) from users group by 1 having count(*) > 1`. Merge or rename them, then run `update users set email = lower(email)` in a migration.
+- To keep people logged in after they register in the app, take `form: ValidRequest<Registration>` in `registrations.rs`, add `use lairport::NativeRequest as _;`, and log in with `auth.login(&user).remember(form.request().is_native_app()).await?`. In `Login.tsx`, set `defaultChecked={usePage().props.native?.is_app ?? false}` on the "Remember me" checkbox.
+- To send a content security policy, add `lairport::content_security_policy` to the `web` group in `src/app.rs`, and `nonce="{{ csp_nonce() }}"` to the inline scripts in `resources/views/app.html`. Remove `media="print" onload="this.media='all'"` from the font link there, or the policy keeps your font from loading.
+- To show an error page in place of a blank screen, copy `error-boundary.tsx`, `Error.tsx`, and the changes in `app.tsx` from a new app.
+- For large text in the hybrid kit, change `h-9` and `app:h-11` to `min-h-9` and `app:min-h-11` in `components/ui/button.tsx` and `input.tsx`, and remove `whitespace-nowrap` from the button.
+- For forms through `lairport dev --tunnel`, add `if config.app.env.is_local() { middleware.trust_proxies(["127.0.0.1", "::1"]); }` to `.with_middleware(|middleware, config| ...)` in `src/app.rs`.
+- To stay on one version of shadcn's UI SDK while it is in beta, set `@ui-sdk/core` and `@ui-sdk/react` to `0.1.0-beta.26` in `package.json`.
+- If you copied the logout form of the Receipts example, change its `onSubmit` to `onStart`. Inertia's `<Form>` never calls an `onSubmit` of your own, so the phone stayed registered for push.
+- If you made an app with `LAIRPORT_PREVIEW_NATIVE_KIT`, take the kit's screens from a new app, with the new `Screens.kt` and `Screens.swift` and the files beside them, and `src/http/handlers/dashboard.rs`. Give each screen of your own a type for its props: `props.text()` is gone. For a list that uses `inertia::scroll` with numbered pages, such as the kit's notes, add `.match_on("data.id")` to its prop, so a new row doesn't repeat another.
+
+### Added
+
+#### Native Screens
+
+- Native screens, in alpha: a `[[rules]]` entry with `presentation = "native"` shows your own SwiftUI or Compose screen for a page, drawn from the props its Inertia handler already sends. Each visit is still an Inertia visit, so the session, redirects, validation errors, the header, the tabs, and Back need no API. A page with no screen, or with props that don't fit, opens as the web page. `lairport install native-screens` adds the two files that list your screens, and `lairport doctor` checks them. See [Native Screens](https://docs.lairport.app/native-screens/).
+- A screen declares its props as a type, `screen<ReceiptProps>` in Kotlin and `screen(ReceiptProps.self)` in Swift. Its `navigator` visits, posts forms with files up to 10 MB in total, reloads some props, loads the next page of an `inertia::scroll` list, replaces a page, and says why a form failed. `FormErrors` shows the errors of fields the screen doesn't draw, with a button that opens the web page.
+- `save_offline = true` on a rule keeps a native page's props on the phone, so its screen opens without a connection: the last 50 pages, for 7 days at most, deleted when the user logs out. With the `offline` plugin, a form on such a screen waits on the phone and goes out later. A form with files, or on a page that doesn't share `auth.user`, asks the user to connect first.
+- `minimum_version` on a rule names the oldest version of your app that gets it, so you can deploy a rule for a new screen before everyone has updated.
+- `lairport init --starter-kit=native` starts an app with native screens for login, registration, password reset, email verification, the dashboard, the settings, and notes, a small example of a real feature with its model, handlers, search, and tests.
+
+#### The CLI
+
+- `lairport upgrade` moves an app from any release since 0.5 to the version of your CLI. It raises the server crate, `@lairport/core`, and the plugins, writes the native files again, has your GitHub workflows install the same version, and lists the old `mobile` names left in your code. `--dry-run` shows the plan, and `--no-install` leaves out the package manager.
+- `apps/native/.lairport-version` records the CLI version that made your native files, and an older CLI stops with `project::older_cli` in place of overwriting them.
+- `lairport diff` says whether your changes since a release need a new build, or reach installed apps when you deploy. It compares with your newest `app-v*` tag, which `lairport submit --tag` makes, or with a commit you name. New apps run it on pull requests.
+- `lairport dev ios android` runs several platforms at once, with one server and one Vite. `lairport devices` lists connected iPhones and iPads.
+- `lairport build` keeps each finished phone build in `target/lairport/builds` with a record of its app ID, profile, server, version, and commit. `lairport submit` shows the record before it uploads, and takes `--profile`.
+- `--build-number auto` uses one above the highest build number in Google Play or App Store Connect.
+- `lairport builds` lists your cloud builds. `lairport builds follow <number>` picks up a build's log, download, and submission, and `lairport builds download <number>` downloads it again.
+- `lairport build --cloud --dry-run` lists each file the upload would have. `lairport promote` and `lairport rollout` take `--dry-run` too, and `--json` gives every dry run's `steps`.
+- `lairport submit ios` checks the `.ipa` before the upload, and `--no-wait` finishes without waiting for Apple. `lairport credentials` and `lairport doctor --release` take `--profile`, for a profile with its own `app.id`.
+- `lairport sync --fresh` has the next `dev` or `build` make the Xcode and Gradle projects again, such as after an Xcode update.
+- `lairport dev` and `lairport build` keep their output in `target/lairport/logs`, without passwords or tokens.
+- `lairport doctor` compares the versions of all your app's parts, and checks your server's build, Vite's file access, `lairport::idempotent`, your plan for paid plugins, and Rust. With `--release` it also checks your live server, the routes of your tabs, and what App Review and Google Play ask of your app.
+- `lairport install push-notifications` writes the server side of push: a migration, a model, the handler that saves a phone, and the listener that deletes a phone that is gone.
+- `lairport init` finishes a run that stopped halfway, and writes a second workflow, `lairport-android.yml`, that builds a debug APK when a native file changes and once a week.
+
+#### Pages and `@lairport/core`
+
+- `native.supports('camera')` says whether the installed app has a plugin, a method, or a command of yours. It is `false` in apps built before 0.14. `native.app.atLeast('1.4.0')` works in every app you have released, and `native.app.info()` gives the versions for a support form.
+- Typed errors: `NativeError`, with a `code`, the `plugin`, and the `cause`, and `UnsupportedError`, `CameraError`, `BrowserError`, `ShareError`, and `PushError`. See [Handling Errors](https://docs.lairport.app/js-adapter/#handling-errors).
+- `<NativeHeader>` in `@lairport/core/react` and `@lairport/core/vue` puts a page's buttons and menu items in the native header.
+- On iOS, a swipe from the edge of the screen goes back, and on both phones a new page slides in, unless the phone is set to reduce motion.
+- A form that can't be sent stays on screen with a message. The `lairport:form-failed` event lets you show your own.
+- When the phone closed your app in the background, it opens again on the page the user left, for 30 minutes.
+- `native.offline.retry(id)`, `clear()`, and `as(user)`. A queued result has a `reason`, a request has an `owner`, and `sync()` and `onSync()` name the request that blocks the others.
+- `as: 'path'` in `native.camera` and `native.gallery` keeps a photo or video on the phone, to upload by its path, so a long video no longer has to fit in memory. `native.camera.restored()` gives back what the user took when Android closed your app behind the camera, and `checkPermissions()`, `requestPermissions()`, and `onFailed` are new.
+- `native.files.download()` and `upload()` take a `signal` to cancel, and `download()` takes `resume` and `overwrite`. `native.files.delete()` deletes one of the app's files. The new `lairport-transfer` plugin, which any Tauri 2 app can use, does the work.
+- `native.share()` takes files by path or name. `native.microphone.recordings()` and `delete()` manage the recordings the phone still has.
+- `native.browser.open()` takes `toolbarColor` and `colorScheme`, and `native.browser.close()` closes the page on iOS.
+- `native.screen.keepAwake()` and `allowSleep()`, `native.push.registerWith('/devices')`, a `timeout` for `native.scanner.scan()`, and Touch ID in the Mac app with `native.biometrics`.
+- `native.biometrics.verify()`, `native.biometricLogin.enableResult()`, and `loginResult()` say why a check failed. `native.biometricLogin.login()` can check the login with your server, and `account()` names whose login it is.
+- `native.oauth.signOut()`, `pendingResult()`, for a sign-in that ended after Android restarted the app, and `https` redirects with `redirectUri({ https: true })`, on iOS 17.4 or later.
+- `native.db.use(name)` opens a SQLite database for each person who shares a phone, and `native.db.wipe()` deletes the current one. `migrate()` takes `{ newer: 'throw' }`.
+- `--lairport-text-scale` in your CSS is the phone's text size.
+
+#### Plugins
+
+- 15 more of Tauri's plugins, all alpha: `fs`, `http`, `log`, `sql`, `stronghold`, and `websocket` on every system, `nfc` on phones, and `autostart`, `cli`, `global-shortcut`, `persisted-scope`, `positioner`, `process`, `shell`, and `updater` on the desktop. Your pages use them through `native`, such as `native.sql.open('notes')`, `native.nfc.scan()`, or `native.updates.check()`, and each checks what a page asks for. [Native Plugins](https://docs.lairport.app/native-plugins/#available-plugins) lists every plugin.
+- `[plugins.custom.<name>]` adds any other Tauri plugin, from crates.io, Git, or a folder in your project. See [Writing Your Own Plugins](https://docs.lairport.app/custom-plugins/).
+- `lairport install updater` makes the key that signs your desktop app's updates, and `lairport build desktop` then writes the files to deploy. Back up `~/.lairport/updater`, because installed apps take only updates signed with that key.
+- `@lairport/plugin-device`, the device plugin's own JavaScript package.
+- Each paid plugin has a README, and comes with its license, the Lairport Premium Plugin License.
+
+#### `lairport.toml`
+
+- `[app] minimum_version`, with the `lairport::minimum_version` middleware, asks people on an older version to update. It works for apps already in the stores.
+- `[server] next_url` keeps your app working while your site moves to a new domain, and `blocked_commands` names commands of yours that pages may not call.
+- iOS apps have a privacy manifest. Add to it under `[ios.privacy]`. `[ios.entitlements]` adds any entitlement, and `app_store_id` links to your app in the App Store.
+- `[desktop]` sets the window's first size, and `[desktop.windows]` signs the Windows app. The desktop app also opens where the user left it, zooms, and has a Go menu on macOS.
+- `resources/native/android/manifest.xml` and `build.gradle.kts` add your own entries to the Android app.
+- `credentials = false` under `[deep_links]` keeps the Android app from using your site's passkeys and saved passwords.
+- The app's own text, such as tab titles, buttons, and the offline page, follows the phone's language, from your `lang/*.json` files.
+- `paths` and `ignore_paths` under `[[cloud.automations]]` choose which pushes start a build.
+- Five more icons for tabs and menus: `check`, `edit`, `filter`, `share`, and `trash`.
+
+#### Your Server
+
+- `lairport::oauth::IdTokenVerifier`, with the `oauth` feature of `lairport-laravel`, checks the ID token of a sign-in on your server.
+- The `lairport::content_security_policy` middleware sends a policy that keeps a script someone puts on your page from running. New apps from a starter kit use it.
+- `request.is_phone_app()`, `request.native_app_at_least("1.4.0")`, and the `lairport::phone` middleware. The `native` prop has `lairport_version` and `chrome.actions`.
+- `PushMessage` has `ttl`, `collapse`, `channel`, and `sound`, and `apns` and `fcm` for every other setting.
+- `LAIRPORT_PROFILE=staging` has your staging server answer for the staging app in the files that phones check.
+
+#### Lairport Cloud
+
+- Invite people to your account as owners or members, belong to several accounts, and move an app between accounts you own.
+- API tokens for releases, or for paid plugins only. Builds and submissions name the token that started them.
+- A build uses the Lairport version your app names. Cloud keeps two minor versions.
+- A push that can't start a build, such as when you are out of credits, fails its check on GitHub with the reason. Without a matching file in `paths`, it gets a skipped check and uses no credits.
+- Build logs show `***` in place of your environment's secrets, and downloads come with their SHA-256.
+- An owner can turn the agent off for the account, and gets an email when a signing key is deleted or downloaded.
+
+#### Guides
+
+- New guides: [Updating Installed Apps](https://docs.lairport.app/updating-installed-apps/), [Native Screens](https://docs.lairport.app/native-screens/), [Writing Your Own Plugins](https://docs.lairport.app/custom-plugins/), [Releasing Web and Native from One Repository](https://docs.lairport.app/releasing-web-and-native/), [Crash Reporting](https://docs.lairport.app/crash-reporting/), [Local Databases](https://docs.lairport.app/local-databases/), [Network Requests](https://docs.lairport.app/network-requests/), [NFC Tags](https://docs.lairport.app/nfc/), [Logging](https://docs.lairport.app/logging/), [Desktop Plugins](https://docs.lairport.app/desktop-plugins/), [Purchases](https://docs.lairport.app/purchases/), and [Social Sign-In](https://docs.lairport.app/social-sign-in/).
+- [App Store Readiness](https://docs.lairport.app/app-store-readiness/) is a checklist for both stores, and [Releasing from GitHub Actions](https://docs.lairport.app/releasing-to-the-stores/#releasing-from-github-actions) has a workflow that builds and uploads your apps when you push a tag. Its iOS job has not run with a real Apple account.
+- The [support policy](https://docs.lairport.app/support-policy/) says which versions get fixes: the newest two minor versions.
+
+### Changed
+
+- Offline requests go out by themselves when the app starts, comes back, or gets its connection back. `native.offline.post()` queues a request the server can't take now, such as a 401, a 429, or any 5xx, where it answered `sent` and lost the data. It refuses files.
+- A haptic, a screen lock, or `native.setTheme()` does nothing in an app without it, and a toast or action sheet shows in the page. Before, they rejected and could break a form in an older app.
+- On iOS, `native.scanner.scan()` covers the page with the camera and has its own Cancel button.
+- `native.files.download()` on the desktop saves `report (1).pdf` when the name is taken, in place of replacing the file.
+- On Android, a HEIC photo from the photo library comes back as a JPEG, as on iOS. `quality` defaults to `1` without `maxSize`.
+- Recordings stay in the app's data folder until your app deletes them, and on Android they and downloads are no longer in the user's backups.
+- `native.privacyScreen.lockAfter()` and `lockAfterIdle()` also block screenshots and hide the app in Android's app switcher.
+- A link that your proxy answers with a 502, 503, or 504, such as during a deploy, opens the offline page. Your app's own error page still shows.
+- The app keeps the last `[[rules]]` from your server for its next launch, and asks for them again when the user comes back after an hour. On Android, Close and a tap above a sheet close the whole sheet.
+- Pages of a host in `server.allowed_hosts` show the header with Back, but no tab bar or menu. On iOS, a page can embed any host in an iframe without listing it there.
+- `lairport::idempotent` keeps responses to offline requests for 7 days, and the redirect of an Inertia form. Other responses are still kept for 24 hours.
+- Push goes to 8 phones at a time. When only Firebase or only Apple is set up, the other platform's phones are skipped and the missing `.env` key is reported.
+- In production, a `lairport.toml` your server can't use no longer stops it. The log says why, and your website runs. Elsewhere it still stops the boot.
+- `lairport-laravel` accepts every Laravel Rust from 0.2 up to 1.0, so a new minor version no longer waits for a Lairport release.
+- Plugins are pinned to the versions tested with this release, and `lairport sync` raises older ones. The free alpha plugins use an exact version.
+- `lairport dev` listens on `127.0.0.1` when no phone needs the network, prints one QR code, and refuses a second run for the same platform. `lairport dev ios` opens your connected iPhone, or else a simulator.
+- A failed build shows its last error lines and the fix for seven common causes. Ctrl+C at a prompt exits with 130.
+- `lairport agent pull` merges the agent's changes with commits you made since, and writes nothing when a file conflicts.
+- Your editor marks unknown keys and bad values in `lairport.toml`, and `lairport config check` reports every mistake in every profile at once.
+- `lairport init` sets `minimum_version = "16.4"` under `[ios]` in new apps, which Tailwind CSS 4 needs, and suggests `com.acme.mobile` for a package named `app`. The starter kits need Laravel Rust 0.5.
+- The starter kits keep people logged in on the phone, never show the web sidebar there, and show an error page in place of a blank screen. The agent skills are shorter, with references for each subject.
+- Lairport Cloud refunds failed builds up to 10 times a day, and up to 60 build minutes a day on Free, 120 on Starter, and 360 on Pro. Failures on our side are always refunded. Failed and canceled agent reviews count toward the free ones, and agent runs have a daily limit by plan.
+- A newer push cancels and refunds an automation's older builds of that branch that are still in the queue. Each branch has its own compile cache, so its first build is slower.
+- After your plan ends, your apps and web deploys still download the paid plugin versions published before that date.
+
+### Fixed
+
+#### Pages and the App
+
+- One offline request that always gets a `500` no longer blocks the queue: after 8 in a row, over at least an hour, it is marked `failed`. A handler that answers with a redirect no longer runs again on every sync, and a request survives the app closing during a slow send.
+- After a logout, or a login as another user, tabs open their own page, not the last user's. Back skips pages you replaced, and closing a sheet returns to the page under it.
+- A tab such as `/{household}` no longer takes the pages of `/settings`. The more exact tab wins.
+- A `router.reload()`, poll, or prefetch that fails no longer replaces a half-filled form with the offline page. On iOS, connection errors that left a blank screen open the offline page.
+- On Android, a page that keeps crashing, or a rule pattern the phone can't read, no longer stops the app at each launch.
+- On iOS, reading a barcode no longer hangs the app by default, `native.dialog` shows in release builds, haptics run on the main thread, and pages follow the phone's text size. The app asks your server for the start page once, not twice.
+- `native.dialog.confirm()` with only a `cancelLabel` resolves `true` when the user presses OK.
+- On Android, opening the share sheet, the camera, or the in-app browser while another is open is refused with `busy`, in place of a call that waits forever.
+- One photo that can't be read no longer loses the others your user picked, and picking many photos uses less memory.
+- On iOS, a recording pauses the audio of `native.media` and no longer ends its session. A recording that runs when the phone closes the app is kept.
+- On iOS, `--keyboard-inset` is right in an app with a native tab bar.
+- `native.keyboard.onChange()`, `native.media.onChange()`, and the microphone's listeners no longer leave a native listener behind on each visit.
+- TalkBack stays inside an open sheet, and VoiceOver names the header's Back button.
+- The macOS app downloads a link to a file, prints, and shows the offline page when it starts without a connection.
+- Google Play no longer hides an app that asks for the camera, microphone, or location from devices without that hardware, and `permissions.photos` no longer adds permissions that Google Play restricts.
+
+#### Paid Plugins
+
+- A SQLite migration that rebuilds a table no longer deletes the rows that point at it, and one that leaves rows pointing at missing ones is rolled back.
+- `secure-storage` on Android keeps a secret when the phone's Keystore fails for a moment. On iOS, it and `biometric-login` keep what they stored when iOS starts the app before the first unlock.
+- On Android, cancelling `native.biometricLogin.enable()` no longer deletes the login that was already protected.
+- An OAuth sign-in on Android goes on when the user taps the app's icon, or when Android stops the app meanwhile.
+
+#### Your Server
+
+- `lairport::idempotent` finishes a handler when the phone disconnects, never starts a slow one twice, and accepts the same files again without a `422`.
+- A wrong `APNS_PRODUCTION` no longer makes your server forget valid iPhones: it tries the other environment and logs a warning. iPhones it deleted come back when the app registers again.
+- A queued push that is tried again no longer goes to phones that already got it, and a failed sign-in to Firebase no longer keeps iPhones from their push.
+- A key in `lairport.toml` that your server's version doesn't know is left out with a warning, and no longer stops the server.
+
+#### The CLI
+
+- `lairport submit android --build 8 --dry-run` no longer sends the build. `lairport submit` no longer uploads a staging, debug, or development build because it is the newest file, and store builds stop when `server.url` is any local or private address.
+- `lairport build --profile staging` puts your files back when it ends, so a staging app ID is no longer committed by accident. An interrupted write no longer leaves half a file.
+- `lairport init` works in a project that has its own `crates/shared`, and never writes in it. `init --force` and `--starter-kit` no longer replace work you haven't committed.
+- `lairport sync` no longer removes a Tauri plugin crate you added yourself.
+- `lairport dev` stops what it started after Ctrl+C, a closed terminal, or a crash, and never another program. It forwards the ports of a phone again after its cable is reconnected.
+- `lairport dev ios` lets an iPhone with iOS 17 or later load the app from your computer, and no longer repeats Tauri's device prompt forever.
+- Uploads and cloud builds go on after a dropped connection. Starting a cloud build again after one no longer charges a second build, and a server that stops answering ends in an error, not an endless wait.
+- `lairport submit ios` no longer fails when Apple takes longer than 20 minutes, and gives your TestFlight groups the build it uploaded.
+- `lairport doctor` checks the Java that Gradle uses, and `lairport verify` no longer deletes a folder it didn't write.
+- `lairport build <platform> --cloud` names every Cargo path that leaves your app's folder before it uploads.
+
+#### Starter Kits
+
+- The login limit holds when many requests arrive at once, and shows its message under the email.
+- `Taylor@Laravel.com` and `taylor@laravel.com` are one account.
+- Pages work with the phone's text at 200 percent, open dark without a light flash, and reload once when a deploy removed one of their scripts. The web font no longer keeps the first page waiting on a slow network.
+
+#### Lairport Cloud
+
+- One push builds each automation once, a slow fetch from GitHub no longer loses a build, and a trigger URL builds only commits on the automation's branch.
+- Builds and submissions that got stuck end by themselves. A build you canceled is no longer submitted, and a build that is already on Google Play goes to a second track without a second upload.
+- A build whose profile has its own `app.id` goes to its own app on Google Play.
+
+### Security
+
+- Offline requests are sent only as the user who made them. Before, requests queued on a shared phone could be sent as the next user to log in. Your next deploy fixes this in installed apps.
+- With `transfer = true` or `store = true`, a script on your page could read or replace files outside the app's own. `native.files` could also reach the app's cookies, preferences, and databases. This is fixed in the app, so release a new build.
+- On a phone with a very old Android System WebView, an iframe from another website could call native code as if it were your page.
+- In Lairport Preview and development builds, a website that a link led to could call native code.
+- `lairport dev` no longer serves your Rust source, `lairport.toml`, databases, signing keys, and logs to your network through Vite, and no longer opens your server and Reverb to the network when no phone needs it.
+- Cargo gets a token that only downloads paid plugins, and only for Lairport's own registry. Before, it got the token that can do everything in your account.
+- Cloud uploads leave out more files that hold secrets, such as `.pfx` files, SSH keys, `.netrc`, Google service account keys, and an `.npmrc` with a login in it.
+- `lairport agent pull` refuses changes to Git's own folder and changes that leave your app's folder. Agent runs no longer get variables that change how a shell, Git, Node, or npm starts.
+- `lairport verify --login` no longer writes the password to `target/`, and `PushSettings` no longer prints your Firebase and Apple keys in its `Debug` output.
+- The privacy screen stays locked after a force quit, and covers dialogs and action sheets. On Android, other apps can no longer control the media player or read the address it plays.
+- Biometric login checks the server of the page that is running, so a page that starts to open another server can't ask for that server's login.
+- On Lairport Cloud, a build of another branch, an upload, or an agent run can no longer change the compiled code that a Google Play bundle reuses.
+- To report a vulnerability in private, use the security policy on GitHub.
 
 ## [v0.13.1](https://github.com/lairport/lairport/compare/v0.13.0...v0.13.1) - 2026-12-22
 
@@ -69,13 +375,13 @@ New features are Alpha until the [status page](https://docs.lairport.app/status/
 
 ### Upgrading
 
-- Install the new CLI with `cargo install lairport`. In your app, change the `lairport` dependency's version to `"0.12"` in `Cargo.toml`, run `cargo update -p lairport-laravel`, and install `@lairport/core@^0.12.0`. Run `lairport sync` before rebuilding to include the new native plugins and photo-saving permission.
+- Install the new CLI with `cargo install lairport`. In your app, change the `lairport` dependency's version to `"0.12"` in `Cargo.toml`, run `cargo update -p lairport-laravel`, and install `@lairport/core@^0.12.0`. Run `lairport sync` before rebuilding to include the new native plugins and photo-saving permission. `sync` keeps the version of a plugin your app already has, so with the `camera` plugin on, also run `cargo update -p lairport-camera`, or `native.gallery.save` is missing from the app.
 
 ### Added
 
 - `native.microphone`, with `microphone = true` under `[plugins]` or `lairport install microphone`, records from the microphone as AAC in an `.m4a` file: `start()`, `pause()`, `resume()`, and `stop()`, which resolves the recording's `path`, `name`, `type`, `duration`, and `size`, and a `file()` to post with Inertia. `onLevel(callback)` hears the level from `0` to `1` for a meter, and `onInterrupt(callback)` hears a phone call or another app pausing the recording, which `resume()` carries on. It needs `[permissions] microphone`, and refusals throw a `MicrophoneError` with a `code`, such as `permissionDenied`. In a browser and the desktop app it records with `getUserMedia` and `MediaRecorder`. It comes from the new free plugin `lairport-microphone` 0.1.0-alpha.1, licensed under MIT or Apache-2.0.
 - `native.review.request()`, with `review = true` under `[plugins]` or `lairport install review`, asks the store for its own review prompt: Google Play's in-app review card on Android and StoreKit's rating prompt on iOS. Neither store says whether the prompt appeared, so the call resolves once the app has asked, and in a browser and the desktop app it resolves at once. Both stores limit how often the prompt shows, so ask after a good moment, such as a finished order, never from a button. It comes from the new free plugin `lairport-review` 0.1.0-alpha.1, licensed under MIT or Apache-2.0.
-- `native.gallery.save(file)` saves a photo or video to the phone's photo library: a `File` or `Blob` from your page, or the `path` of a file `native.files.download` saved. It resolves where the file went, or `null` when your user doesn't allow it, and in a browser and the desktop app it downloads the file instead. It needs the new `[permissions] save_photos`, which `lairport install camera` now adds: iOS shows it when asking to add photos, never to read them, and Android 9 and earlier ask for storage. Android 10 and later ask for nothing. It comes from `lairport-camera` 0.1.0-alpha.3, which the next `lairport sync` uses.
+- `native.gallery.save(file)` saves a photo or video to the phone's photo library: a `File` or `Blob` from your page, or the `path` of a file `native.files.download` saved. It resolves where the file went, or `null` when your user doesn't allow it, and in a browser and the desktop app it downloads the file instead. It needs the new `[permissions] save_photos`, which `lairport install camera` now adds: iOS shows it when asking to add photos, never to read them, and Android 9 and earlier ask for storage. Android 10 and later ask for nothing. It comes from `lairport-camera` 0.1.0-alpha.3.
 
 ### Fixed
 
@@ -101,6 +407,8 @@ New features are Alpha until the [status page](https://docs.lairport.app/status/
 ### Upgrading
 
 - Run `cargo install lairport` for the new CLI. In your app, set the `lairport` dependency's `version` to `"0.11"` in `Cargo.toml`, or in `[workspace.dependencies]` for a virtual workspace, since `cargo update` stays on 0.10. Then run `npm install @lairport/core@^0.11.0` and `lairport sync`.
+- The built-in `preview` profile is now `staging`. Point your staging server at the `lairport/staging` branch, or it stays on the last agent run from before. The test app's ID is now `<app.id>.staging`, so it installs as a second app: ask your testers to install it and remove the old one. With push notifications, add an Android app with the new ID to your Firebase project and save the new `google-services.json` in `resources/native`.
+- With `deep_links.android_fingerprints` set, the `assetlinks.json` your server serves now also lets the Android app use your site's passkeys and saved passwords. An app signed with any key you list there gets that access, so list only the keys of your release builds.
 - Push notifications in `lairport-laravel` are now its default `push` feature. If your app turns off the crate's default features and sends push, add `features = ["push"]` to its `lairport` dependency.
 
 ### Added
@@ -128,14 +436,14 @@ New features are Alpha until the [status page](https://docs.lairport.app/status/
 
 ### Upgrading
 
-- Run `cargo install lairport` for the new CLI, then `cargo update -p lairport-laravel` and `npm install @lairport/core@^0.10.0` in your app. With paid plugins, also run `cargo update` for each one you use.
+- Run `cargo install lairport` for the new CLI, then set the `lairport` dependency's `version` to `"0.10"` in your app's `Cargo.toml`, since `cargo update` stays on 0.9. Run `cargo update -p lairport-laravel` and `npm install @lairport/core@^0.10.0`. With paid plugins, also run `cargo update` for each one you use.
 
 ### Added
 
 - `lairport dev` prints a second QR code, which opens the app in Lairport Preview, or offers to install Preview first.
 - Releases on Google Play after the upload: `lairport promote 42 --to production` releases a version code Lairport Cloud sent on another track without building again, `--rollout 10%` on `build --cloud --submit`, `submit android`, and `promote` starts a staged rollout, and `lairport rollout production 50%` widens it, with `--halt`, `--resume`, and `--complete`. `--notes` and `--notes-file` add release notes in your store listing's language. The dashboard's Submissions page shows each release's review state and notes with a Promote button, and Destinations shows what's live on each track with rollout controls.
 - Lairport Cloud reads Google Play's app signing key after the first send and shows it on the Signing page. `doctor --release` and each send check that every `[deep_links] hosts` link file lists it, and print the `assetlinks.json` to serve when it doesn't.
-- Release bundles carry the native libraries' symbol tables, so Google Play no longer warns that the bundle has no debug symbols, and its crash reports name Rust functions. Run `lairport sync` before your next release build.
+- The Android project asks Gradle to put the native libraries' symbol tables in release bundles. Correction: the bundles still have no separate symbols file, so Google Play can go on warning about debug symbols. [Crash Reporting](https://docs.lairport.app/crash-reporting/) shows how to make the file and upload it.
 - Cloud bundles are numbered above the highest version code Google Play has for the app, and a `--build-number` Google Play already used is refused before the build is charged.
 
 ### Fixed
@@ -164,7 +472,7 @@ New features are Alpha until the [status page](https://docs.lairport.app/status/
 
 ### Upgrading
 
-- Run `cargo install lairport` for the new CLI, then `cargo update -p lairport-laravel` and `npm install @lairport/core@^0.9.0` in your app.
+- Run `cargo install lairport` for the new CLI, then set the `lairport` dependency's `version` to `"0.9"` in your app's `Cargo.toml`, since `cargo update` stays on 0.8. Run `cargo update -p lairport-laravel` and `npm install @lairport/core@^0.9.0`.
 - The names from before Lairport 0.5 are gone. An app with `mobile.toml`, `apps/mobile`, or `resources/mobile` stops at every command but `lairport upgrade`, which renames them, and its server refuses to boot with only `mobile.toml`. The `mobile:*` Artisan commands, `MobileServiceProvider`, `lairport::mobile`, `Mobile`, `MobileRequest`, `MobileConfig`, the `mobile` Inertia prop, and `mobile`, `useMobile()`, `Mobile`, and `MobileProp` in `@lairport/core` are removed; [Upgrading](https://docs.lairport.app/upgrading/) lists each new name.
 - Run `lairport sync` and rebuild your app so it has the native side of `native.app`, `native.toast`, `native.dialog.actionSheet`, and `native.screen`. An app synced with an older CLI throws an error that says so.
 
@@ -416,3 +724,100 @@ Everything in this section is Alpha.
 - `lairport dev ios` and `lairport build ios` install rustup's `llvm-tools` on Xcode 27 when it's missing. Without it, apps with push notifications failed to link.
 - `lairport build android --cloud` keeps following the build through brief network failures, resumes uploads with their settings, and shows upload progress.
 - `lairport verify` takes real Android screenshots, and on the desktop it captures only the app's own window.
+
+## lairport-cli 0.4.1, lairport-config 0.3.1, lairport 0.2.2, and @lairport/core 0.2.2
+
+This security release changes how the app and your server handle a few things. Run `lairport sync` after you update, so the generated files match.
+
+- The `lairport::idempotent` middleware keeps each saved response for the user who sent the request. Before, a second user who sent the same `Idempotency-Key` to the same path got the first user's response, and redirects were kept too. Keys now belong to a session, or to the `Authorization` header when there is no session, and only `2xx` responses are kept. A reused key with a different body gets a `422`. See [Laravel Server Integration](https://docs.lairport.app/laravel-server/#running-retried-requests-once).
+- Links that leave the app reach the system only as `http`, `https`, `mailto`, or `tel`. Other schemes, such as `file:`, are dropped.
+- The offline page sends a Content-Security-Policy, and it returns only to a page of the app. `data:` pages no longer stay inside the app, and store builds load pages from other hosts only over `https`.
+- A plain `http` cloud URL is refused, unless it points to this machine. The check for a signing secret file ignores case and covers `*.key` files.
+- An iOS device token that isn't hexadecimal is never sent to Apple, and that device is forgotten, as Apple's `BadDeviceToken` response does.
+
+## lairport-cli 0.4.0, lairport-config 0.3.0, lairport 0.2.1, and @lairport/core 0.2.1
+
+- The native header draws a title bar above each page, in the splash screen's colors. It shows the page's title, which you set with Inertia's `<Head title>`, and a back button on pages you reached from another. Add a `[header]` table to `mobile.toml` to turn it on, add links to its menu with `[[menu]]`, and hide it on a page with `header = false` in `[[rules]]`. See [The Native Header](https://docs.lairport.app/native-plugins/#the-native-header).
+- The app's user agent says what it draws, such as `Lairport/0.4.0 (android; header; tabs)`. The `mobile` prop reports the same as `chrome`, which `useNativeChrome()` reads, so a layout can leave out its own header or sidebar. Apps built before this report no chrome.
+- `@lairport/core` 0.2.1 adds the React helpers `useNativeChrome()`, `<AppOnly>` and `<WebOnly>`. See [Using the Native Chrome](https://docs.lairport.app/js-adapter/#using-the-native-chrome).
+- `lairport init --starter-kit` adds the hybrid starter kit to a new `laravel new --rust` app: login, registration, settings, and a layout for the web and the app. It is Alpha. See [Starting from a Starter Kit](https://docs.lairport.app/installation/#starting-from-a-starter-kit).
+- An invalid `mobile.toml` now gets an error from the server that names `lairport config check`, which points at the line to fix.
+- Apps that add `[header]` need `lairport` 0.2.1 on the server. Version 0.2.0 rejects the new table.
+- The native header is beta on Android. On iOS it is alpha: it typechecks against the iOS SDK, but it hasn't yet run on an iOS simulator or device.
+
+## lairport-cli 0.3.0
+
+- `lairport build android --cloud` builds your Android app on Lairport Cloud, so you don't need the Android SDK. It downloads the APK to `target/mobile-cloud`, and `--aab` or `--release` gives an AAB for Google Play. Android cloud builds are beta. `credentials android create --cloud` keeps the upload key in the cloud, and `credentials android push` sends the key you made on this machine. A failed cloud build is refunded. See [Building on Lairport Cloud](https://docs.lairport.app/building/#building-on-lairport-cloud).
+- Android's notification icon is drawn from your app icon, or from `resources/mobile/notification-icon.png` when you supply one. A device that Firebase or Apple reports as gone raises a `DeviceGone` event, so you can delete it, and a refused device no longer stops the others from receiving a push. See [Push Notifications](https://docs.lairport.app/push-notifications/).
+- The [status](https://docs.lairport.app/status/) page lists each paid plugin with its stage: secure storage and biometric login are alpha, and SQLite and offline sync are beta. The Starter and Pro plans include all four. The `lairport::idempotent` middleware runs a request that offline sync resends only once.
+- Every feature has a release stage, beta or alpha, on the [status](https://docs.lairport.app/status/) page. The CLI is beta on Linux with the Android SDK, and alpha on macOS and Windows. Desktop, iOS, store submission, and the biometric login and secure storage plugins are alpha.
+- New guide: [Troubleshooting](https://docs.lairport.app/troubleshooting/).
+- New guide: [Push Notifications](https://docs.lairport.app/push-notifications/). `lairport install push-notifications` (or `init --with push-notifications`) adds push through Firebase on Android and APNs on iOS, `mobile.push.register()` on the phone, and a `Push` notification channel for Laravel.
+- `lairport dev --tunnel` reaches the app at a public HTTPS address, for a phone on another network. It uses `cloudflared` or Expose, whichever is installed, or the one you name. See [Running Your App](https://docs.lairport.app/running/).
+- After `init`, a terminal asks whether to have your coding agent review the app for mobile features, and prints the prompt to paste.
+- `lairport install <feature>` adds `tabs` (a Home and a Settings tab), `offline-page` (your own copy of the offline page, to edit), or a paid feature: `biometric-login`, `secure-storage`, `offline`, or `sqlite`. It keeps your comments in `mobile.toml`, never overwrites your files, and runs `sync`. `init --with tabs,sqlite` adds features during setup, and in a terminal `init` shows them as a checklist.
+- A tapped Inertia link that can't reach the server goes to the offline page, and returns once the server answers. A form post stays on the page, so typed input is kept.
+- On Android, the Back button closes an open `<dialog>` on the page first. Back from the offline page goes to the page before the one that failed, instead of showing the offline page again, and Back from the first page sends the app to the background.
+- `dev desktop` runs the app in a window, and `build desktop` writes installers for this computer, on macOS, Windows, and Linux. `submit desktop` explains that desktop apps aren't uploaded to a store. See [Running Your App](https://docs.lairport.app/running/#running-on-your-computer) and [Building for Desktop](https://docs.lairport.app/building/#building-for-desktop).
+- On macOS, `build desktop` signs the app ad-hoc, so a downloaded copy asks to be allowed in Privacy & Security instead of showing as damaged. `sync` writes `Entitlements.plist` with the camera, microphone, location, and contacts entitlements your `[permissions]` need. Set `APPLE_SIGNING_IDENTITY` to sign with your Developer ID. See [Opening Unsigned Installers](https://docs.lairport.app/desktop-apps/#opening-unsigned-installers).
+- On Linux, `build desktop` also lists the `PKGBUILD` that installs the app on Arch with `makepkg -si`. `app.description`, `app.category`, and `app.license` describe, file, and license the app in Linux menus and package managers, and its icons land in the sizes they look for. Linux no longer needs libxdo, and deep links reach the app through `xdg-open` on desktops other than GNOME and KDE.
+- A bundled offline page. When a page of the app can't reach its server within 5 seconds, the app shows `offline.html` instead of the system's error page, and checks the server every two seconds, returning as soon as it answers. Put your own page at `resources/mobile/offline.html`.
+- `[ios.info_plist]` sets any extra `Info.plist` key, such as `LSApplicationQueriesSchemes = ["comgooglemaps"]`. Keys that `mobile.toml` already sets are rejected with the key to use instead, such as `app.build` for `CFBundleVersion`.
+- `[android.meta_data]` writes `<meta-data>` entries inside `<application>`, and `sync` keeps them. A value that starts with `@`, such as `@xml/config`, refers to a resource.
+- `${NAME}` in an `[android.meta_data]` value reads the environment first, then `.env`, so API keys stay out of `mobile.toml`. The value is written only into the generated Android manifest, which isn't committed. A missing variable stops `sync`, `dev android`, and `build android`. `[ios.info_plist]` doesn't accept `${...}`, because `Info.ios.plist` is committed.
+- The `notification` plugin is now described as local-only. For push through APNs and FCM, use `push-notifications`.
+- A free release path from your own machine: `credentials` and `submit`, both on `main` for 0.1.2.
+
+## lairport-cli 0.2.2
+
+- `init` shows your app's name, bundle ID, and production URL together, and one Enter accepts all three. Answer no to edit any of them. The bundle ID comes from your `APP_URL` domain, reversed, plus your package name, so `https://acme.com` and `my-app` suggest `com.acme.myapp`. See [Installation](https://docs.lairport.app/installation/).
+
+## lairport-cli and lairport-config 0.2.1
+
+- On Android, the Back button closes an open popover, such as a sheet or a menu, before it closes a dialog. Toasts stay open.
+- `init` stops and asks you to upgrade when your app uses `laravel-rust` 0.1, because Lairport needs 0.2. `doctor` reports the `laravel-rust` version your app uses and fails below 0.2. See [Installation](https://docs.lairport.app/installation/).
+
+## @laravel-rust-mobile/core 0.1.0
+
+- Published the JavaScript adapter to npm as `@laravel-rust-mobile/core`, formerly `@laravel-rust/mobile`. Install it with `npm install @laravel-rust-mobile/core`. See [JavaScript Adapter](https://docs.lairport.app/js-adapter/).
+
+## laravel-mobile-cli 0.1.1
+
+Released on crates.io, together with `laravel-mobile-config` 0.1.1.
+
+- `init` adds `@laravel-rust-mobile/core` to `package.json` dependencies and `@tauri-apps/cli` to dev dependencies, and installs them with npm, pnpm, Yarn, or Bun, so there's no `cargo install tauri-cli`. `--no-install` skips the install. `dev`, `build`, and `doctor` use the project's copy, and fall back to a global `cargo tauri`.
+- `doctor` checks the Tauri CLI in the Project group, and `doctor --fix` runs each distinct fix once, from the project root.
+- `build --release`, `--build-number`, Android upload-key signing, and the `[release]` table.
+- Android pages stay below the status bar and above the keyboard.
+- `dev android --device` accepts an adb serial as well as a device name.
+- Tauri runs with its own Cargo build directory, `target/mobile-build`, so two apps on one machine no longer break each other's Android builds.
+- With `permissions.camera` set, `sync` declares Android's camera intents, so a file input with `capture` opens the camera on Android 11 and later.
+- `dev` and `build` recreate an Android project generated by a different Tauri CLI, so Gradle no longer calls a `cargo tauri` that isn't installed.
+- `dev` shows the Tauri command it starts.
+- `doctor` counts your Android emulators, and warns when there are none, or when they're under `$XDG_CONFIG_HOME/.android/avd`, where the emulator doesn't look.
+- `build` warns when your upload key's properties file is readable by other users.
+
+Known issue: with two or more Android devices connected and no `--device`, `dev android` loops on Tauri's device prompt, writes a very large log, and ignores Ctrl+C. Pass `--device`, or disconnect the extra device, until 0.1.2.
+- `dev ios` and `dev android` keep sessions and CSRF cookies, so login, Inertia forms and multipart uploads work on a device.
+- `dev android` reaches a phone or emulator connected over USB with `adb reverse`, and loads the app from `127.0.0.1`, which is a secure context, so `getUserMedia` works there. Wi-Fi that isolates devices no longer blocks it. `--host` keeps the network path.
+- `dev ios` loads your pages from your network address over plain `http://`, so `getUserMedia` is unavailable there. Release builds are unaffected.
+- `doctor` shows the size of `target/mobile-build`, warns above 10 GB, and `doctor --fix` empties it.
+- `sync` adds `'**/apps/mobile/**'` to the `server.watch.ignored` list in your Vite config, which keeps Vite's watcher out of the native build tree. `init` and `dev` run `sync` too.
+
+## laravel-mobile-cli 0.1.0
+
+- Published `laravel-mobile-cli` 0.1.0 and `laravel-mobile-config` 0.1.0 to crates.io. Install the CLI with `cargo install laravel-mobile-cli`.
+
+## Before 0.1.0
+
+- M3: the `@laravel-rust-mobile/core` JavaScript adapter, with haptics, biometrics, share, notifications, and `invoke()`. See [JavaScript Adapter](https://docs.lairport.app/js-adapter/).
+- `doctor` finds the Android SDK in Android Studio's default location when `ANDROID_HOME` isn't set.
+- `init` declares `shared` in `[workspace.dependencies]`; your server opts in with `shared.workspace = true`.
+- New guides: [Running Your App](https://docs.lairport.app/running/).
+- `laravel-mobile build ios|android` builds on your machine, with `--simulator`, `--debug`, `--apk`, `--aab` and `--dry-run`. New guide: [Building Your App](https://docs.lairport.app/building/).
+- `ios.minimum_version` now defaults to `15.0`.
+- Console output follows Laravel Rust's style: `◆` success, `◇` step, `●` info, `▲` warning, `■` error.
+- `init` adds a `building-mobile-apps` agent skill to your app.
+- M1: the `laravel-mobile` CLI with `init`, `doctor`, `dev`, `sync` and `config`, and the `mobile.toml` schema.
+- The CLI and configuration reference pages are generated from the CLI's help and JSON Schema.
+- Documentation site launched.
