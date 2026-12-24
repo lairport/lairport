@@ -1,7 +1,7 @@
 //! How paid plugins reach an app. Their crates come from the `lairport` Cargo registry in the
 //! cloud, which lets accounts on a paid plan download them. `sync` names that registry in
 //! `apps/native/.cargo/config.toml`, and Cargo asks `lairport registry-token` for the token that
-//! `lairport login` saved, so one sign-in covers cloud builds and paid plugins.
+//! `lairport login` saved, which only downloads paid plugins.
 
 use std::path::PathBuf;
 
@@ -24,6 +24,12 @@ pub const CARGO_CONFIG: &str = ".cargo/config.toml";
 
 /// Where Cargo finds the paid plugins.
 pub const INDEX: &str = "sparse+https://registry.lairport.app/cargo/index/";
+
+/// The license of the paid plugins.
+const LICENSE: &str = "https://lairport.app/premium-license/";
+
+/// The docs' section on a server that builds without the registry.
+const SERVER_BUILDS: &str = "https://docs.lairport.app/native-plugins/#keep-the-servers-build-independent";
 
 /// The command that gives Cargo the registry's token.
 const CREDENTIAL_PROVIDER: [&str; 3] = ["cargo:token-from-stdout", "lairport", "registry-token"];
@@ -131,8 +137,23 @@ fn implicit_table() -> Item {
     Item::Table(table)
 }
 
-/// Prints the cloud token for Cargo, which runs this as the registry's credential provider. An
-/// app's Cargo settings can name any index, so only Lairport's and your own mirror get the token.
+/// The `[plugins]` keys of the paid plugins that are on and come from the registry. One your app
+/// takes from a folder or Git needs no token.
+pub fn from_registry(project: &Project, config: &Config) -> Vec<&'static str> {
+    let elsewhere = |crate_name: &str| {
+        let locked = project.native_locked(crate_name);
+        !locked.is_empty() && !locked.iter().any(|(_, registry)| *registry)
+    };
+    config
+        .enabled_plugins()
+        .into_iter()
+        .filter(|plugin| plugin.registry.is_some() && !elsewhere(plugin.crate_name))
+        .map(|plugin| plugin.key)
+        .collect()
+}
+
+/// Prints the registry's token for Cargo, which runs this as its credential provider. An app's
+/// Cargo settings can name any index, so only Lairport's and your own mirror get the token.
 pub fn registry_token() -> Result<u8> {
     let mirror = std::env::var("LAIRPORT_REGISTRY_INDEX").ok().filter(|index| !index.is_empty());
     if let Ok(index) = std::env::var("CARGO_REGISTRY_INDEX_URL")
@@ -145,7 +166,8 @@ pub fn registry_token() -> Result<u8> {
             "{index} is not Lairport's plugin registry, so it gets no token"
         ));
     }
-    let token = token().ok_or_else(|| {
+    // A sign-in from an older CLI or cloud saved only the token for everything.
+    let token = setting("LAIRPORT_CLOUD_TOKEN", "registry_token").or_else(token).ok_or_else(|| {
         miette!(
             code = "paid::signed_out",
             help = "run `lairport login`, or set LAIRPORT_CLOUD_TOKEN to an API token from your dashboard",
@@ -230,27 +252,37 @@ fn are_paid(keys: &[&str]) -> String {
     }
 }
 
-/// Tells the developer where a paid plugin's crate comes from, by its `[plugins]` key.
-pub fn notice(project: &Project, key: &str) {
-    let Some(plugin) = PLUGINS.iter().find(|plugin| plugin.key == key) else { return };
-    if plugin.registry.is_none() {
+/// Tells the developer where the paid plugins among the features just `added` come from, under
+/// which license, and what the server's build needs now.
+pub fn notice(project: &Project, added: &[&str]) {
+    let plugins = PLUGINS.iter().filter(|plugin| plugin.registry.is_some() && added.contains(&plugin.key));
+    let (keys, crates): (Vec<&str>, Vec<String>) =
+        plugins.map(|plugin| (plugin.key, format!("`{}`", plugin.crate_name))).unzip();
+    if keys.is_empty() {
         return;
     }
+    // Signed out, `check_plan` has said to sign in.
     if token().is_some() {
         ui::info(format!(
-            "`{key}` is a paid plugin. Cargo downloads `{}` with the cloud account you signed in to, which needs a Starter or Pro plan.",
-            plugin.crate_name
+            "{}. Cargo downloads {} with the cloud account you signed in to, which needs a Starter or Pro plan.",
+            are_paid(&keys),
+            crates.join(", ")
         ));
     }
+    ui::info(format!("The license of paid plugins is at {LICENSE}."));
     if let Some(warning) = split::warning(project) {
-        ui::warn(warning);
+        ui::warn(format!("{warning} See {SERVER_BUILDS}."));
+    } else if project.native_workspace() {
+        ui::info(format!(
+            "{NATIVE_DIR} has its own Cargo workspace, so your server builds without a Lairport token. CI jobs that compile the app need `LAIRPORT_CLOUD_TOKEN`, an API token with the `registry` scope. See {SERVER_BUILDS}."
+        ));
     }
 }
 
 /// What to do where the server builds without `lairport`, so Cargo can read the registry.
 pub fn server_token() -> String {
     format!(
-        "set `{CREDENTIAL_PROVIDER_VAR}=cargo:token` and `{TOKEN_VAR}` to a read-only API token from your dashboard"
+        "set `{CREDENTIAL_PROVIDER_VAR}=cargo:token` and `{TOKEN_VAR}` to an API token with the `registry` scope from your dashboard"
     )
 }
 

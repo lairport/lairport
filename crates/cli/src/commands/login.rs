@@ -1,6 +1,7 @@
 //! `lairport login` and `lairport logout`: the Lairport Cloud account that cloud builds and paid
 //! plugins use on this machine. Login gets an API token through a code you approve in the dashboard, and
-//! saves it with the API URL in ~/.lairport/cloud.json, where Cargo's registry token comes from.
+//! saves it in ~/.lairport/cloud.json with the API URL and Cargo's token, which only downloads paid
+//! plugins.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -97,7 +98,13 @@ pub fn login() -> Result<u8> {
                     "Lairport Cloud sent no token, so nothing was saved"
                 )
             })?;
-            save(&file, &json!({ "url": url, "token": token }))?;
+            let mut settings = json!({ "url": url, "token": token });
+            // A cloud from before this token existed sends none, and Cargo then gets `token`.
+            if let Some(registry_token) = answer["registry_token"].as_str().filter(|token| !token.is_empty()) {
+                settings["registry_token"] = registry_token.into();
+            }
+            save(&file, &settings)?;
+            revoke(&saved);
             ui::success(format!(
                 "Signed in to {}. Cloud builds and paid plugins use this account on this machine.",
                 answer["account"].as_str().unwrap_or("your cloud account")
@@ -134,9 +141,7 @@ pub fn logout() -> Result<u8> {
                 .ok()
                 .and_then(|text| serde_json::from_str(&text).ok())
                 .unwrap_or(Value::Null);
-            if let Some(token) = saved["token"].as_str().filter(|token| !token.is_empty()) {
-                revoke(&saved, token);
-            }
+            revoke(&saved);
             std::fs::remove_file(file).map_err(cannot_remove(file))?;
             ui::success("Signed out. This machine no longer starts cloud builds or downloads paid plugins.");
         }
@@ -148,19 +153,29 @@ pub fn logout() -> Result<u8> {
     Ok(0)
 }
 
-/// Revokes `token` in the cloud, so a copy of cloud.json stops working too. Signing out still
-/// goes ahead when the cloud can't be reached, with a warning that the token stays valid.
-fn revoke(saved: &Value, token: &str) {
+/// Revokes the tokens of the sign-in `saved` in the cloud that gave them out, so a copy of
+/// cloud.json stops working too. Without an answer from the cloud it only warns that they stay valid.
+fn revoke(saved: &Value) {
+    let mut tokens: Vec<&str> = ["token", "registry_token"]
+        .iter()
+        .filter_map(|key| saved[*key].as_str())
+        .filter(|token| !token.is_empty())
+        .collect();
+    tokens.dedup();
     let agent = crate::http::agent();
-    let revoked = api_url(saved).ok().and_then(|url| {
+    // Not LAIRPORT_CLOUD_URL: another cloud must not see these tokens.
+    let url = saved["url"].as_str().map_or_else(|| api_url(saved), |url| checked(url.to_owned()));
+    let revoked = |token: &str| {
+        let Ok(url) = &url else { return false };
         let response =
             agent.delete(format!("{url}/v1/tokens/current")).header("Authorization", &format!("Bearer {token}")).call();
         // 401: the token was already revoked, or has expired.
-        response.ok().map(|response| response.status().is_success() || response.status() == 401)
-    });
-    if revoked != Some(true) {
+        response.is_ok_and(|response| response.status().is_success() || response.status() == 401)
+    };
+    let left = tokens.into_iter().filter(|token| !revoked(token)).count();
+    if left > 0 {
         ui::warn(
-            "Couldn't revoke the token in Lairport Cloud, so it stays valid until you revoke it in the dashboard.",
+            "Couldn't revoke the saved sign-in in Lairport Cloud, so it stays valid until you revoke it in the dashboard.",
         );
     }
 }
@@ -172,6 +187,11 @@ pub(crate) fn api_url(saved: &Value) -> Result<String> {
         .filter(|url| !url.is_empty())
         .or_else(|| saved["url"].as_str().map(str::to_owned))
         .unwrap_or_else(|| DEFAULT_URL.to_owned());
+    checked(url)
+}
+
+/// `url` without a slash at its end, when a token may be sent to it.
+fn checked(url: String) -> Result<String> {
     if !url.starts_with("https://") && !url.starts_with("http://") {
         return Err(miette!(
             code = "login::invalid_url",

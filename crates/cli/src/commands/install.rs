@@ -490,8 +490,13 @@ fn install(project: &Project, features: &[Feature], dry_run: bool) -> Result<()>
                 "So a resent form never runs twice, add `middleware.web(|web| { web.append(lairport::idempotent); })` to src/app.rs.",
             );
         }
-        paid::notice(project, name);
     }
+    let added: Vec<&str> = results
+        .iter()
+        .filter(|(_, installed)| installed.added)
+        .map(|(_, installed)| installed.feature.as_ref())
+        .collect();
+    paid::notice(project, &added);
     Ok(())
 }
 

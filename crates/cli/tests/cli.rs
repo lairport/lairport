@@ -7530,6 +7530,79 @@ fn login_saves_the_approved_token_where_cargo_reads_it_and_logout_forgets_it() {
     lairport(&["registry-token"]).assert().failure().stderr(predicate::str::contains("lairport login"));
 }
 
+#[test]
+fn login_saves_a_registry_token_and_revokes_the_old_sign_in() {
+    let home = TempDir::new().unwrap();
+    let saved = home.path().join(".lairport/cloud.json");
+    let mut old_cloud = mockito::Server::new();
+    let old = serde_json::json!({ "url": old_cloud.url(), "token": "lrm_old", "registry_token": "lrm_old_registry" });
+    std::fs::create_dir_all(saved.parent().unwrap()).unwrap();
+    std::fs::write(&saved, old.to_string()).unwrap();
+    let revokes = |server: &mut mockito::ServerGuard, token: &str| {
+        server
+            .mock("DELETE", "/v1/tokens/current")
+            .match_header("authorization", format!("Bearer {token}").as_str())
+            .with_body(r#"{"ok":true}"#)
+            .expect(1)
+            .create()
+    };
+    let old_revokes = ["lrm_old", "lrm_old_registry"].map(|token| revokes(&mut old_cloud, token));
+
+    // The new sign-in is with another cloud, which must not see the old one's tokens.
+    let mut server = mockito::Server::new();
+    let leaked = server.mock("DELETE", "/v1/tokens/current").expect(0).create();
+    let mut command = login(home.path(), &mut server);
+    server
+        .mock("POST", "/v1/auth/device/token")
+        .with_body(r#"{"token":"lrm_new","registry_token":"lrm_new_registry","account":"Acme"}"#)
+        .create();
+    command.assert().success().stderr(predicate::str::contains("stays valid").not());
+    old_revokes.iter().for_each(mockito::Mock::assert);
+    leaked.assert();
+    let settings: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&saved).unwrap()).unwrap();
+    assert_eq!(settings["token"], "lrm_new");
+    assert_eq!(settings["registry_token"], "lrm_new_registry");
+
+    // Cargo gets the token that only downloads, unless the environment names one.
+    let token = || {
+        let mut command = lairport();
+        crate::home(command.arg("registry-token"), home.path());
+        command
+    };
+    token().assert().success().stdout("lrm_new_registry\n");
+    token().env("LAIRPORT_CLOUD_TOKEN", "lrm_ci").assert().success().stdout("lrm_ci\n");
+
+    leaked.remove();
+    let new_revokes = ["lrm_new", "lrm_new_registry"].map(|token| revokes(&mut server, token));
+    crate::home(lairport().arg("logout"), home.path()).assert().success();
+    new_revokes.iter().for_each(mockito::Mock::assert);
+    assert!(!saved.exists());
+}
+
+/// An older CLI or cloud saved one token, which does everything.
+#[test]
+fn an_older_sign_in_still_works() {
+    let home = TempDir::new().unwrap();
+    let saved = home.path().join(".lairport/cloud.json");
+    let mut server = mockito::Server::new();
+    let old = serde_json::json!({ "url": server.url(), "token": "lrm_old" });
+    std::fs::create_dir_all(saved.parent().unwrap()).unwrap();
+    std::fs::write(&saved, old.to_string()).unwrap();
+    crate::home(lairport().arg("registry-token"), home.path()).assert().success().stdout("lrm_old\n");
+
+    // Signing in goes on when the old token can't be revoked.
+    let revoke = server.mock("DELETE", "/v1/tokens/current").with_status(503).expect(1).create();
+    let mut command = login(home.path(), &mut server);
+    server.mock("POST", "/v1/auth/device/token").with_body(r#"{"token":"lrm_new","account":"Acme"}"#).create();
+    command
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("stays valid until you revoke it in the dashboard").count(1))
+        .stderr(predicate::str::contains("Signed in to Acme"));
+    revoke.assert();
+    crate::home(lairport().arg("registry-token"), home.path()).assert().success().stdout("lrm_new\n");
+}
+
 /// Cargo settings that come with an app can name any index, so the token goes only to Lairport's.
 #[test]
 fn registry_token_refuses_another_index() {
@@ -9894,6 +9967,99 @@ fn install_checks_the_plan_before_it_writes() {
         .stderr(predicate::str::contains("cloud::paid_plugins_not_in_plan"));
 }
 
+/// The check `name` that `doctor` makes in `root` with this cloud and token, if it makes it.
+fn doctor_signed_in(root: &Path, url: &str, token: &str, name: &str) -> Option<serde_json::Value> {
+    let mut command = cli(root);
+    command.args(["doctor", "--json", "--platform", "android"]);
+    let output = command.env("LAIRPORT_CLOUD_URL", url).env("LAIRPORT_CLOUD_TOKEN", token).output().unwrap();
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    report["checks"].as_array().unwrap().iter().find(|check| check["name"] == name).cloned()
+}
+
+#[test]
+fn doctor_checks_the_paid_plugins_token_and_plan() {
+    let (_dir, _, root, _) = app_shaped(Shape::RootPackage);
+    let paid = |url: &str, token: &str| doctor_signed_in(&root, url, token, "Paid plugins");
+    assert_eq!(paid("http://127.0.0.1:9", ""), None, "no paid plugin is on");
+    cli(&root).args(["install", "offline"]).assert().success();
+
+    let signed_out = paid("http://127.0.0.1:9", "").unwrap();
+    assert_eq!(signed_out["status"], "fail");
+    assert_eq!(signed_out["fix"], "lairport login");
+    assert_eq!(signed_out["manual"], true, "`--fix` must not start a sign-in");
+    let unreachable = paid("http://127.0.0.1:9", "lrm_test").unwrap();
+    assert_eq!(unreachable["status"], "warn");
+    assert!(unreachable["detail"].as_str().unwrap().contains("couldn't reach http://127.0.0.1:9"), "{unreachable}");
+
+    for (status, body, expected, field, text) in [
+        (200, r#"{"account":{"plan":"starter"}}"#, "ok", "detail", "your plan includes offline"),
+        (200, r#"{"account":{"plan":"free"}}"#, "warn", "hint", "published before it ended"),
+        (401, r#"{"error":"unauthenticated"}"#, "fail", "hint", "set LAIRPORT_CLOUD_TOKEN to a new API token"),
+        (403, r#"{"error":"token_scope","message":"No."}"#, "ok", "detail", "only downloads paid plugins"),
+        (503, "", "warn", "hint", "again in a minute"),
+    ] {
+        let mut server = mockito::Server::new();
+        server.mock("GET", "/v1/me").with_status(status).with_body(body).create();
+        let check = paid(&server.url(), "lrm_test").unwrap();
+        assert_eq!(check["status"], expected, "{check}");
+        assert!(check[field].as_str().unwrap().contains(text), "{check}");
+    }
+
+    // A plugin from a folder needs no token.
+    std::fs::write(
+        root.join("apps/native/Cargo.lock"),
+        "version = 4\n\n[[package]]\nname = \"lairport-offline\"\nversion = \"0.2.0\"\n",
+    )
+    .unwrap();
+    assert_eq!(paid("http://127.0.0.1:9", ""), None);
+}
+
+#[test]
+fn doctor_warns_without_idempotent() {
+    for shape in [Shape::RootPackage, Shape::Virtual] {
+        let (_dir, _, root, _) = app_shaped(shape);
+        let offline = || doctor_signed_in(&root, "http://127.0.0.1:9", "", "Offline requests");
+        assert_eq!(offline(), None, "`offline` is off");
+        cli(&root).args(["install", "offline"]).assert().success();
+
+        let app = if shape == Shape::Virtual { "server/src/app.rs" } else { "src/app.rs" };
+        for (source, status) in [
+            ("", "warn"),
+            ("// web.append(lairport::idempotent);\n", "warn"),
+            ("use lairport::{Native, update};\nfn idempotent() {}\n", "warn"),
+            ("fn web() { web.append(lairport::idempotent); }\n", "ok"),
+            ("use lairport::{\n    Native,\n    idempotent,\n};\n", "ok"),
+        ] {
+            std::fs::write(root.join(app), source).unwrap();
+            let check = offline().unwrap();
+            assert_eq!(check["status"], status, "{source}: {check}");
+            if status == "warn" {
+                assert!(check["hint"].as_str().unwrap().ends_with(&format!("to {app}")), "{check}");
+            }
+        }
+    }
+}
+
+#[test]
+fn install_says_where_paid_plugins_come_from() {
+    let (_dir, _, root, _) = app_shaped(Shape::RootPackage);
+    cli(&root)
+        .args(["install", "sqlite", "offline"])
+        .env("LAIRPORT_CLOUD_URL", "http://127.0.0.1:9")
+        .env("LAIRPORT_CLOUD_TOKEN", "lrm_test")
+        .assert()
+        .success()
+        .stderr(predicate::str::contains(
+            "`offline` and `sqlite` are paid plugins. Cargo downloads `lairport-offline`, `lairport-sqlite`",
+        ))
+        .stderr(predicate::str::contains("https://lairport.app/premium-license/").count(1))
+        .stderr(predicate::str::contains("your server builds without a Lairport token").count(1))
+        .stderr(predicate::str::contains("the `registry` scope"))
+        .stderr(predicate::str::contains(
+            "https://docs.lairport.app/native-plugins/#keep-the-servers-build-independent",
+        ));
+}
+
 #[test]
 fn init_checks_the_plan_before_it_writes() {
     let dir = laravel_app();
@@ -10170,7 +10336,8 @@ fn an_app_two_workspaces_would_break_keeps_one() {
             .assert()
             .success()
             .stderr(predicate::str::contains(reason))
-            .stderr(predicate::str::contains("CARGO_REGISTRIES_LAIRPORT_TOKEN"));
+            .stderr(predicate::str::contains("CARGO_REGISTRIES_LAIRPORT_TOKEN"))
+            .stderr(predicate::str::contains("#keep-the-servers-build-independent"));
         cli(&root).arg("sync").assert().success().stderr(predicate::str::contains(reason));
         cli(&root).args(["sync", "--check"]).assert().success();
         assert!(!root.join("apps/native/Cargo.lock").exists(), "{reason}");

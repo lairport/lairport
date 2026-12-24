@@ -229,6 +229,8 @@ fn project_checks(cwd: &Path) -> Vec<Check> {
     }
     if let Ok(config) = project.config() {
         checks.extend(server_build_check(&project, &config));
+        checks.extend(paid_plugins_check(&project, &config));
+        checks.extend(offline_requests_check(&project, &config));
         checks.extend(dev_url_check(&project, &config));
         checks.extend(cloud_settings_check(&project, &config));
     }
@@ -359,6 +361,92 @@ fn server_build_check(project: &Project, config: &Config) -> Option<Check> {
             crate::paid::server_token()
         )),
     )
+}
+
+/// Whether Cargo can download the app's paid plugins on this machine. `None` when none comes from
+/// the registry. The cloud says who is signed in and on which plan.
+fn paid_plugins_check(project: &Project, config: &Config) -> Option<Check> {
+    const G: &str = "Project";
+    const NAME: &str = "Paid plugins";
+    let keys = crate::paid::from_registry(project, config);
+    if keys.is_empty() {
+        return None;
+    }
+    let names = keys.join(", ");
+    let error = match crate::paid::require_plan(&keys) {
+        Ok(()) => return Some(Check::ok(G, NAME, format!("your plan includes {names}"))),
+        Err(error) => error,
+    };
+    let help = error.help().map(|help| help.to_string());
+    let code = error.code().map(|code| code.to_string()).unwrap_or_default();
+    Some(match code.as_str() {
+        // Your plan is free. The registry still serves the versions from before a plan ended.
+        _ if crate::paid::is_not_in_plan(&error) => {
+            Check::warn(G, NAME, format!("your account's Free plan doesn't include {names}"))
+                .hint(format!(
+                    "choose the Starter plan at {}; if you had a plan, Cargo still downloads the versions published before it ended",
+                    crate::cloud::Cloud::connect().map(|cloud| cloud.usage_url()).unwrap_or_default()
+                ))
+        }
+        // The `registry` scope reads the registry and nothing else, so the plan stays unknown.
+        "cloud::token_scope" => {
+            Check::ok(G, NAME, format!("LAIRPORT_CLOUD_TOKEN only downloads paid plugins: {names}"))
+        }
+        "cloud::not_signed_in" => {
+            let check = Check::fail(G, NAME, format!("Cargo can't download {names}: {error}"));
+            // LAIRPORT_CLOUD_TOKEN wins over a sign-in, so a new one wouldn't be used.
+            match std::env::var("LAIRPORT_CLOUD_TOKEN").is_ok_and(|token| !token.is_empty()) {
+                true => check.hint("set LAIRPORT_CLOUD_TOKEN to a new API token from your dashboard, or unset it and run `lairport login`"),
+                false => check.manual_fix("lairport login"),
+            }
+        }
+        _ => {
+            let check = Check::warn(G, NAME, format!("your plan for {names} couldn't be checked: {error}"));
+            check.hint(help.unwrap_or_else(|| "run `lairport doctor` again in a minute".to_owned()))
+        }
+    })
+}
+
+/// Whether the server runs a request that the phone sends again only once. `None` without
+/// `offline`.
+fn offline_requests_check(project: &Project, config: &Config) -> Option<Check> {
+    const G: &str = "Project";
+    const NAME: &str = "Offline requests";
+    if !config.enabled_plugins().iter().any(|plugin| plugin.key == "offline") {
+        return None;
+    }
+    let source = project.path(&project.server_path("src"));
+    let mut files =
+        ignore::WalkBuilder::new(source).require_git(false).build().flatten().map(|entry| entry.into_path());
+    let found = files.any(|path| {
+        path.extension().is_some_and(|extension| extension == "rs")
+            && std::fs::read_to_string(&path).is_ok_and(|text| uses_idempotent(&text))
+    });
+    if found {
+        return Some(Check::ok(G, NAME, "`lairport::idempotent` runs each one once"));
+    }
+    Some(
+        Check::warn(
+            G,
+            NAME,
+            "`lairport::idempotent` isn't in src/, so a request that the phone sends again runs twice",
+        )
+        .hint(format!(
+            "add `middleware.web(|web| {{ web.append(lairport::idempotent); }})` to {}",
+            project.server_path("src/app.rs")
+        )),
+    )
+}
+
+/// Whether Rust source names the `idempotent` middleware, by its path or in a `use` list.
+fn uses_idempotent(text: &str) -> bool {
+    let code = crate::source::without_comments(text, b"\"");
+    code.contains("lairport::idempotent")
+        || code.split("lairport::{").skip(1).any(|list| {
+            let list = list.split(';').next().unwrap_or_default();
+            list.split(|character: char| !character.is_alphanumeric() && character != '_')
+                .any(|word| word == "idempotent")
+        })
 }
 
 /// `[dev] url` is shared with the team through the file; a developer's own tunnel belongs in

@@ -265,6 +265,7 @@ impl Cloud {
                 "{message}"
             ),
             413 => miette!(code = "cloud::too_large", "{message}"),
+            403 if value["error"] == "token_scope" => miette!(code = "cloud::token_scope", "{message}"),
             403 | 409 if value["error"] == "github_no_access" || value["error"] == "github_not_installed" => miette!(
                 code = "cloud::github_no_access",
                 help =
