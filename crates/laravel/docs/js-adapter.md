@@ -309,7 +309,7 @@ The paid plugins are not in the desktop app, so the desktop app treats them as a
 
 Six groups of methods above come from paid plugins: `secureStorage`, `biometricLogin`, `privacyScreen`, `oauth`, `db`, and `offline`. Paid plugins come from the `lairport` Cargo registry, which needs a sign-in with `lairport login`, and they are part of a Lairport Cloud plan. The [Status](/status/) page lists the stage of each one.
 
-If your app lacks a paid plugin, its call throws an error that names the `[plugins]` line and the `lairport` registry in `.cargo/config.toml`. The `lairport install` command adds the `[plugins]` line, and `lairport sync` adds the registry. `offline` is different: in an app without it, `native.offline.post()` sends the request right away, and nothing is queued.
+If your app lacks a paid plugin, its call throws an error that names the line to add under `[plugins]`. The `lairport install` command adds that line for you and runs `lairport sync`, which adds the registry to `apps/native/.cargo/config.toml`. `offline` is different: in an app without it, `native.offline.post()` sends the request right away, and nothing is queued.
 
 The `offline` plugin also needs the free `idempotent` middleware in the `web` group of your server, so that a request resent after a lost response runs once. The [Offline Requests](/native-plugins/#offline-requests) guide shows how to add it, and what to do when a request fails.
 

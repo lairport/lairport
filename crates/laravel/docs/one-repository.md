@@ -41,6 +41,13 @@ cargo test -p native
 ```
 
 An app upgraded from an earlier version keeps the package name `mobile`, so there you run `cargo test -p mobile`.
+
+With a [paid plugin](/native-plugins/#keep-the-servers-build-independent) on, `lairport sync` gives `apps/native` its own Cargo workspace and `Cargo.lock`, so that your server builds without the registry the plugin comes from. Run Cargo in that folder instead:
+
+```sh
+cd apps/native && cargo test
+```
+
 ## Adding Lairport to an Existing App
 
 Adding Lairport to an app that already works in the browser changes four existing files and `lairport.toml`. Each change is short, and none of them moves code.

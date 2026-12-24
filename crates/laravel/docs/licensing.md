@@ -16,6 +16,16 @@ Building and shipping your own apps with Lairport is not a Competing Use, so you
 - Versions published before this change keep the MIT license they shipped under. That covers `laravel-mobile-cli` and `laravel-mobile-config` 0.1.1, and `@laravel-rust-mobile/core` 0.1.0.
 - The premium plugins and Lairport Cloud are proprietary and are not covered by these licenses. They keep their own terms, as described in [Premium Plugins](/native-plugins/#premium-plugins) and on the [Lairport Cloud](/cloud-services/) page.
 
+## If Your Plan Ends
+
+The [premium plugins](/native-plugins/#premium-plugins) come with a paid Lairport Cloud plan. When your plan ends, what you already built keeps working:
+
+- Apps in the stores, and on people's phones, work as before.
+- Cargo can still download each version of the plugins that was published before your plan ended. You may go on using it, and release new builds of your app with it.
+- A version published after that day needs a plan, and so does a cloud build of an app with any premium plugin. Build the app on your own machine instead.
+
+An account that never had a plan can't download the premium plugins.
+
 ## Trademarks
 
 MIT grants no trademark rights, so the Lairport name and logo are not licensed.

@@ -178,16 +178,71 @@ Six paid plugins add features that the free plugins don't cover. They come with 
 >
 > The premium plugins come with the Starter plan, which you can buy in the dashboard once Lairport Cloud billing is open. Until then, the steps below show how each plugin works.
 
-To use one, sign in with your cloud account, then enable the plugin. `lairport login` prints a code to approve at app.lairport.app/activate, and saves the token in `~/.lairport/cloud.json`, readable only by you. `lairport logout` revokes the token in Lairport Cloud and deletes that file. If the cloud can't be reached, it still deletes the file and warns you that the token stays valid until you revoke it in the dashboard.
+The paid plugins need Tauri 2.13 and Rust 1.92, or newer. To use one, sign in with your cloud account, then install the plugin:
 
 ```sh
 lairport login
 lairport install offline
 ```
 
-The `install` command turns the plugin on in `lairport.toml`, and `sync` writes the plugin's registry into your app's `.cargo/config.toml`. Your sign-in gives your machine the token Cargo needs. Then run `dev` or `build` as usual. In CI, set `LAIRPORT_CLOUD_TOKEN` to an API token from your dashboard instead of signing in.
+`lairport login` prints a code to approve at app.lairport.app/activate. The `install` command checks that your plan includes the plugin before it changes your app, and stops with `paid::not_in_plan` when it doesn't. If you aren't signed in, or Lairport Cloud can't be reached, it warns you and goes on. It then turns the plugin on in `lairport.toml` and runs `sync`, and you run `dev` or `build` as usual.
 
-Cargo reads the registry for your whole workspace, so your server's own build needs it too, even though the server never uses the plugin. A host that builds your server without `lairport` installed, such as Laravel Cloud, can't run `lairport registry-token`, so give Cargo the token directly. Create a read-only API token in your dashboard, then add both of these variables to the server's environment:
+If your plan ends, you keep every version published before that day, and Cargo can still download them. [If Your Plan Ends](/licensing/#if-your-plan-ends) has the details.
+
+### Keep the Server's Build Independent
+
+Your server never uses a paid plugin, so its build shouldn't need the registry they come from. When you turn on your first paid plugin, `sync` therefore gives `apps/native` its own Cargo workspace:
+
+- The root `Cargo.toml` lists `apps/native` under `exclude`, and no longer under `members`.
+- `apps/native` gets its own `Cargo.lock`, with the versions your app already used.
+- `apps/native/.cargo/config.toml` names the `lairport` registry, and keeps the build output in the `target` folder at the root.
+
+Commit all of these files, including both `Cargo.lock` files. Your server then builds without a Lairport token, and so does everything else that only builds the server: Laravel Cloud, a Docker image, a pull request from a fork, and the machine of a web developer who has no Lairport account.
+
+From then on, run your own Cargo commands for the app in its folder, where Cargo finds the registry:
+
+```sh
+cd apps/native && cargo test
+```
+
+Your server's tests, and `cargo test -p shared`, still run from the root. Turning the plugin off again keeps the two workspaces.
+
+An app stays in one workspace when splitting it would break something. `sync` leaves it as it is and says why, in these cases:
+
+- `apps/native/Cargo.toml` inherits a value with `workspace = true`. Replace each one with the value itself, and the next `sync` makes the split.
+- The server's `Cargo.toml` has a `[patch]` or `[replace]` table, which works in one workspace only.
+- The server's `members` also lists a crate inside `apps/native`.
+- The server, or another crate in its workspace, uses the `lairport` registry itself.
+
+To see which kind of app you have, run `lairport doctor`. Its `Server build` check says whether your server needs a token for the registry. If it does, and `lairport sync` can't make the split, give the server a token or vendor the plugins, as the next two sections explain.
+
+### Tokens for Servers and CI
+
+`lairport login` saves two tokens in `~/.lairport/cloud.json`, readable only by you: one for cloud builds, and one for Cargo that can only download paid plugins. Both end after 180 days, and then you sign in again. `lairport logout` revokes both and deletes the file. If the cloud can't be reached, it still deletes the file and warns you that the sign-in stays valid until you revoke it in the dashboard.
+
+A server or a CI job can't approve a code, so it uses an API token instead. Create one on the dashboard's API tokens page with the "Paid plugins only" scope, which the CLI calls `registry`. It can download paid plugins and nothing else, and it doesn't end when it goes unused. Ask an owner of the account to create it: an owner's token belongs to the account, and stays when that person leaves. A token that a member creates ends when they leave.
+
+#### In CI
+
+In CI, only a job that compiles the native app needs the token. Save it as the secret `LAIRPORT_CLOUD_TOKEN`, and give it to the one step that downloads your crates, so that no other step or action can read it. This example is for GitHub Actions, in a job that has already installed `lairport`:
+
+```yaml
+- name: Download crates
+  env:
+      LAIRPORT_CLOUD_TOKEN: ${{ secrets.LAIRPORT_CLOUD_TOKEN }}
+  run: cd apps/native && cargo fetch
+
+- name: Check the app's Rust
+  env:
+      CARGO_NET_OFFLINE: 'true'
+  run: cd apps/native && cargo check
+```
+
+The `.github/workflows/lairport.yml` file that `lairport init` writes already works this way. GitHub doesn't give your secrets to pull requests from forks. For those, and for Dependabot's, the workflow skips the steps that need the token and says so. To check Dependabot's pull requests too, add the token to your repository's Dependabot secrets as well.
+
+#### On a Server With One Workspace
+
+If your app stays in one workspace, the server's build reads the registry too. A host such as Laravel Cloud doesn't have `lairport`, so Cargo can't run `lairport registry-token` to get a token. Add both of these variables to the server's build environment, with a "Paid plugins only" token:
 
 ```sh
 CARGO_REGISTRIES_LAIRPORT_CREDENTIAL_PROVIDER=cargo:token
@@ -195,6 +250,75 @@ CARGO_REGISTRIES_LAIRPORT_TOKEN=lrm_...
 ```
 
 The token alone isn't enough: the `credential-provider` in `.cargo/config.toml` wins over it until the first variable replaces it.
+
+In a Dockerfile, pass the token as a build secret. An `ARG` or `ENV` would keep it in the image:
+
+```dockerfile
+RUN --mount=type=secret,id=lairport_token,env=CARGO_REGISTRIES_LAIRPORT_TOKEN \
+    CARGO_REGISTRIES_LAIRPORT_CREDENTIAL_PROVIDER=cargo:token \
+    cargo build --release --locked
+```
+
+Then name the variable that holds the token when you build the image:
+
+```sh
+docker build --secret id=lairport_token,env=CARGO_REGISTRIES_LAIRPORT_TOKEN .
+```
+
+With one workspace, every web developer needs `lairport login` to build the server, a pull request from a fork can't build it at all, and one from Dependabot can only with the token in your Dependabot secrets. Vendoring the plugins solves all three.
+
+### Vendoring the Paid Plugins
+
+An app that stays in one workspace may keep a copy of the paid plugins in its own repository. Cargo then reads them from there, and the server builds without the registry or a token. The license lets you keep that copy in a private repository only, so don't do this in a public one.
+
+First, on a machine that is signed in, list the crates that come from the registry:
+
+```sh
+grep -B 2 'registry.lairport.app' Cargo.lock
+```
+
+Next, let `cargo vendor` download the source of every crate your app uses, and keep only the folders of the crates in that list. This example is for an app with `offline`, which also uses `lairport-sqlite`:
+
+```sh
+cargo vendor target/vendor
+
+rm -rf vendor && mkdir vendor
+mv target/vendor/lairport-offline target/vendor/lairport-sqlite vendor/
+rm -rf target/vendor
+```
+
+`cargo vendor` prints settings that replace each registry with the folder. Your app needs only the part for Lairport's registry, so add these lines to the `.cargo/config.toml` at the root, and keep the `[registries.lairport]` table that is already there:
+
+```toml title=".cargo/config.toml"
+[source.lairport-paid]
+registry = "sparse+https://registry.lairport.app/cargo/index/"
+replace-with = "vendored-sources"
+
+[source.vendored-sources]
+directory = "vendor"
+```
+
+Keep the name `lairport-paid`, which differs from the one Cargo prints. Lairport Cloud's builds use the same name, and Cargo refuses one registry under two names.
+
+Cargo also refuses a vendored file that has changed, even in its line endings. New Laravel Rust apps ask Git to convert line endings, so turn that off for the folder in `.gitattributes`:
+
+```text title=".gitattributes"
+/vendor/** -text
+```
+
+Finally, commit the folder and the settings:
+
+```sh
+git add --force vendor
+git add .cargo/config.toml .gitattributes Cargo.lock
+git commit -m "Vendor the paid plugins"
+```
+
+If you build in Docker, copy `vendor` and `.cargo` into the image before `cargo build`. The `Server build` check of `lairport doctor` doesn't look at the folder, so it keeps its warning, which you may ignore.
+
+After an update to a paid plugin, Cargo says that it can't find the new version in `vendor`. Run the `cargo vendor` step again and commit the result.
+
+If you would like a build that doesn't contact crates.io either, keep every folder that `cargo vendor` creates, and add the `[source.crates-io]` table it prints. The folder then takes about 1 GB.
 
 ### Secure Storage
 

@@ -257,11 +257,37 @@ The `native::needs_macos` error means you tried to run or build the iOS app on a
 
 ## Server Builds Fail Running `lairport registry-token`
 
-Once your app has a premium plugin, Cargo reads the `lairport` registry for your whole workspace, including when a host such as Laravel Cloud builds only your server. That host doesn't have `lairport`, so Cargo can't run `lairport registry-token` and the build fails with `No such file or directory`. Add both of these variables to the server's environment, with a read-only API token from your dashboard:
+This error means your server's build reads the registry of the paid plugins, on a host that doesn't have `lairport`, such as Laravel Cloud. Cargo then fails with ``credential provider `cargo:token-from-stdout lairport registry-token` failed`` and `No such file or directory`.
+
+Run `lairport sync` on your machine. It gives `apps/native` its own Cargo workspace, and puts the registry in `apps/native/.cargo/config.toml`, so your server's build never reads it. Commit the files it changes, including both `Cargo.lock` files, and deploy again.
+
+If `sync` warns that `apps/native` stays in your server's workspace, add both of these variables to the server's build environment, with a "Paid plugins only" API token from your dashboard:
 
 ```sh
 CARGO_REGISTRIES_LAIRPORT_CREDENTIAL_PROVIDER=cargo:token
 CARGO_REGISTRIES_LAIRPORT_TOKEN=lrm_...
+```
+
+The `Server build` check of `lairport doctor` tells you which of the two your app needs. [Keep the Server's Build Independent](/native-plugins/#keep-the-servers-build-independent) explains both, and how to build without a token.
+
+## Cargo Gets No Token for the Paid Plugins
+
+Cargo asks `lairport registry-token` for the token that downloads paid plugins. When that command stops, its error code says why.
+
+The `paid::signed_out` error means this machine has no token. Run `lairport login`. In CI, set `LAIRPORT_CLOUD_TOKEN` to an API token with the "Paid plugins only" scope, as [Tokens for Servers and CI](/native-plugins/#tokens-for-servers-and-ci) explains. `lairport login` saves two tokens, one for cloud builds and one for Cargo, and `lairport logout` revokes both.
+
+The `paid::unknown_index` error means your Cargo settings point the `lairport` registry at another address, and Lairport doesn't send your token there:
+
+```text
+ERROR paid::unknown_index
+
+  × https://mirror.acme.com/index/ is not Lairport's plugin registry, so it gets no token
+```
+
+If you didn't mean to change it, remove `index` under `[registries.lairport]` in `apps/native/.cargo/config.toml`, or in the `.cargo/config.toml` at the root if your app has one workspace. Then run `lairport sync`. If the address is your own mirror of the registry, name it in the environment of each machine that builds the app:
+
+```sh
+LAIRPORT_REGISTRY_INDEX=https://mirror.acme.com/index/
 ```
 
 ## An APK Won't Install Over the App
