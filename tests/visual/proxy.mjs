@@ -1,6 +1,7 @@
 // The proxy between a made app and its Laravel server. It adds driver.js to every page, hands
 // that script its commands, and keeps what the pages report. It can also break the server on
-// purpose: answer with an error, close the connection, wait, or change a reply.
+// purpose: answer with an error, close the connection, wait, or change a reply. Or it can take the
+// whole server away.
 import { readFileSync } from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
@@ -27,16 +28,20 @@ textarea { position: fixed; left: 0; right: 0; bottom: 0; height: 22vh; box-sizi
 <textarea aria-label="Note" placeholder="Type a note"></textarea></body></html>`;
 
 // Says where the page is twice a second, since an Inertia visit or Back that a tap on a native
-// control starts isn't reported by driver.js.
-const whereScript = `<script>setInterval(() => fetch('/__lairport/where', { method: 'POST',
-  body: JSON.stringify({ at: location.pathname + location.search, scroll: Math.round(scrollY) }) }).catch(() => {}), 500)</script>`;
+// control starts isn't reported by driver.js. It adds what the page shows and what its fields hold.
+const whereScript = (origin) => `<script>setInterval(() => fetch('${origin}/__lairport/where', { method: 'POST',
+  body: JSON.stringify({ at: location.pathname + location.search, scroll: Math.round(scrollY), text: document.body.innerText,
+    typed: Object.fromEntries([...document.querySelectorAll('input[name]')].map((field) => [field.name, field.value])) }) }).catch(() => {}), 500)</script>`;
 
 // Starts the proxy on `port`, in front of the Laravel server on `serverPort` or the deployed one at
 // `upstreamUrl`. `publicUrl` is the address the app loads when it isn't the proxy's own. With
 // `tls`, `{ port, cert, key }`, it also answers HTTPS there. With `where`, each page keeps saying
-// where it is.
-export async function startProxy({ port, serverPort, publicUrl = null, upstreamUrl = null, tls = null, where = false, log = () => {} }) {
-    const driver = readFileSync(new URL('../../crates/cli/verify/driver.js', import.meta.url), 'utf8');
+// where it is. With `controlPort`, the pages take their commands and report there, so they can still
+// do both while the server is away.
+export async function startProxy({ port, serverPort, publicUrl = null, upstreamUrl = null, tls = null, where = false, controlPort = null, log = () => {} }) {
+    const control = controlPort ? `http://127.0.0.1:${controlPort}` : '';
+    const driver = readFileSync(new URL('../../crates/cli/verify/driver.js', import.meta.url), 'utf8')
+        .replace(/(fetch\(['`])(\/__lairport\/)/g, (_, call, path) => `${call}${control}${path}`);
     const reports = [];
     const commands = [];
     let waiting = [];
@@ -50,6 +55,10 @@ export async function startProxy({ port, serverPort, publicUrl = null, upstreamU
     let faults = [];
     let requests = new Map();
     let lastWhere = null;
+    let texts = [];
+    let mode = 'up';
+    // The requests that `hang` leaves without an answer.
+    const held = new Set();
 
     const check = {
         reports,
@@ -64,6 +73,32 @@ export async function startProxy({ port, serverPort, publicUrl = null, upstreamU
         // said so for 5 seconds.
         where() {
             return lastWhere && Date.now() - lastWhere.time < 5000 ? lastWhere : null;
+        },
+
+        // Whether the page showed this text since clearTexts(), also for a moment, as a message does.
+        showed(text) {
+            return texts.some((shown) => shown.includes(text));
+        },
+        clearTexts() {
+            texts = [];
+        },
+
+        // Takes the whole server away, or brings it back: `stopped` refuses each connection, `hang`
+        // takes requests and never answers, `502` answers as a proxy without its server does, and
+        // `up` is the server itself.
+        get mode() {
+            return mode;
+        },
+        async setServer(next) {
+            if (!['up', 'stopped', 'hang', '502'].includes(next)) throw new Error(`There is no server mode ${next}.`);
+            if (next === mode) return;
+            const before = mode;
+            mode = next;
+            log(`The server is now ${next}.`);
+            if (next === 'stopped') await Promise.all(listeners.map(stop));
+            else if (before === 'stopped') await Promise.all(listeners.map(listen));
+            for (const socket of held) socket.destroy();
+            held.clear();
         },
 
         // Waits for driver.js to report after the given count of reports.
@@ -103,9 +138,10 @@ export async function startProxy({ port, serverPort, publicUrl = null, upstreamU
         },
 
         close() {
-            proxy.close();
-            proxy.closeAllConnections?.();
-            proxy6.close();
+            for (const { server } of [...listeners, ...controls]) {
+                server.close();
+                server.closeAllConnections();
+            }
         },
     };
 
@@ -120,7 +156,9 @@ export async function startProxy({ port, serverPort, publicUrl = null, upstreamU
         }
     }
 
-    const proxy = http.createServer((request, response) => {
+    const handle = (request, response) => {
+        // With a port of its own for these, the page calls them from another origin.
+        if (control && request.url.startsWith('/__lairport/')) response.setHeader('access-control-allow-origin', '*');
         if (request.url === '/__lairport/insets') {
             return response.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }).end(insetsPage);
         }
@@ -145,6 +183,7 @@ export async function startProxy({ port, serverPort, publicUrl = null, upstreamU
             request.on('data', (chunk) => (body += chunk));
             request.on('end', () => {
                 lastWhere = { ...JSON.parse(body), time: Date.now() };
+                texts.push(lastWhere.text ?? '');
                 response.writeHead(204).end();
             });
             return;
@@ -163,13 +202,18 @@ export async function startProxy({ port, serverPort, publicUrl = null, upstreamU
             });
             return;
         }
+        if (mode === 'hang') return void held.add(request.socket);
+        if (mode === '502') {
+            request.resume();
+            return response.writeHead(502, { 'content-type': 'text/html; charset=utf-8' }).end('<h1>502 Bad Gateway</h1>');
+        }
         const path = request.url.split('?')[0];
         const counted = `${request.method} ${path}`;
         requests.set(counted, (requests.get(counted) ?? 0) + 1);
         const fault = faults.findLast((rule) => rule.path === path && (!rule.method || rule.method === request.method));
         if (fault?.delay) return setTimeout(() => answer(request, response, fault), fault.delay);
         answer(request, response, fault);
-    });
+    };
 
     function answer(request, response, fault) {
         if (fault?.close) return request.socket.destroy();
@@ -226,7 +270,7 @@ export async function startProxy({ port, serverPort, publicUrl = null, upstreamU
                 let page = Buffer.concat(chunks).toString('utf8');
                 if (fault?.rewrite) page = fault.rewrite(page);
                 if (html) {
-                    const tag = `${check.rtl ? '<script>document.documentElement.dir = "rtl";</script>' : ''}<script src="/__lairport/driver.js"></script>${where ? whereScript : ''}`;
+                    const tag = `${check.rtl ? '<script>document.documentElement.dir = "rtl";</script>' : ''}<script src="/__lairport/driver.js"></script>${where ? whereScript(control) : ''}`;
                     if (upstreamUrl) {
                         page = page.replaceAll(upstreamUrl.origin, '');
                         if (request.method === 'GET') check.lastProps = pageProps(page);
@@ -242,16 +286,30 @@ export async function startProxy({ port, serverPort, publicUrl = null, upstreamU
         request.pipe(upstream);
     }
 
-    await new Promise((done) => proxy.listen(port, '127.0.0.1', done));
-    // Also on IPv6's loopback, where `localhost` can point, for the check that another origin can't
-    // call native code.
-    const proxy6 = http.createServer((request, response) => proxy.emit('request', request, response));
-    proxy6.on('error', () => {});
-    proxy6.listen(port, '::1');
-    if (tls) {
-        const secure = https.createServer({ cert: tls.cert, key: tls.key }, (request, response) => proxy.emit('request', request, response));
-        await new Promise((done) => secure.listen(tls.port, '127.0.0.1', done));
-    }
-    check.port = proxy.address().port;
+    const listen = (listener) =>
+        new Promise((done, failed) => {
+            const { server, port, host, optional } = listener;
+            server.once('error', optional ? done : failed);
+            server.listen(port, host, () => {
+                // The same port again after `stopped`, also when the system picked it.
+                listener.port = server.address().port;
+                done();
+            });
+        });
+    const stop = ({ server }) =>
+        new Promise((done) => {
+            server.close(done);
+            server.closeAllConnections();
+        });
+    const listeners = [
+        { server: http.createServer(handle), port, host: '127.0.0.1' },
+        // Also on IPv6's loopback, where `localhost` can point, for the check that another origin can't
+        // call native code.
+        { server: http.createServer(handle), port, host: '::1', optional: true },
+    ];
+    if (tls) listeners.push({ server: https.createServer({ cert: tls.cert, key: tls.key }, handle), port: tls.port, host: '127.0.0.1' });
+    const controls = controlPort ? [{ server: http.createServer(handle), port: controlPort, host: '127.0.0.1' }] : [];
+    await Promise.all([...listeners, ...controls].map(listen));
+    check.port = listeners[0].port;
     return check;
 }

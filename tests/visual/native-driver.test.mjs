@@ -303,11 +303,55 @@ test('a page says where it is, only when asked to', async (t) => {
     assert.equal(proxy.where(), null, 'a page that went quiet is not on screen');
 });
 
+test('the proxy takes the whole server away, and its pages can still report', async (t) => {
+    const server = http.createServer((request, response) => response.writeHead(200, { 'content-type': 'text/html' }).end('<head></head>'));
+    await new Promise((done) => server.listen(0, '127.0.0.1', done));
+    // A free port for the pages' own calls.
+    const free = http.createServer();
+    await new Promise((done) => free.listen(0, '127.0.0.1', done));
+    const controlPort = free.address().port;
+    await new Promise((done) => free.close(done));
+    const proxy = await startProxy({ port: 0, serverPort: server.address().port, where: true, controlPort });
+    t.after(() => {
+        proxy.close();
+        server.closeAllConnections();
+        server.close();
+    });
+    const get = (options) => fetch(`http://127.0.0.1:${proxy.port}/notes`, options);
+    const say = (text) => fetch(`http://127.0.0.1:${controlPort}/__lairport/where`, { method: 'POST', body: JSON.stringify({ at: '/notes', text }) });
+
+    assert.match(await (await get()).text(), new RegExp(`127.0.0.1:${controlPort}/__lairport/where`));
+    const driver = await (await fetch(`http://127.0.0.1:${proxy.port}/__lairport/driver.js`)).text();
+    assert.equal(driver.match(new RegExp(`http://127.0.0.1:${controlPort}/__lairport/(next|report)`, 'g'))?.length, 2, 'the driver asks and reports there');
+
+    await proxy.setServer('stopped');
+    // The first can still use the connection from before, which has just closed.
+    await get().catch(() => {});
+    await assert.rejects(get(), (error) => error.cause.code === 'ECONNREFUSED');
+    assert.equal((await say('Not sent')).headers.get('access-control-allow-origin'), '*');
+    await say('Sent');
+    assert.ok(proxy.showed('Not sent'), 'a text that is gone by now');
+    proxy.clearTexts();
+    assert.ok(!proxy.showed('Not sent'));
+
+    await proxy.setServer('502');
+    assert.equal((await get()).status, 502);
+
+    await proxy.setServer('hang');
+    await assert.rejects(get({ signal: AbortSignal.timeout(300) }), { name: 'TimeoutError' });
+    const waiting = get();
+    await new Promise((done) => setTimeout(done, 200));
+    await proxy.setServer('up');
+    await assert.rejects(waiting, 'the connection ends without an answer');
+    assert.equal((await get()).status, 200);
+    await assert.rejects(proxy.setServer('down'), /no server mode down/);
+});
+
 test('each check on a native screen has a label for the report', () => {
     for (const step of Object.values(plans).flat()) {
-        if (step.nativeText || step.nativeGone || step.requests || step.at) assert.ok(step.label, JSON.stringify(step));
+        if (step.nativeText || step.nativeGone || step.requests || step.at !== undefined) assert.ok(step.label, JSON.stringify(step));
         // These are read together with `at`, and would otherwise be skipped.
-        if (step.scrolled || step.loads !== undefined || step.nativeSelected !== undefined || step.nativeHidden) assert.ok(step.at, JSON.stringify(step));
+        if (step.scrolled || step.loads !== undefined || step.nativeSelected !== undefined || step.nativeHidden || step.typed || step.pageText) assert.ok(step.at !== undefined, JSON.stringify(step));
         assert.ok(!('native' in step), `${step.label} uses \`native\`, which is now \`nativeText\``);
     }
 });

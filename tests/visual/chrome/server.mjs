@@ -28,6 +28,7 @@ function pageFor(path, query, user) {
     if (path === '/') return '/home';
     if (path === '/home') return ['Home'];
     if (path === '/home/buttons') return ['Buttons'];
+    if (path === '/home/draft') return ['Draft'];
     if (path === '/home/unsaved') return ['Unsaved'];
     if (path === '/notes') return ['Notes', { count: 40 }];
     if (path === '/notes/create') return ['CreateNote'];
@@ -51,6 +52,11 @@ const server = http.createServer(async (request, response) => {
     const { pathname: path, searchParams: query } = new URL(request.url, 'http://chrome');
     const redirect = (to, headers = {}) => response.writeHead(303, { location: to, ...headers }).end();
     if (path === '/up') return response.end('ok');
+    // As lairport-laravel serves it. The offline page returns as soon as it can read this.
+    if (path === '/.well-known/lairport/path-configuration.json') {
+        response.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*', 'cache-control': 'private, no-cache' });
+        return response.end(readFileSync(new URL('apps/native/path-configuration.json', import.meta.url)));
+    }
     if (path === '/app.js') {
         response.writeHead(200, { 'content-type': 'text/javascript', 'cache-control': 'no-store' });
         return response.end(readFileSync(new URL('public/app.js', import.meta.url)));
@@ -68,7 +74,7 @@ const server = http.createServer(async (request, response) => {
             sessions.delete(session);
             return redirect('/login');
         }
-        if (path === '/notes') {
+        if (path === '/notes' || path === '/home/draft') {
             saved = form.title || 'A new note';
             return redirect('/notes/41');
         }

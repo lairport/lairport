@@ -2,7 +2,7 @@
 // the header's title for a tab.
 import { createInertiaApp, Head, Link, router } from '@inertiajs/react';
 import { native, NativeHeader } from '@lairport/core/react';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 
 function Page({ title, children }) {
@@ -26,6 +26,7 @@ const pages = {
         <Page title="Welcome">
             <Link href="/home/buttons">Header buttons</Link>
             <Link href="/home/unsaved">Unsaved changes</Link>
+            <Link href="/home/draft">Write a draft</Link>
         </Page>
     ),
 
@@ -62,6 +63,25 @@ const pages = {
         return (
             <Page title="Unsaved changes">
                 <p>Back asks this page first.</p>
+            </Page>
+        );
+    },
+
+    // A field to keep while the server is away. It is outside a form, so that the check can type in
+    // it without sending it. The page lists the status of each time it could not be sent.
+    Draft: () => {
+        const [failures, setFailures] = useState([]);
+        useEffect(() => {
+            const failed = (event) => setFailures((before) => [...before, event.detail.status]);
+            window.addEventListener('lairport:form-failed', failed);
+            return () => window.removeEventListener('lairport:form-failed', failed);
+        }, []);
+        return (
+            <Page title="A draft">
+                <input name="title" aria-label="Title" />
+                <button onClick={() => router.reload()}>Refresh</button>
+                <button onClick={() => router.post('/home/draft', { title: document.querySelector('[name=title]').value })}>Send</button>
+                <p>{`Not sent: ${failures.join(', ')}.`}</p>
             </Page>
         );
     },

@@ -14,9 +14,10 @@
 // plan's SQL is skipped and each check on what the server stored reads the page instead.
 //
 // The app must be built and migrated, with DATABASE_URL set. The chrome app has no database, and
-// takes no screenshots: it checks tabs, sheets, Back and pull to refresh. Android needs a running emulator,
-// iOS a booted simulator. Exits 1 when a screen differs from its reference or can't be taken; a
-// screen without a reference yet is reported as new and doesn't fail the run.
+// takes no screenshots: it checks tabs, sheets, Back and pull to refresh, and what the app does while
+// its server is away. Android needs a running emulator, iOS a booted simulator. Exits 1 when a
+// screen differs from its reference or can't be taken; a screen without a reference yet is reported
+// as new and doesn't fail the run.
 //
 // On Android the check changes a few of the device's settings, such as dark mode and the text
 // size, and puts them back when it ends, also after an error or Ctrl+C.
@@ -114,16 +115,21 @@ server?.stderr.pipe(serverLog);
 // ci-device.lairport.app: adb reverse carries the device's 127.0.0.1 to this machine.
 const tlsPort = publicUrl?.protocol === 'https:' && process.env.TLS_CERT ? Number(publicUrl.port || 443) : null;
 const plan = plans[args.kit] ?? plans.default;
+// A plan that takes the server away reaches its pages on a port of their own, after the server's.
+const controlPort = plan.some((step) => step.server) ? port + 2 : null;
 const proxy = await startProxy({
     port,
     serverPort: port + 1,
     publicUrl,
     upstreamUrl,
     where: plan.some((step) => step.at !== undefined),
+    controlPort,
     tls: tlsPort && { port: tlsPort, cert: readFileSync(process.env.TLS_CERT), key: readFileSync(process.env.TLS_KEY) },
     log,
 });
-const { reports, secrets, pageLoads, nextReport, command } = proxy;
+const { reports, secrets, pageLoads, nextReport } = proxy;
+// A page that leaves for the offline page never reports.
+const command = (body) => proxy.command(body, proxy.mode === 'up' ? 60 : 5);
 
 async function waitFor(what, test, seconds) {
     const deadline = Date.now() + seconds * 1000;
@@ -173,6 +179,7 @@ const platforms = {
         prepare() {
             process.on('exit', saveAndroidSettings(adb, appId));
             adb('reverse', `tcp:${port}`, `tcp:${port}`);
+            if (controlPort) adb('reverse', `tcp:${controlPort}`, `tcp:${controlPort}`);
             if (tlsPort) adb('reverse', `tcp:${tlsPort}`, `tcp:${tlsPort}`);
             adb('install', '-r', args.bundle);
             adb('shell', 'settings', 'put', 'global', 'hide_error_dialogs', '1');
@@ -184,6 +191,12 @@ const platforms = {
         },
         stop() {
             adb('shell', 'am', 'force-stop', appId);
+        },
+        // A connection to a port that `adb reverse` carries always opens, also with nothing behind
+        // it, so a server that refuses connections must lose its port on the device too.
+        port(open) {
+            if (open) adb('reverse', `tcp:${port}`, `tcp:${port}`);
+            else adb('reverse', '--remove', `tcp:${port}`);
         },
         link(url) {
             // The quotes reach the device's shell, which would otherwise cut the link at `&`.
@@ -348,6 +361,9 @@ for (const name of Object.keys(windowShot)) {
             desktopApp.stdout.pipe(appLog);
             desktopApp.stderr.pipe(appLog);
         },
+        stop() {
+            stopTree(desktopApp);
+        },
         screenshot() {
             return windowShot[name](desktopApp.pid);
         },
@@ -386,6 +402,10 @@ async function relaunch() {
     return nextReport(after, 240);
 }
 let clickError = null;
+async function setServer(mode) {
+    device.port?.(mode !== 'stopped');
+    await proxy.setServer(mode);
+}
 
 async function screen(step, landed) {
     const entry = { name: step.screen, label: step.label, path: landed?.path ?? null, expected: step.path ?? null };
@@ -421,9 +441,13 @@ async function checkShell(step, pageError, loaded, loadsBefore, reportsBefore) {
         // Long enough for a load too many to show up.
         await sleep(3000);
     }
-    const wanted = [step.at];
+    // Only a phone has a tab bar and names to read.
+    const selects = device.native && step.nativeSelected !== undefined;
+    const wanted = [step.at ?? "no page of the server's"];
+    for (const [name, value] of Object.entries(step.typed ?? {})) wanted.push(`${name} holding ${value}`);
+    if (step.pageText) wanted.push(`the text ${step.pageText}`);
     if (step.scrolled) wanted.push('scrolled down');
-    if (step.nativeSelected !== undefined) wanted.push(step.nativeSelected === null ? 'no tab bar' : `under ${step.nativeSelected}`);
+    if (selects) wanted.push(step.nativeSelected === null ? 'no tab bar' : `under ${step.nativeSelected}`);
     if (step.nativeHidden) wanted.push(`without ${step.nativeHidden.join(', ')}`);
     if (step.loads !== undefined) wanted.push(`full loads: ${step.loads}`);
 
@@ -435,12 +459,21 @@ async function checkShell(step, pageError, loaded, loadsBefore, reportsBefore) {
         await sleep(2000);
         const where = proxy.where();
         got = [where?.at ?? 'no page'];
-        ok = !pageError && where?.at === step.at;
+        ok = !pageError && (where?.at ?? null) === step.at;
+        for (const [name, value] of Object.entries(step.typed ?? {})) {
+            got.push(`${name} holding ${where?.typed?.[name] ?? 'nothing'}`);
+            ok &&= where?.typed?.[name] === value;
+        }
+        if (step.pageText) {
+            const showed = proxy.showed(step.pageText);
+            got.push(`${showed ? 'the' : 'without the'} text ${step.pageText}`);
+            ok &&= showed;
+        }
         if (step.scrolled) {
             got.push(where?.scroll > 0 ? 'scrolled down' : 'at the top');
             ok &&= where?.scroll > 0;
         }
-        if (step.nativeSelected !== undefined) {
+        if (selects) {
             const selected = await device.native.selected();
             got.push(selected === null ? 'a screen that could not be read' : selected.length ? `under ${selected.join(', ')}` : 'no tab bar');
             ok &&= selected !== null && (step.nativeSelected === null ? selected.length === 0 : selected.includes(step.nativeSelected));
@@ -474,6 +507,7 @@ try {
         if (step.only && !platform.startsWith(step.only)) return;
         const loaded = () => [...pageLoads.values()].reduce((sum, count) => sum + count, 0);
         const [loadsBefore, reportsBefore] = [loaded(), reports.length];
+        proxy.clearTexts();
         if (step.dark !== undefined) {
             dark = step.dark;
             device.dark?.(dark);
@@ -482,6 +516,13 @@ try {
         }
         if (dark && !device.dark) return;
         if (step.phone && platform.startsWith('desktop')) return;
+        if (step.server) await setServer(step.server);
+        if (step.restart) {
+            visited.length = 0;
+            device.stop();
+            await sleep(1000);
+            device.launch();
+        }
         if (step.debug && platform === 'android-cloud') return;
         if (step.upstream && !upstreamUrl) return;
         if (step.textSize !== undefined) {
@@ -631,7 +672,7 @@ try {
             check(step.label, count === equals, `${equals} of ${method} ${path}`, String(count));
         }
         if (step.fill) landed = await command({ type: 'fill', fields: step.fill, submit: step.submit, stay: step.stay });
-        if (device.native && step.at !== undefined) await checkShell(step, (step.click || step.fill) && landed?.type === 'error' ? landed.message : null, loaded, loadsBefore, reportsBefore);
+        if (step.at !== undefined) await checkShell(step, (step.click || step.fill) && landed?.type === 'error' ? landed.message : null, loaded, loadsBefore, reportsBefore);
         if (step.sql && !upstreamUrl) {
             const result = run('psql', [process.env.DATABASE_URL, '-c', step.sql], { allowFailure: true });
             log(`SQL: ${step.sql} → ${(result.stdout || result.stderr).trim()}`);
@@ -670,11 +711,14 @@ try {
         // The step expects the history of the pages before it, such as Settings' Back on its
         // Appearance page, so visit them again first.
         const before = visited.slice(0, marks[2]);
+        const mode = proxy.mode;
+        await setServer('up');
         landed = await relaunch();
         for (const path of before) {
             visited.push(path);
             landed = await command({ type: 'visit', path });
         }
+        await setServer(mode);
         await runStep(step);
         const again = device.leftApp?.();
         if (again) {
