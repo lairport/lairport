@@ -5,12 +5,12 @@ use std::path::{Path, PathBuf};
 
 use lairport_config::{
     ANDROID_GOOGLE_SERVICES, ANDROID_GRADLE, ANDROID_GRADLE_PROPERTIES, ANDROID_MANIFEST, ANDROID_ROOT_GRADLE,
-    ANDROID_SCREENS_DIR, ANDROID_STRINGS, Config, EVERYWHERE, IOS_SCREENS_DIR, NativeScreens, OFFLINE_PAGE_PATH,
-    PLUGINS, Plugin,
+    ANDROID_SCREENS_DIR, ANDROID_STRINGS, Config, CustomPlugin, DESKTOPS, EVERYWHERE, IOS_SCREENS_DIR, NativeScreens,
+    OFFLINE_PAGE_PATH, Os, PHONES, PLUGINS, Plugin,
 };
 use miette::{Result, miette};
 use semver::Version;
-use toml_edit::{DocumentMut, Item, Table, value};
+use toml_edit::{Array, DocumentMut, InlineTable, Item, Table, Value, value};
 
 use crate::commands::upgrade;
 use crate::paid;
@@ -205,6 +205,7 @@ fn plan_files(
             _ => (dir.join(file.path), file.contents.into_bytes()),
         })
         .collect();
+    custom_plugins_exist(project, config)?;
     let plugins_rs = std::fs::read_to_string(dir.join("src/plugins.rs")).unwrap_or_default();
     let Manifest { mut text, mut changes, mut warnings } = update_manifest(&text, config, &plugins_rs)?;
     let mut removals = old_capabilities(&dir, &files);
@@ -690,6 +691,42 @@ fn crate_path(plugin: &Plugin) -> String {
     format!("{}::", plugin.crate_name.replace('-', "_"))
 }
 
+/// Stops at a plugin of the developer's own whose folder has no crate, which Cargo reports without
+/// naming `lairport.toml`.
+fn custom_plugins_exist(project: &Project, config: &Config) -> Result<()> {
+    for (name, plugin) in &config.plugins.custom {
+        if let Some(path) = &plugin.path
+            && !project.path(path).join("Cargo.toml").is_file()
+        {
+            return Err(miette!(
+                code = "sync::custom_plugin_missing",
+                help = format!("create it, or fix `path` in [plugins.custom.{name}]"),
+                "There is no crate at {path}."
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The Cargo target table for a crate that only `systems` use, or `None` for `[dependencies]`.
+fn cargo_target(systems: &[Os]) -> Option<String> {
+    let only = |family: &[Os]| EVERYWHERE.iter().all(|os| systems.contains(os) == family.contains(os));
+    if only(EVERYWHERE) {
+        return None;
+    }
+    if only(PHONES) {
+        return Some(MOBILE_TARGET.to_owned());
+    }
+    if only(DESKTOPS) {
+        return Some(DESKTOP_TARGET.to_owned());
+    }
+    let mut names: Vec<&str> = systems.iter().map(|os| os.name()).collect();
+    names.sort();
+    names.dedup();
+    let systems = names.iter().map(|name| format!("target_os = \"{name}\"")).collect::<Vec<_>>().join(", ");
+    Some(if names.len() == 1 { format!("cfg({systems})") } else { format!("cfg(any({systems}))") })
+}
+
 /// Adds the enabled plugin crates to `apps/native/Cargo.toml`, raises those older than this CLI
 /// needs, and removes disabled ones, keeping the rest of the file. `plugins_rs` is the app's
 /// `src/plugins.rs` before this sync: a disabled plugin's crate it doesn't register, or that a
@@ -698,6 +735,7 @@ pub fn update_manifest(text: &str, config: &Config, plugins_rs: &str) -> Result<
     let mut doc: DocumentMut = text.parse().map_err(|error| {
         miette!(code = "sync::invalid_cargo_toml", "the native app's Cargo.toml is not valid TOML: {error}")
     })?;
+    let (mut changes, mut warnings) = (Vec::new(), Vec::new());
     let enabled: Vec<&str> = config.enabled_plugins().iter().map(|plugin| plugin.crate_name).collect();
 
     // `src/plugins.rs` uses serde_json in every app, and `generate_context!` calls it when
@@ -714,50 +752,43 @@ pub fn update_manifest(text: &str, config: &Config, plugins_rs: &str) -> Result<
     if let Some(build) = build.as_table_mut()
         && !build.contains_key("tauri-utils")
     {
-        let mut utils = toml_edit::InlineTable::new();
+        let mut utils = InlineTable::new();
         utils.insert("version", "2".into());
-        utils.insert("features", toml_edit::Array::from_iter(["build-2"]).into());
+        utils.insert("features", Array::from_iter(["build-2"]).into());
         build.insert("tauri-utils", value(utils));
     }
 
-    // Plugins that also run on the desktop go in [dependencies], phone-only ones in the phone
-    // table, and desktop-only ones in the desktop table. A plugin moves between them with its
-    // version and features, as apps made before the desktop app had every plugin in the phone
-    // table.
-    let table = |plugin: &Plugin| match (config.on_phones(plugin), plugin.desktop) {
-        (true, true) => None,
-        (true, false) => Some(MOBILE_TARGET),
-        (false, _) => Some(DESKTOP_TARGET),
-    };
+    update_custom_crates(&mut doc, config, &mut changes, &mut warnings)?;
+
+    // Each plugin goes in the table for the systems it runs on. It moves between them with its
+    // version and features, as apps made before the desktop app had every plugin in the phone table.
+    let table = |plugin: &Plugin| cargo_target(config.platforms_of(plugin));
+    let mut tables = vec![None, Some(MOBILE_TARGET.to_owned()), Some(DESKTOP_TARGET.to_owned())];
+    for plugin in PLUGINS {
+        let table = cargo_target(plugin.platforms);
+        if !tables.contains(&table) {
+            tables.push(table);
+        }
+    }
     let is_enabled = |plugin: &Plugin| enabled.contains(&plugin.crate_name);
     let (managed, own): (Vec<&Plugin>, Vec<&Plugin>) = PLUGINS
         .iter()
         .partition(|plugin| is_enabled(plugin) || (registers(plugins_rs, plugin) && !custom_uses(config, plugin)));
-    let (mut changes, mut warnings) = (Vec::new(), Vec::new());
     let mut moving: Vec<(&str, Item)> = Vec::new();
     for plugin in &managed {
-        for elsewhere in [None, Some(MOBILE_TARGET), Some(DESKTOP_TARGET)] {
-            if elsewhere == table(plugin) {
-                continue;
-            }
-            let deps = match elsewhere {
-                None => regular_dependencies(&mut doc)?,
-                Some(target) => target_dependencies(&mut doc, target)?,
-            };
-            if let Some(item) = deps.remove(plugin.crate_name) {
+        let own_table = table(plugin);
+        for elsewhere in tables.iter().filter(|elsewhere| **elsewhere != own_table) {
+            if let Some(item) = take_dependency(&mut doc, elsewhere.as_deref(), plugin.crate_name) {
                 moving.push((plugin.crate_name, item));
             }
         }
     }
     for plugin in &managed {
         let name = plugin.crate_name;
-        let deps = match table(plugin) {
-            None => regular_dependencies(&mut doc)?,
-            Some(target) => target_dependencies(&mut doc, target)?,
-        };
+        let table = table(plugin);
         let moved = moving.iter().position(|(moved, _)| *moved == name).map(|at| moving.remove(at).1);
         if !is_enabled(plugin) {
-            if deps.remove(name).or(moved).is_some() {
+            if take_dependency(&mut doc, table.as_deref(), name).or(moved).is_some() {
                 changes.push(format!(
                     "Removed `{name}` from {NATIVE_DIR}/Cargo.toml, because `{}` is off in lairport.toml.",
                     plugin.key
@@ -765,7 +796,9 @@ pub fn update_manifest(text: &str, config: &Config, plugins_rs: &str) -> Result<
             }
             continue;
         }
-        let item = deps.entry(name).or_insert_with(|| moved.unwrap_or_else(|| dependency(plugin)));
+        let item = dependencies(&mut doc, table.as_deref())?
+            .entry(name)
+            .or_insert_with(|| moved.unwrap_or_else(|| dependency(plugin)));
         let wanted = wanted_version(plugin);
         if let Some(old) = raise(item, wanted) {
             changes.push(if lowest_version(&old) == lowest_version(wanted) {
@@ -798,9 +831,9 @@ pub fn update_manifest(text: &str, config: &Config, plugins_rs: &str) -> Result<
             .unwrap_or("2")
             .to_owned();
         let item = if deep_links {
-            let mut table = toml_edit::InlineTable::new();
+            let mut table = InlineTable::new();
             table.insert("version", version.as_str().into());
-            table.insert("features", toml_edit::Array::from_iter(["deep-link"]).into());
+            table.insert("features", Array::from_iter(["deep-link"]).into());
             value(table)
         } else {
             value(version)
@@ -849,11 +882,201 @@ pub fn requirement(item: &Item) -> Option<&str> {
 
 /// A plugin's dependency in the native app's `Cargo.toml`, in whichever table it is.
 pub fn plugin_item<'a>(doc: &'a DocumentMut, crate_name: &str) -> Option<&'a Item> {
-    let target = |cfg| doc.get("target")?.get(cfg)?.get("dependencies");
-    [doc.get("dependencies"), target(MOBILE_TARGET), target(DESKTOP_TARGET)]
+    let targets = doc.get("target").and_then(Item::as_table_like).into_iter().flat_map(|targets| targets.iter());
+    let tables = targets.filter_map(|(_, target)| target.get("dependencies"));
+    doc.get("dependencies").into_iter().chain(tables).find_map(|dependencies| dependencies.get(crate_name))
+}
+
+/// Where the native app's `Cargo.toml` names the custom crates that `sync` wrote, each with the
+/// target table it is in. A crate that isn't there is the developer's own.
+const WRITTEN_CRATES: [&str; 4] = ["package", "metadata", "lairport", "plugins"];
+
+/// The table in [`WRITTEN_CRATES`] of a crate in `[dependencies]`.
+const REGULAR: &str = "dependencies";
+
+/// The keys of a dependency that `[plugins.custom]` sets. Others, such as `default-features`, stay.
+const SOURCE_KEYS: [&str; 7] = ["version", "path", "git", "rev", "tag", "branch", "features"];
+
+/// Writes the crates under `[plugins.custom]`, each in the table for its systems, and removes those
+/// `sync` wrote for an entry that is gone. A line that the developer wrote stays as it is.
+fn update_custom_crates(
+    doc: &mut DocumentMut,
+    config: &Config,
+    changes: &mut Vec<String>,
+    warnings: &mut Vec<String>,
+) -> Result<()> {
+    // Two entries can build plugins of one crate, each for its own systems.
+    let mut wanted: Vec<(String, &str, &CustomPlugin, Vec<Os>)> = Vec::new();
+    for (name, plugin) in &config.plugins.custom {
+        let Some(package) = plugin.package(name) else { continue };
+        match wanted.iter_mut().find(|(other, ..)| *other == package) {
+            Some((.., systems)) => systems.extend(&plugin.platforms),
+            None => wanted.push((package, name, plugin, plugin.platforms.clone())),
+        }
+    }
+
+    let record = WRITTEN_CRATES.iter().try_fold(doc.as_item(), |item, key| item.get(key));
+    let before: Vec<(String, String)> = record
+        .and_then(Item::as_table_like)
         .into_iter()
-        .flatten()
-        .find_map(|dependencies| dependencies.get(crate_name))
+        .flat_map(|record| record.iter())
+        .filter_map(|(package, table)| Some((package.to_owned(), table.as_str()?.to_owned())))
+        .collect();
+    let mut taken: Vec<(String, Item)> = Vec::new();
+    for (package, table) in &before {
+        let target = (table != REGULAR).then_some(table.as_str());
+        let stays = wanted
+            .iter()
+            .any(|(wanted, _, _, systems)| wanted == package && cargo_target(systems).as_deref() == target);
+        if stays && has_dependency(doc, target, package) {
+            continue;
+        }
+        let Some(item) = take_dependency(doc, target, package) else { continue };
+        if !wanted.iter().any(|(wanted, ..)| wanted == package) {
+            changes.push(format!(
+                "Removed `{package}` from {NATIVE_DIR}/Cargo.toml, because no [plugins.custom] entry in lairport.toml uses it."
+            ));
+        }
+        taken.push((package.clone(), item));
+    }
+
+    let mut written: Vec<(String, String)> = Vec::new();
+    for (package, name, plugin, systems) in wanted {
+        let source = custom_source(plugin);
+        let target = cargo_target(&systems);
+        let table = target.clone().unwrap_or_else(|| REGULAR.to_owned());
+        let is_written = before.contains(&(package.clone(), table.clone()));
+        if let Some(own) = plugin_item(doc, &package)
+            && !(is_written && has_dependency(doc, target.as_deref(), &package))
+        {
+            if !has_source(own, &source) {
+                warnings.push(format!(
+                    "{NATIVE_DIR}/Cargo.toml has your own line for `{package}`, which differs from [plugins.custom.{name}] in lairport.toml. The app uses yours. To use the one in lairport.toml, delete the line and run `lairport sync`."
+                ));
+            }
+            continue;
+        }
+        let moved = taken.iter().position(|(taken, _)| *taken == package).map(|at| taken.remove(at).1);
+        let item = dependencies(doc, target.as_deref())?
+            .entry(&package)
+            .or_insert_with(|| moved.unwrap_or_else(|| shortest(&source)));
+        set_source(item, &source);
+        written.push((package, table));
+    }
+    written.sort();
+    if written != before {
+        record_written(doc, &written)?;
+    }
+    Ok(())
+}
+
+/// Replaces the custom crates named in [`WRITTEN_CRATES`], and removes the tables when none is left.
+fn record_written(doc: &mut DocumentMut, written: &[(String, String)]) -> Result<()> {
+    if written.is_empty() {
+        for depth in (1..WRITTEN_CRATES.len()).rev() {
+            let parent = WRITTEN_CRATES[..depth].iter().try_fold(doc.as_item_mut(), |item, key| item.get_mut(key));
+            let Some(parent) = parent.and_then(Item::as_table_like_mut) else { break };
+            parent.remove(WRITTEN_CRATES[depth]);
+            // `[package]` itself, and what the developer has in the others, stays.
+            if depth == 1 || !parent.is_empty() {
+                break;
+            }
+        }
+        return Ok(());
+    }
+    let mut table = doc.as_table_mut();
+    for key in WRITTEN_CRATES {
+        table = table.entry(key).or_insert(implicit_table()).as_table_mut().ok_or_else(|| {
+            miette!(
+                code = "sync::invalid_cargo_toml",
+                help = format!("write it as `[{}]`", WRITTEN_CRATES.join(".")),
+                "`{key}` in the native app's Cargo.toml must be a table"
+            )
+        })?;
+    }
+    table.clear();
+    table.set_implicit(false);
+    table
+        .decor_mut()
+        .set_prefix("\n# The crates `lairport sync` wrote for [plugins.custom] in lairport.toml. Do not edit.\n");
+    for (package, target) in written {
+        table.insert(package, value(target));
+    }
+    Ok(())
+}
+
+/// Where a custom plugin's crate comes from, with its features, as `Cargo.toml` writes it.
+fn custom_source(plugin: &CustomPlugin) -> InlineTable {
+    let path = plugin.path.as_ref().map(|path| from_native_dir(path));
+    let mut source = InlineTable::new();
+    for (key, text) in [
+        ("version", &plugin.version),
+        ("path", &path),
+        ("git", &plugin.git),
+        ("rev", &plugin.rev),
+        ("tag", &plugin.tag),
+    ] {
+        if let Some(text) = text {
+            source.insert(key, text.as_str().into());
+        }
+    }
+    if !plugin.features.is_empty() {
+        source.insert("features", Array::from_iter(plugin.features.iter().map(String::as_str)).into());
+    }
+    source
+}
+
+/// A folder in the project, such as `plugins/hello`, as `apps/native/Cargo.toml` names it.
+fn from_native_dir(path: &str) -> String {
+    if Path::new(path).is_absolute() {
+        return path.to_owned();
+    }
+    let path = path.replace('\\', "/");
+    format!("{}{}", "../".repeat(NATIVE_DIR.split('/').count()), path.trim_start_matches("./").trim_end_matches('/'))
+}
+
+/// `source` as a dependency: only the version when it has nothing else.
+fn shortest(source: &InlineTable) -> Item {
+    match source.get("version") {
+        Some(version) if source.len() == 1 => value(version.clone()),
+        _ => value(source.clone()),
+    }
+}
+
+/// Whether a dependency comes from `source`, with the same features.
+fn has_source(item: &Item, source: &InlineTable) -> bool {
+    let texts = |value: Option<&Value>| -> Vec<String> {
+        let texts = value.and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str);
+        value.and_then(Value::as_str).into_iter().chain(texts).map(str::to_owned).collect()
+    };
+    SOURCE_KEYS.iter().all(|key| {
+        let current = match item.as_str() {
+            Some(_) => item.as_value().filter(|_| *key == "version"),
+            None => item.get(key).and_then(Item::as_value),
+        };
+        texts(current) == texts(source.get(key))
+    })
+}
+
+/// Makes a dependency that `sync` wrote come from `source`, and keeps its other keys and its comment.
+fn set_source(item: &mut Item, source: &InlineTable) {
+    if has_source(item, source) {
+        return;
+    }
+    if let Some(table) = item.as_table_like_mut() {
+        for key in SOURCE_KEYS {
+            match source.get(key) {
+                Some(wanted) => drop(table.insert(key, value(wanted.clone()))),
+                None => drop(table.remove(key)),
+            }
+        }
+        return;
+    }
+    let decor = item.as_value().map(|old| old.decor().clone());
+    *item = shortest(source);
+    if let (Some(new), Some(decor)) = (item.as_value_mut(), decor) {
+        *new.decor_mut() = decor;
+    }
 }
 
 /// A plugin's dependency: `"2"` from crates.io, or a paid plugin's version from its registry.
@@ -864,9 +1087,9 @@ fn dependency(plugin: &Plugin) -> Item {
     if plugin.features.is_empty() {
         return value(plugin.version);
     }
-    let mut table = toml_edit::InlineTable::new();
+    let mut table = InlineTable::new();
     table.insert("version", plugin.version.into());
-    table.insert("features", toml_edit::Array::from_iter(plugin.features.iter().copied()).into());
+    table.insert("features", Array::from_iter(plugin.features.iter().copied()).into());
     value(table)
 }
 
@@ -875,6 +1098,42 @@ fn regular_dependencies(doc: &mut DocumentMut) -> Result<&mut Table> {
     doc.entry("dependencies").or_insert(Item::Table(Table::new())).as_table_mut().ok_or_else(|| {
         miette!(code = "sync::invalid_cargo_toml", "`dependencies` in the native app's Cargo.toml must be a table")
     })
+}
+
+/// `[dependencies]`, or the target table that [`cargo_target`] names.
+fn dependencies<'a>(doc: &'a mut DocumentMut, target: Option<&str>) -> Result<&'a mut Table> {
+    match target {
+        None => regular_dependencies(doc),
+        Some(target) => target_dependencies(doc, target),
+    }
+}
+
+/// Whether the table has the crate.
+fn has_dependency(doc: &DocumentMut, target: Option<&str>, crate_name: &str) -> bool {
+    let table = match target {
+        None => Some(doc.as_item()),
+        Some(target) => doc.get("target").and_then(|targets| targets.get(target)),
+    };
+    table.and_then(|table| table.get("dependencies")?.get(crate_name)).is_some()
+}
+
+/// Takes a crate out of a table. A target table that is empty then goes too, except the two that
+/// every app has.
+fn take_dependency(doc: &mut DocumentMut, target: Option<&str>, crate_name: &str) -> Option<Item> {
+    let Some(target) = target else {
+        return doc.get_mut("dependencies")?.as_table_like_mut()?.remove(crate_name);
+    };
+    let targets = doc.get_mut("target")?.as_table_like_mut()?;
+    let table = targets.get_mut(target)?.as_table_like_mut()?;
+    let crates = table.get_mut("dependencies")?.as_table_like_mut()?;
+    let item = crates.remove(crate_name)?;
+    if crates.is_empty() && ![MOBILE_TARGET, DESKTOP_TARGET].contains(&target) {
+        table.remove("dependencies");
+        if table.is_empty() {
+            targets.remove(target);
+        }
+    }
+    Some(item)
 }
 
 /// `[target.'<cfg>'.dependencies]`.
@@ -1144,7 +1403,7 @@ mod tests {
     /// An app's config with `plugins` in its `[plugins]` table.
     fn config(plugins: &str) -> lairport_config::Config {
         let toml = format!(
-            "[app]\nname = \"Acme\"\nid = \"com.acme.app\"\n[server]\nurl = \"https://acme.com\"\n[permissions]\ncamera = \"Scans receipts.\"\nnotifications = true\n[plugins]\n{plugins}"
+            "[app]\nname = \"Acme\"\nid = \"com.acme.app\"\n[server]\nurl = \"https://acme.com\"\n[permissions]\ncamera = \"Scans receipts.\"\nbiometrics = \"Unlocks the app.\"\nnotifications = true\n[plugins]\n{plugins}"
         );
         lairport_config::Config::parse(&toml, "lairport.toml").unwrap()
     }
@@ -1244,6 +1503,151 @@ mod tests {
             ["Removed `tauri-plugin-store` from apps/native/Cargo.toml, because `store` is off in lairport.toml."]
         );
         assert!(removed.warnings.is_empty(), "{:?}", removed.warnings);
+    }
+
+    /// An app's config with these lines under `[plugins.custom.hello]`.
+    fn custom(entry: &str) -> lairport_config::Config {
+        config(&format!("[plugins.custom.hello]\n{entry}"))
+    }
+
+    const NATIVE: &str = "[package]\nname = \"native\"\n\n[dependencies]\ntauri = \"2\"\n";
+
+    #[test]
+    fn a_custom_crate_is_written_from_each_source() {
+        for (entry, line) in [
+            ("version = \"=1.0.0\"\n", "tauri-plugin-hello = \"=1.0.0\""),
+            ("crate = \"hello\"\npath = \"./plugins/hello\"\n", "hello = { path = \"../../plugins/hello\" }"),
+            (
+                "git = \"https://github.com/acme/hello\"\nrev = \"4f2a91c\"\nfeatures = [\"camera\"]\n",
+                "tauri-plugin-hello = { git = \"https://github.com/acme/hello\", rev = \"4f2a91c\", features = [\"camera\"] }",
+            ),
+        ] {
+            let config = custom(entry);
+            let manifest = update_manifest(NATIVE, &config, "").unwrap();
+            let table = format!("[target.'{MOBILE_TARGET}'.dependencies]\n");
+            let phones = manifest.text.split(&table).nth(1).unwrap_or_default().split("\n[").next().unwrap();
+            assert!(phones.contains(&format!("{line}\n")), "{}", manifest.text);
+            assert_eq!(update_manifest(&manifest.text, &config, "").unwrap().text, manifest.text);
+
+            // Without the entry, the crate and its record go.
+            let none = config_without_custom();
+            let removed = update_manifest(&manifest.text, &none, "").unwrap();
+            assert!(!removed.text.contains("hello") && !removed.text.contains("metadata"), "{}", removed.text);
+            assert_eq!(removed.changes.len(), 1, "{:?}", removed.changes);
+            assert!(removed.changes[0].starts_with("Removed `"), "{:?}", removed.changes);
+        }
+        // An entry with only permissions adds no crate.
+        let allowed = custom("permissions = [\"core:window:allow-set-title\"]\n");
+        assert!(!update_manifest(NATIVE, &allowed, "").unwrap().text.contains("hello"));
+    }
+
+    fn config_without_custom() -> lairport_config::Config {
+        config("")
+    }
+
+    #[test]
+    fn a_custom_crate_follows_lairport_toml() {
+        let first = update_manifest(NATIVE, &custom("version = \"=1.0.0\"\n"), "").unwrap().text;
+        // What you add beside the source stays, through a new version and a new table.
+        let edited = first.replace(
+            "tauri-plugin-hello = \"=1.0.0\"",
+            "tauri-plugin-hello = { version = \"=1.0.0\", default-features = false } # Greets.",
+        );
+        let ios = custom("version = \"=1.1.0\"\nplatforms = [\"ios\"]\n");
+        let moved = update_manifest(&edited, &ios, "").unwrap().text;
+        let table = "[target.'cfg(target_os = \"ios\")'.dependencies]\n";
+        let line = "tauri-plugin-hello = { version = \"=1.1.0\", default-features = false } # Greets.\n";
+        assert!(moved.contains(&format!("{table}{line}")), "{moved}");
+        assert_eq!(moved.matches("version = \"=1").count(), 1, "{moved}");
+        assert_eq!(update_manifest(&moved, &ios, "").unwrap().text, moved);
+
+        let everywhere =
+            custom("version = \"=1.1.0\"\nplatforms = [\"ios\", \"android\", \"macos\", \"windows\", \"linux\"]\n");
+        let regular = update_manifest(&moved, &everywhere, "").unwrap().text;
+        assert!(!regular.contains(table), "an empty table goes: {regular}");
+        let doc: DocumentMut = regular.parse().unwrap();
+        assert!(doc["dependencies"].get("tauri-plugin-hello").is_some(), "{regular}");
+    }
+
+    #[test]
+    fn a_custom_crate_added_by_hand_is_kept() {
+        let own = "tauri-plugin-hello = { path = \"../../../hello\" }\n";
+        let start = format!("{NATIVE}{own}");
+        let entry = custom("version = \"=1.0.0\"\n");
+        let manifest = update_manifest(&start, &entry, "").unwrap();
+        assert!(manifest.text.starts_with(&start), "{}", manifest.text);
+        assert_eq!(manifest.text.matches("tauri-plugin-hello").count(), 1, "{}", manifest.text);
+        assert_eq!(manifest.warnings.len(), 1, "{:?}", manifest.warnings);
+        assert!(manifest.warnings[0].contains("differs from [plugins.custom.hello]"), "{:?}", manifest.warnings);
+        let after = update_manifest(&manifest.text, &config_without_custom(), "").unwrap();
+        assert!(after.text.contains(own) && after.changes.is_empty(), "{}", after.text);
+
+        // One that says the same needs no warning.
+        let same = format!("{NATIVE}tauri-plugin-hello = \"=1.0.0\"\n");
+        assert!(update_manifest(&same, &entry, "").unwrap().warnings.is_empty());
+
+        // So does a line that `sync` wrote and you moved to another table.
+        let written = update_manifest(NATIVE, &entry, "").unwrap().text;
+        let line = "tauri-plugin-hello = \"=1.0.0\"\n";
+        let moved = written.replace(line, "").replace("tauri = \"2\"\n", &format!("tauri = \"2\"\n{line}"));
+        let kept = update_manifest(&moved, &entry, "").unwrap().text;
+        assert_eq!(kept.matches(line).count(), 1, "{kept}");
+        assert!(!kept.contains("metadata"), "{kept}");
+        assert!(update_manifest(&kept, &config_without_custom(), "").unwrap().text.contains(line));
+    }
+
+    #[test]
+    fn two_custom_plugins_can_share_a_crate() {
+        let config = config(
+            "[plugins.custom.hello]\nversion = \"=1.0.0\"\nplatforms = [\"ios\"]\n[plugins.custom.hello-mac]\ncrate = \"tauri-plugin-hello\"\nversion = \"=1.0.0\"\nplatforms = [\"macos\"]\n",
+        );
+        let manifest = update_manifest(NATIVE, &config, "").unwrap().text;
+        let table = "[target.'cfg(any(target_os = \"ios\", target_os = \"macos\"))'.dependencies]\ntauri-plugin-hello = \"=1.0.0\"\n";
+        assert!(manifest.contains(table), "{manifest}");
+        assert_eq!(update_manifest(&manifest, &config, "").unwrap().text, manifest);
+    }
+
+    #[test]
+    fn a_metadata_table_of_your_own_stays() {
+        let start = NATIVE.replace("\n\n[dep", "\n\n[package.metadata.docs]\nall-features = true\n\n[dep");
+        let written = update_manifest(&start, &custom("version = \"=1.0.0\"\n"), "").unwrap().text;
+        assert!(written.contains("[package.metadata.lairport.plugins]"), "{written}");
+        let removed = update_manifest(&written, &config_without_custom(), "").unwrap().text;
+        assert!(removed.contains("[package.metadata.docs]\nall-features = true\n"), "{removed}");
+        assert!(!removed.contains("metadata.lairport"), "{removed}");
+    }
+
+    #[test]
+    fn biometric_moves_to_the_phones_and_the_mac() {
+        let config = config("biometric = true\n");
+        let table =
+            "[target.'cfg(any(target_os = \"android\", target_os = \"ios\", target_os = \"macos\"))'.dependencies]\n";
+        for from in ["[dependencies]\n".to_owned(), format!("[target.'{MOBILE_TARGET}'.dependencies]\n")] {
+            let line = "tauri-plugin-biometric = { version = \"2.99\", features = [\"mine\"] }\n";
+            let manifest = update_manifest(&format!("{from}{line}"), &config, "").unwrap().text;
+            assert!(manifest.contains(&format!("{table}{line}")), "{manifest}");
+            assert_eq!(manifest.matches("tauri-plugin-biometric").count(), 1, "{manifest}");
+            assert_eq!(update_manifest(&manifest, &config, "").unwrap().text, manifest);
+
+            let off = update_manifest(&manifest, &config_without_custom(), &config.plugins_rs()).unwrap().text;
+            assert!(!off.contains("biometric") && !off.contains(table), "{off}");
+        }
+    }
+
+    #[test]
+    fn transfer_brings_both_crates_and_guards_tauris() {
+        let config = config("transfer = true\n");
+        let manifest = update_manifest(NATIVE, &config, "").unwrap().text;
+        assert!(
+            manifest.contains("\ntauri-plugin-upload = ") && manifest.contains("\nlairport-transfer = "),
+            "{manifest}"
+        );
+        let plugins = config.plugins_rs();
+        let builds = "    let plugin = tauri_plugin_upload::init();\n";
+        let (_, after) = plugins.split_once(builds).unwrap_or_else(|| panic!("{plugins}"));
+        let registered = after.lines().next().unwrap();
+        assert!(registered.contains("guarded(plugin, app_files::transfer)"), "{registered}");
+        assert!(!after.contains("tauri_plugin_upload::"), "{after}");
     }
 
     #[test]

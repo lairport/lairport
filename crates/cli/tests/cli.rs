@@ -559,6 +559,52 @@ fn sync_keeps_the_crate_a_custom_plugin_uses() {
     assert!(std::fs::read_to_string(&manifest).unwrap().contains("tauri-plugin-store"));
 }
 
+#[test]
+fn sync_adds_and_removes_a_custom_plugin() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let toml = root.join("lairport.toml");
+    let before = std::fs::read_to_string(&toml).unwrap();
+    let read = |file: &str| std::fs::read_to_string(root.join("apps/native").join(file)).unwrap();
+    let manifest = read("Cargo.toml");
+    let custom = "\n[plugins.custom.hello]\npath = \"plugins/hello\"\nplatforms = [\"ios\"]\npermissions = [\"hello:default\"]\n";
+    std::fs::write(&toml, format!("{before}{custom}")).unwrap();
+
+    cli(root)
+        .arg("sync")
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("sync::custom_plugin_missing"))
+        .stderr(predicate::str::contains("There is no crate at plugins/hello."))
+        .stderr(predicate::str::contains("fix `path` in [plugins.custom.hello]"));
+    assert_eq!(read("Cargo.toml"), manifest);
+
+    std::fs::create_dir_all(root.join("plugins/hello")).unwrap();
+    std::fs::write(root.join("plugins/hello/Cargo.toml"), "[package]\nname = \"tauri-plugin-hello\"\n").unwrap();
+    cli(root).arg("sync").assert().success();
+    let table =
+        "[target.'cfg(target_os = \"ios\")'.dependencies]\ntauri-plugin-hello = { path = \"../../plugins/hello\" }\n";
+    assert!(read("Cargo.toml").contains(table), "{}", read("Cargo.toml"));
+    assert!(read("src/plugins.rs").contains("tauri_plugin_hello::init()"));
+    assert!(read("capabilities/ios.json").contains("hello:default"));
+    cli(root).args(["sync", "--check"]).assert().success();
+    cli(root).arg("sync").assert().success().stderr(predicate::str::contains("already up to date"));
+
+    std::fs::write(&toml, &before).unwrap();
+    cli(root)
+        .arg("sync")
+        .assert()
+        .success()
+        .stderr(predicate::str::contains(
+            "Removed `tauri-plugin-hello` from apps/native/Cargo.toml, because no [plugins.custom] entry in lairport.toml uses it.",
+        ))
+        .stderr(predicate::str::contains("Removed apps/native/capabilities/ios.json."));
+    assert_eq!(read("Cargo.toml"), manifest);
+    assert!(!read("src/plugins.rs").contains("tauri_plugin_hello"));
+    assert!(root.join("plugins/hello/Cargo.toml").exists(), "your plugin's own files stay");
+}
+
 /// The record of the CLI that made the native files.
 const VERSION_FILE: &str = "apps/native/.lairport-version";
 
