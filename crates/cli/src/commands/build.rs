@@ -1146,8 +1146,12 @@ mod tests {
         std::fs::create_dir_all(app.path().join("apps/apps")).unwrap();
         std::fs::rename(app.path().join("native"), app.path().join("apps/apps/native")).unwrap();
         std::fs::write(app.path().join("Cargo.toml"), "[workspace]\nmembers = [\"apps/apps/native\"]\n").unwrap();
-        let shared = app.path().canonicalize().unwrap().join("target/release/bundle");
-        assert_eq!(bundle_dir(&parent, &build("desktop")), shared);
+        // Cargo names the folder as it found it: on Windows a short name such as RUNNER~1, which
+        // `canonicalize` spells out in full.
+        let shared = app.path().join("target/release/bundle");
+        std::fs::create_dir_all(&shared).unwrap();
+        let found = bundle_dir(&parent, &build("desktop"));
+        assert_eq!(found.canonicalize().unwrap(), shared.canonicalize().unwrap());
         std::fs::rename(app.path().join("apps/apps/native"), &native).unwrap();
 
         std::fs::write(app.path().join("Cargo.toml"), "[workspace]\nexclude = [\"apps/native\"]\n").unwrap();
