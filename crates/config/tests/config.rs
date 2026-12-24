@@ -1491,6 +1491,19 @@ fn a_preview_link_names_its_server_after_the_hash_or_in_the_query() {
     assert!(page.contains("new URLSearchParams(url.hash.slice(1)).get('url') || url.searchParams.get('url')"));
 }
 
+/// Android takes the focus of a WebView that moves to another parent.
+#[test]
+fn the_page_keeps_its_focus_when_a_sheet_moves_it() {
+    let source = Config::parse(MINIMAL, "lairport.toml").unwrap().android_plugin();
+    for (moves, end) in [
+        ("            parent.addView(column, index, params)\n", "this.frame = frame"),
+        ("        parent.addView(sheet, ", "paintSheet()"),
+        ("        card.removeView(refresh)\n", "column.importantForAccessibility"),
+    ] {
+        assert!(between(&source, moves, end).contains("requestFocus()"), "{moves}");
+    }
+}
+
 /// The connect page asks before it opens a page on a server, so a link that starts the app goes there.
 #[test]
 fn a_deep_link_opens_its_page_on_the_server_the_user_picked() {

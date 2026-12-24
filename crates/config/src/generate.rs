@@ -3335,6 +3335,9 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
                 this.tabBar = tabBar
             }
             parent.addView(column, index, params)
+            // Each move to another parent takes the page's focus, and without it toasts on the page
+            // don't count down.
+            webView.requestFocus()
             this.frame = frame
             this.column = column
             this.refresh = refresh
@@ -4598,6 +4601,7 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
         // TalkBack stays in the sheet, not in the header, tabs, and page it covers.
         column.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         parent.addView(sheet, parent.indexOfChild(column) + 1, ViewGroup.LayoutParams(column.layoutParams))
+        webView.requestFocus()
         paintSheet()
         scrim.alpha = 0f
         scrim.animate().alpha(1f).setDuration(250).start()
@@ -4650,6 +4654,7 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
         val index = column.indexOfChild(backdrop)
         column.removeView(backdrop)
         column.addView(refresh, index, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        if (!screenShown) webView?.requestFocus()
         // The page itself stays hidden from TalkBack while a native screen covers it.
         column.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
         sheet.getChildAt(0).animate().alpha(0f).setDuration(200).start()
@@ -7351,8 +7356,8 @@ fn deep_links<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
         loaded: bool,
         // A link that arrived before then, which the first load opens.
         pending: Option<tauri::Url>,
-        // The link the first load opened, so its own event, arriving late, opens nothing.
-        opened: Option<tauri::Url>,
+        // The link the first load opened, and when, so its own event, arriving late, opens nothing.
+        opened: Option<(tauri::Url, std::time::Instant)>,
     }
     let launch = std::sync::Arc::new(std::sync::Mutex::new(Launch::default()));
     let first_load = std::sync::atomic::AtomicBool::new(true);
@@ -7378,9 +7383,11 @@ fn deep_links<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
                         launch.pending = Some(link);
                         return;
                     }
-                    if launch.opened.as_ref() == Some(&link) {
-                        launch.opened = None;
-                        return;
+                    // Later, the user has opened the same link again.
+                    if let Some((opened, at)) = launch.opened.take() {
+                        if opened == link && at.elapsed().as_secs() < 5 {
+                            return;
+                        }
                     }
                 }
                 let page = page_for(handle.config(), &link);
@@ -7408,7 +7415,8 @@ fn deep_links<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
                     let mut launch = launch.lock().unwrap_or_else(|error| error.into_inner());
                     launch.loaded = true;
                     let link = launch.pending.take().or_else(|| current.first().cloned());
-                    launch.opened = link.clone();
+                    let now = std::time::Instant::now();
+                    launch.opened = link.clone().map(|link| (link, now));
                     link
                 };
                 let Some(page) = link.and_then(|link| page_for(webview.config(), &link)) else {

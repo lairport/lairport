@@ -244,6 +244,8 @@ This release ties offline requests to the user who made them, limits what a scri
 #### Pages and the App
 
 - On Android, a page that uses `native.files` as it loads no longer freezes the app.
+- On Android, a page has the focus from the start and in a sheet, so its toasts close by themselves. Before, that took a tap on the page.
+- A deep link that started the app opens its page again when you follow it a second time. Before, the second time did nothing.
 - A deep link opens its page in Lairport Preview and in development builds, on the server you opened last. When the link starts the app, the connect page asks first. Before, the link did nothing.
 - One offline request that always gets a `500` no longer blocks the queue: after 8 in a row, over at least an hour, it is marked `failed`. A handler that answers with a redirect no longer runs again on every sync, and a request survives the app closing during a slow send.
 - After a logout, or a login as another user, tabs open their own page, not the last user's. Back skips pages you replaced, and closing a sheet returns to the page under it.
