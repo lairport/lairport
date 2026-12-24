@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { androidDriver, CUTOUT_OVERLAY, findNode, inputTexts, iosDriver, parseDump, saveAndroidSettings } from './native-driver.mjs';
 import { plans } from './plans.mjs';
 import { startProxy } from './proxy.mjs';
+import { serverCommand, stepsBefore } from './runner.mjs';
 
 const node = (attributes, children = '') => {
     const all = { text: '', 'resource-id': '', class: 'android.view.View', 'content-desc': '', clickable: 'false', enabled: 'true', password: 'false', selected: 'false', bounds: '[0,0][1080,2400]', ...attributes };
@@ -367,11 +368,73 @@ test('a step that logs in fills the whole form, since a step taken again finds i
     for (const step of logins) assert.deepEqual(Object.keys(step.nativeFill), ['email', 'password'], step.label);
 });
 
-test('a stopped check closes the desktop app and the server', { skip: process.platform !== 'linux' }, async (t) => {
+test('the chrome plan taps the header\'s own Back on Android, where nativeBack is the system\'s', () => {
+    assert.ok(plans.chrome.some((step) => step.only === 'android' && step.nativeTap === 'Back' && step.at));
+});
+
+test('an app\'s server starts with cargo or npm, through a shell on Windows for npm', () => {
+    assert.deepEqual(serverCommand('cargo run', 'linux'), ['cargo', ['run', '-q']]);
+    assert.deepEqual(serverCommand('cargo run', 'win32'), ['cargo.exe', ['run', '-q']]);
+    assert.deepEqual(serverCommand('node server.mjs', 'darwin'), ['npm', ['run', '-s', 'dev:server']]);
+    assert.deepEqual(serverCommand('node server.mjs', 'win32'), ['cmd.exe', ['/d', '/s', '/c', 'npm run -s dev:server']]);
+});
+
+test('a step taken again starts from the page that the steps before it opened', () => {
+    const android = (step) => Boolean(step.only && step.only !== 'android');
+    const before = (kit, test) => stepsBefore(plans[kit], plans[kit].findIndex(test), android);
+
+    const star = before('chrome', (step) => step.nativeTap === 'Star');
+    assert.equal(star.findLast((step) => step.visit).visit, '/home');
+    assert.equal(star.at(-1).click, 'Header buttons');
+
+    // The server is up for the page, and away again for the link.
+    const link = before('chrome', (step) => step.label === "The link's page opens once the server answers");
+    assert.deepEqual(link.slice(-3).map(({ server, visit, click }) => ({ server, visit, click })), [
+        { server: 'up', visit: undefined, click: undefined },
+        { server: undefined, visit: '/notes', click: undefined },
+        { server: 'stopped', visit: undefined, click: 'Note 7' },
+    ]);
+    const offline = before('chrome', (step) => step.server === 'up' && step.at === '/notes');
+    assert.deepEqual(offline.map(({ server, restart, nativeTap }) => ({ server, restart, nativeTap })), [
+        { server: 'up', restart: undefined, nativeTap: undefined },
+        { server: 'stopped', restart: true, nativeTap: undefined },
+        { server: undefined, restart: undefined, nativeTap: 'Notes' },
+    ]);
+
+    // A visit needs only the history. Another platform's visit is no page this app was on.
+    assert.deepEqual(stepsBefore([{ visit: '/a' }, { click: 'B' }, { only: 'ios', visit: '/c' }, { visit: '/d' }], 3, android), [{ visit: '/a' }, { server: 'up' }]);
+    // A form saved to the database isn't sent twice.
+    assert.deepEqual(stepsBefore([{ visit: '/a' }, { fill: { name: 'Apples' } }, { query: '' }], 2), [{ visit: '/a' }, { server: 'up' }]);
+    // A screenshot taken before stays as it was.
+    assert.deepEqual(stepsBefore([{ visit: '/a', screen: 'a' }, { click: 'B' }], 1), [{ server: 'up' }, { visit: '/a' }]);
+});
+
+test('a command that no page took does not reach the next page', async (t) => {
+    const proxy = await startProxy({ port: 0, serverPort: 1 });
+    t.after(() => proxy.close());
+    const url = `http://127.0.0.1:${proxy.port}/__lairport`;
+    assert.equal(await proxy.command({ type: 'click', text: 'Old' }, 0), null);
+    await fetch(`${url}/report`, { method: 'POST', body: JSON.stringify({ type: 'ready', page: 'new' }) });
+    const next = fetch(`${url}/next?page=new`).then((response) => response.json());
+    const sent = proxy.command({ type: 'click', text: 'New' }, 2);
+    assert.equal((await next).text, 'New');
+    await sent;
+});
+
+// A folder with an app and its server for the real run.mjs, which `start` runs until the test ends.
+async function madeApp(t) {
     const dir = mkdtempSync(join(tmpdir(), 'lairport-visual-'));
     const file = (name, text, mode) => {
         writeFileSync(join(dir, name), text, { mode });
         return join(dir, name);
+    };
+    const pid = (name) => Number(existsSync(join(dir, name)) && readFileSync(join(dir, name), 'utf8'));
+    const runs = (id) => {
+        try {
+            return process.kill(id, 0);
+        } catch {
+            return false;
+        }
     };
     // The check needs two free ports in a row.
     const free = () => new Promise((done) => {
@@ -389,40 +452,95 @@ test('a stopped check closes the desktop app and the server', { skip: process.pl
     file('server.cjs', `require('node:fs').writeFileSync('server.pid', String(process.pid));
 require('node:http').createServer((request, response) => response.end('ok')).listen(process.env.SERVER_PORT, '127.0.0.1');`);
     file('lairport.toml', '[app]\nid = "com.acme.app"\n');
-    const bundle = file('acme', '#!/bin/sh\necho $$ > app.pid\nexec sleep 120\n', 0o755);
-    // Only comparing images needs these packages, and this check never gets that far.
+    // Only comparing images needs these packages, and no check here gets that far.
     const hooks = file('hooks.mjs', `import { registerHooks } from 'node:module';
 registerHooks({ resolve: (name, context, next) => ['pixelmatch', 'pngjs', 'sharp'].includes(name)
     ? { url: 'data:text/javascript,export default null; export const PNG = null', shortCircuit: true } : next(name, context) });`);
 
-    const pid = (name) => Number(existsSync(join(dir, name)) && readFileSync(join(dir, name), 'utf8'));
-    const runs = (id) => {
-        try {
-            return process.kill(id, 0);
-        } catch {
-            return false;
+    let check;
+    const start = (platform, kit, bundle, env = {}) => {
+        check = spawn(process.execPath, ['--import', hooks, fileURLToPath(new URL('run.mjs', import.meta.url)),
+            '--platform', platform, '--kit', kit, '--app', dir, '--bundle', bundle, '--out', join(dir, 'out'), '--port', String(port)],
+        { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, ...env } });
+        const running = { check, output: '', exited: new Promise((done) => check.on('exit', done)) };
+        check.stdout.on('data', (text) => (running.output += text));
+        check.stderr.on('data', (text) => (running.output += text));
+        return running;
+    };
+    t.after(() => {
+        check?.kill('SIGKILL');
+        for (const id of [pid('app.pid'), pid('server.pid')]) if (id && runs(id)) process.kill(id);
+        rmSync(dir, { recursive: true, force: true });
+    });
+    return { dir, port, file, pid, runs, start };
+}
+
+test('a server that cannot start ends the check with the reason', { skip: process.platform === 'win32' }, async (t) => {
+    const { dir, start } = await madeApp(t);
+    const running = start('desktop-linux', 'default', 'acme', { PATH: dir });
+    assert.equal(await running.exited, 1, running.output);
+    assert.match(running.output, /The app's server didn't start: spawn npm ENOENT\./);
+});
+
+test('an app that closes under a click gets the clicks before it again', { skip: process.platform === 'win32' }, async (t) => {
+    const { dir, port, file, start } = await madeApp(t);
+    // `adb` for a phone whose app is on screen unless the file `left` is there.
+    file('adb', `#!${process.execPath}
+const fs = require('node:fs');
+const line = process.argv.slice(2).join(' ');
+if (line.includes('pm path')) console.log('package:app');
+if (line.includes('monkey')) { fs.rmSync(${JSON.stringify(join(dir, 'left'))}, { force: true }); fs.appendFileSync(${JSON.stringify(join(dir, 'launches'))}, '.'); }
+if (line.includes('dumpsys activity')) console.log('topResumedActivity=' + (fs.existsSync(${JSON.stringify(join(dir, 'left'))}) ? 'com.android.launcher/.Home' : 'com.acme.app/.Main'));
+`, 0o755);
+    const running = start('android', 'dont-text-them', 'app.apk', { PATH: `${dir}:${process.env.PATH}` });
+
+    // The app's page: it takes each command, and the app closes once, under the second click.
+    const url = `http://127.0.0.1:${port}/__lairport`;
+    const launches = () => (existsSync(join(dir, 'launches')) ? readFileSync(join(dir, 'launches'), 'utf8').length : 0);
+    const got = [];
+    let over = false;
+    running.exited.then(() => (over = true));
+    const app = async () => {
+        for (let shown = 0; !over;) {
+            if (launches() === shown) {
+                await new Promise((done) => setTimeout(done, 50));
+                continue;
+            }
+            shown = launches();
+            got.push('launch');
+            const ready = () => fetch(`${url}/report`, { method: 'POST', body: JSON.stringify({ type: 'ready', page: String(shown), path: '/', dark: false }) });
+            await ready();
+            while (!over && !existsSync(join(dir, 'left'))) {
+                const response = await fetch(`${url}/next?page=${shown}`);
+                if (response.status !== 200) continue;
+                const command = await response.json();
+                got.push(command.path ?? command.text);
+                if (shown === 1 && got.length === 4) file('left', '');
+                await ready();
+            }
         }
     };
+    // The proxy closes the last request when the check ends.
+    await Promise.all([running.exited, app().catch(() => {})]);
+
+    const [first, second, third] = plans['dont-text-them'].flatMap((step) => step.click ?? []);
+    assert.deepEqual(got, ['launch', '/', first, second, 'launch', '/', first, second, third], running.output);
+    const results = JSON.parse(readFileSync(join(dir, 'out/results.json'), 'utf8'));
+    assert.equal(results.retries.length, 1);
+    assert.deepEqual(results.screens.map(({ name }) => name), ['first-page', 'three-flags']);
+});
+
+test('a stopped check closes the desktop app and the server', { skip: process.platform !== 'linux' }, async (t) => {
+    const { file, pid, runs, start } = await madeApp(t);
+    const bundle = file('acme', '#!/bin/sh\necho $$ > app.pid\nexec sleep 120\n', 0o755);
     const until = async (test) => {
         for (let tries = 0; tries < 300 && !test(); tries++) await new Promise((done) => setTimeout(done, 100));
         return test();
     };
-    const check = spawn(process.execPath, ['--import', hooks, fileURLToPath(new URL('run.mjs', import.meta.url)),
-        '--platform', 'desktop-linux', '--kit', 'hybrid', '--app', dir, '--bundle', bundle, '--out', join(dir, 'out'), '--port', String(port)],
-    { stdio: ['ignore', 'pipe', 'pipe'] });
-    let output = '';
-    check.stdout.on('data', (text) => (output += text));
-    check.stderr.on('data', (text) => (output += text));
-    t.after(() => {
-        check.kill('SIGKILL');
-        for (const id of [pid('app.pid'), pid('server.pid')]) if (id && runs(id)) process.kill(id);
-        rmSync(dir, { recursive: true, force: true });
-    });
-
-    assert.ok(await until(() => pid('app.pid') && pid('server.pid')), output);
-    const exited = new Promise((done) => check.on('exit', done));
-    check.kill('SIGINT');
-    assert.equal(await exited, 130, output);
+    const running = start('desktop-linux', 'hybrid', bundle);
+    assert.ok(await until(() => pid('app.pid') && pid('server.pid')), running.output);
+    running.check.kill('SIGINT');
+    assert.equal(await running.exited, 130, running.output);
     assert.ok(await until(() => !runs(pid('server.pid'))), 'the server still runs');
     assert.ok(await until(() => !runs(pid('app.pid'))), 'the app still runs');
 });

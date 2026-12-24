@@ -73,6 +73,8 @@ const shell = [
     { nativeTap: 'Notes', at: '/notes/8', nativeSelected: 'Notes', label: 'The tab returns to its second page' },
     { nativeBack: true, at: '/notes/7', nativeSelected: 'Notes', label: 'Back stays in the tab after a tab switch' },
     { nativeBack: true, at: '/notes', nativeSelected: 'Notes', nativeHidden: ['Back'], label: "Back ends at the tab's own page, which has no Back" },
+    { only: 'android', click: 'Note 7' },
+    { only: 'android', nativeTap: 'Back', at: '/notes', nativeSelected: 'Notes', nativeHidden: ['Back'], label: "The header's Back returns to the list" },
     { only: 'android', nativeBack: true, at: '/home', nativeSelected: 'Home', label: "Android's Back on another tab's own page opens the first tab" },
 
     // Back finds the list where the user left it.

@@ -33,6 +33,7 @@ import { compare } from './compare.mjs';
 import { androidDriver, CUTOUT_OVERLAY, iosDriver, saveAndroidSettings } from './native-driver.mjs';
 import { plans } from './plans.mjs';
 import { startProxy } from './proxy.mjs';
+import { serverCommand, stepsBefore } from './runner.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const { values: args } = parseArgs({
@@ -88,10 +89,8 @@ const publicUrl = args.url ? new URL(args.url) : null;
 const upstreamUrl = args.upstream ? new URL(args.upstream) : null;
 const serverUrl = upstreamUrl?.origin ?? `http://127.0.0.1:${port + 1}`;
 const serverLog = createWriteStream(join(out, 'server.log'));
-// An app whose `dev:server` isn't Laravel's, such as the chrome app, starts with that script.
-const devServer = JSON.parse(readFileSync(join(app, 'package.json'), 'utf8')).scripts?.['dev:server'] ?? 'cargo run';
-const serverCommand = /\bcargo\b/.test(devServer) ? [process.platform === 'win32' ? 'cargo.exe' : 'cargo', 'run', '-q'] : ['npm', 'run', '-s', 'dev:server'];
-const server = upstreamUrl ? null : spawn(serverCommand[0], serverCommand.slice(1), {
+const [serverProgram, serverArguments] = serverCommand(JSON.parse(readFileSync(join(app, 'package.json'), 'utf8')).scripts?.['dev:server'] ?? 'cargo run');
+const server = upstreamUrl ? null : spawn(serverProgram, serverArguments, {
     cwd: app,
     env: { ...process.env, SERVER_HOST: '127.0.0.1', SERVER_PORT: String(port + 1), APP_URL: appUrl },
     detached: process.platform !== 'win32',
@@ -116,6 +115,10 @@ process.on('exit', () => {
 // Ctrl+C and a stopped job end the check through `exit` too, so what it started and changed is
 // put back.
 for (const [signal, code] of [['SIGINT', 130], ['SIGTERM', 143], ['SIGHUP', 129]]) process.on(signal, () => process.exit(code));
+server?.on('error', (error) => {
+    log(`The app's server didn't start: ${error.message}.`);
+    process.exit(1);
+});
 server?.stdout.pipe(serverLog);
 server?.stderr.pipe(serverLog);
 
@@ -401,10 +404,7 @@ const check = (label, ok, expected, got) => {
     results.checks.push({ label, status: ok ? 'pass' : 'fail', expected, got });
     log(`${label}: ${ok ? 'pass' : 'fail'} (expected ${expected}, got ${got})`);
 };
-// The pages visited since the app last launched, which build each tab's history and its Back.
-const visited = [];
 async function relaunch() {
-    visited.length = 0;
     device.stop?.();
     await sleep(1000);
     const after = reports.length;
@@ -519,9 +519,14 @@ try {
     // Desktop apps follow the computer's appearance, which the check can't switch, so they skip
     // the dark screens.
     let dark = false;
-    // One step of the plan; a step a platform skips returns early.
+    // The steps this run leaves out.
+    const skips = (step) => (step.only && !platform.startsWith(step.only))
+        || (dark && !device.dark && step.dark === undefined)
+        || (step.phone && platform.startsWith('desktop'))
+        || (step.debug && platform === 'android-cloud')
+        || (step.upstream && !upstreamUrl);
+    // One step of the plan. One that needs what the platform doesn't have returns early.
     const runStep = async (step) => {
-        if (step.only && !platform.startsWith(step.only)) return;
         const loaded = () => [...pageLoads.values()].reduce((sum, count) => sum + count, 0);
         const [loadsBefore, reportsBefore] = [loaded(), reports.length];
         proxy.clearTexts();
@@ -531,17 +536,12 @@ try {
             await sleep(1500);
             return;
         }
-        if (dark && !device.dark) return;
-        if (step.phone && platform.startsWith('desktop')) return;
         if (step.server) await setServer(step.server);
         if (step.restart) {
-            visited.length = 0;
             device.stop();
             await sleep(1000);
             device.launch();
         }
-        if (step.debug && platform === 'android-cloud') return;
-        if (step.upstream && !upstreamUrl) return;
         if (step.textSize !== undefined) {
             if (!device.textSize) return;
             device.textSize(step.textSize);
@@ -568,10 +568,7 @@ try {
         }
         if (step.link) {
             if (!device.link || !scheme) return;
-            if (step.cold) {
-                device.stop();
-                visited.length = 0;
-            }
+            if (step.cold) device.stop();
             await sleep(1000);
             const key = `${step.expectPath}${step.expectSearch}`;
             const loadsBefore = pageLoads.get(key) ?? 0;
@@ -627,7 +624,6 @@ try {
         }
         if (step.visit) {
             const path = step.visit.replace('{other}', `http://localhost:${port}`).replace('{app}', appUrl);
-            visited.push(path);
             landed = await command({ type: 'visit', path });
             // The simulator and emulator switch appearance a moment after asked; wait until the
             // page sees it, so a screenshot never shows the wrong mode.
@@ -712,8 +708,10 @@ try {
         }
         if (step.screen) await screen(step, landed);
     };
-    for (const step of plan) {
-        const marks = [results.screens.length, results.checks.length, visited.length];
+    for (const [index, step] of plan.entries()) {
+        if (skips(step)) continue;
+        const marks = [results.screens.length, results.checks.length];
+        const clickedBefore = clickError;
         await runStep(step);
         // An emulator can close the app under a step for reasons of its own, such as Google Play
         // services restarting, which takes every WebView app with it. Relaunch it and take the
@@ -721,21 +719,17 @@ try {
         const reason = device.leftApp?.();
         if (!reason) continue;
         const name = step.label ?? step.screen ?? step.visit ?? Object.keys(step).join(', ');
-        results.screens.length = marks[0];
-        results.checks.length = marks[1];
         (results.retries ??= []).push({ step: name, reason });
         log(`The app left the screen during "${name}": ${reason}. Relaunching it to take the step again.`);
-        // The step expects the history of the pages before it, such as Settings' Back on its
-        // Appearance page, so visit them again first.
-        const before = visited.slice(0, marks[2]);
-        const mode = proxy.mode;
+        // The step expects the page and the history that the steps before it left. Their own checks
+        // are done, so what they find now doesn't count.
         await setServer('up');
         landed = await relaunch();
-        for (const path of before) {
-            visited.push(path);
-            landed = await command({ type: 'visit', path });
-        }
-        await setServer(mode);
+        for (const before of stepsBefore(plan, index, skips)) await runStep(before);
+        results.screens.length = marks[0];
+        results.checks.length = marks[1];
+        clickError = clickedBefore;
+        log(`Taking "${name}" again.`);
         await runStep(step);
         const again = device.leftApp?.();
         if (again) {

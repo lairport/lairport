@@ -115,9 +115,13 @@ export async function startProxy({ port, serverPort, publicUrl = null, upstreamU
 
         async command(body, seconds = 60) {
             const after = reports.length;
-            commands.push({ id: ++commandId, ...body });
+            const command = { id: ++commandId, ...body };
+            commands.push(command);
             deliver();
-            return check.nextReport(after, seconds);
+            const report = await check.nextReport(after, seconds);
+            // One that no page took, as when the app closed, must not reach the next page.
+            if (commands.includes(command)) commands.splice(commands.indexOf(command), 1);
+            return report;
         },
 
         // Breaks each request to `path`, or only those with `method`, until clearFaults(). `status`
