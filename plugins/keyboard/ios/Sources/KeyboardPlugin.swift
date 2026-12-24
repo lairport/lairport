@@ -81,9 +81,21 @@ class KeyboardPlugin: Plugin {
     trigger("change", data: ["open": open, "height": height])
   }
 
+  /// `covers` counts from the WebView's bottom, and a page without viewport-fit=cover ends above the
+  /// home indicator and starts below the status bar, so the page works out how much of it that is.
   private func setInset() {
-    webView?.evaluateJavaScript(
-      "document.documentElement.style.setProperty('--keyboard-inset', '\(covers)px')", completionHandler: nil)
+    guard let webView = webView else { return }
+    let height = Int(webView.bounds.height)
+    let top = Int(webView.safeAreaInsets.top)
+    let script = """
+      (() => {
+        const root = document.documentElement;
+        const top = root.clientHeight >= \(height) - 1 ? 0 : \(top);
+        const covers = Math.max(0, top + root.clientHeight - (\(height) - \(covers)));
+        root.style.setProperty('--keyboard-inset', covers + 'px');
+      })()
+      """
+    webView.evaluateJavaScript(script, completionHandler: nil)
   }
 
   /// A new document starts without --keyboard-inset. Only the plugin's Rust calls this.
