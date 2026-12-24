@@ -9,6 +9,7 @@ import com.fasterxml.jackson.databind.ObjectMapper
 import java.util.concurrent.TimeUnit
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -47,15 +48,15 @@ class CameraPluginTest {
         return invoke
     }
 
-    /** Another plugin asks while this one's prompt is open, so Tauri gives it the answer. */
-    private fun loseTheAnswer() = PluginManager.requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO)) {}
+    /** Another plugin asks. While this one's prompt is open, Tauri gives that plugin its answer. */
+    private fun anotherPluginAsks() = PluginManager.requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO)) {}
 
     private fun after(milliseconds: Long) = shadowOf(Looper.getMainLooper()).idleFor(milliseconds, TimeUnit.MILLISECONDS)
 
     @Test
     fun `answers a call whose prompt closed without telling it`() {
         ask()
-        loseTheAnswer()
+        anotherPluginAsks()
         PluginManager.onPause(activity)
         shadowOf(activity.application).grantPermissions(Manifest.permission.CAMERA)
         PluginManager.onResume(activity)
@@ -88,5 +89,24 @@ class CameraPluginTest {
         plugin.cameraAnswered(invoke)
 
         assertEquals(1, answers.size)
+    }
+
+    // Android shows one prompt at a time, and refuses the second at once. The README says what each call does.
+    @Test
+    fun `resolves the state unchanged while another plugin's prompt is open`() {
+        anotherPluginAsks()
+        ask()
+
+        assertEquals(listOf("""{"camera":"prompt"}"""), answers)
+    }
+
+    @Test
+    fun `refuses a photo and a video while another plugin's prompt is open`() {
+        anotherPluginAsks()
+        plugin.takePhoto(Invoke(1, "takePhoto", 0, 1, { _, data -> answers += data }, "{}", ObjectMapper()))
+        plugin.recordVideo(Invoke(2, "recordVideo", 0, 1, { _, data -> answers += data }, "{}", ObjectMapper()))
+
+        assertEquals(2, answers.size)
+        answers.forEach { assertTrue(it, "permissionDenied" in it) }
     }
 }

@@ -168,7 +168,7 @@ if (camera === 'denied') {
 
 Ask even when `checkPermissions` gives `'denied'`. Android doesn't say whether it would still ask, such as after your user closed its question without an answer. When the phone no longer asks, `requestPermissions` gives `'denied'` again.
 
-Ask for one permission at a time. While another plugin's question is open, such as the microphone's, Android doesn't show the camera's, and the call throws `permissionDenied`.
+Ask for one permission at a time. While another plugin's question is open, such as the microphone's, Android doesn't show the camera's. `takePhoto` and `recordVideo` then throw `permissionDenied`, and `requestPermissions` resolves the state unchanged, such as `'prompt'`. Ask again once your user has answered the other question.
 
 ### Platforms
 
