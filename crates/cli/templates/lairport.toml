@@ -22,6 +22,12 @@ start_path = "/"
 [plugins]
 haptics = true
 
+# A plugin without a key of its own: one you wrote, or a community crate with a `version`.
+# [plugins.custom.hello]
+# path = "plugins/hello"
+# permissions = ["hello:default"]
+# platforms = ["ios", "android"]
+
 [ios]
 # The oldest iOS your app runs on. Tailwind CSS 4 needs 16.4.
 minimum_version = "16.4"

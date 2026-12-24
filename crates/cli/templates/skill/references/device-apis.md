@@ -1,6 +1,6 @@
 # Device APIs
 
-Every API is on `native` from `@lairport/core`. In React or Vue, `useNative()` returns it too. Enable the plugin in the last column first, with `lairport install`.
+Every API is on `native` from `@lairport/core`. In React or Vue, `useNative()` returns it too. Enable the plugin in the last column first, with `lairport install`. Ask the user before you turn on `shell`, `http`, or `fs`.
 
 | API | What it does | Plugin |
 | --- | --- | --- |
@@ -10,19 +10,21 @@ Every API is on `native` from `@lairport/core`. In React or Vue, `useNative()` r
 | `native.share({ title, text, url, files })` | The system share sheet; `false` when there is none or the user cancels. A refusal throws `ShareError`. See [Sharing](#sharing) | none; `share` for files (Alpha) |
 | `native.invoke(command, args)` | Your own commands in `apps/native/src/lib.rs` | none |
 | `native.haptics.impact(style)`, `success()`, `warning()`, `error()`, `selection()`, `vibrate(ms)` | Haptic feedback | `haptics` |
-| `native.biometrics.available()`, `method()`, `authenticate(reason)`, `verify(reason)` | Face ID, Touch ID, or a fingerprint. `verify` resolves `{ verified, reason }`, with the reason `cancelled`, `lockout`, `unavailable`, or `failed`. The answer guards the screen: your server can't check it, so it is not access control | `biometric` |
+| `native.biometrics.available()`, `method()`, `authenticate(reason)`, `verify(reason)` | Face ID, Touch ID, or a fingerprint, on phones and on macOS with Touch ID, not on Windows or Linux. `verify` resolves `{ verified, reason }`, with the reason `cancelled`, `lockout`, `unavailable`, or `failed`. The answer guards the screen: your server can't check it, so it is not access control | `biometric` |
 | `native.storage.get(key)`, `put()`, `has()`, `forget()` | A key-value store on the device | `store` |
 | `native.clipboard.copy(text)`, `read()` | The clipboard | `clipboard-manager` |
 | `native.location.current()`, `watch(callback)` | Where the device is, now or each time it moves | `geolocation` |
 | `native.scanner.scan({ timeout })`, `cancel()` | A barcode or QR code: full screen with the app's Cancel button on iOS, behind the page on Android | `barcode-scanner` |
 | `native.network.online()`, `onChange(callback)` | Whether the device is online | none |
 | `native.dialog.alert(message)`, `confirm(message, { okLabel, cancelLabel })` | The system's alert and confirm dialogs | `dialog` |
+| `native.dialog.pickFile({ filters })`, `pickFiles({ filters })`, `saveFile({ name, filters })` | Desktop only: the path the user picks, or where to save. `null` means they cancelled, and `pickFiles()` then gives `[]`. On a phone, use [a file input](#files-alpha) | none; `fs` to read or write the file (Alpha) |
 | `native.dialog.actionSheet({ title, message, actions })` | A list of actions from the bottom of the screen; resolves the chosen label, or `null` | none (Alpha) |
 | `native.toast(message, { duration })` | A short message that goes by itself: a Snackbar on Android, a banner on iOS | none (Alpha) |
 | `native.app.onPause(callback)`, `onResume(callback)` | The app leaving the screen and coming back | none (Alpha) |
 | `native.app.onBack(handler)` | Back pressed, on Android or the header's Back; return `true` to keep the page, such as to close its own menu | none (Alpha) |
 | `native.navigation.reset()`, `native.forgetPages()` | Forget where each tab was; delete the pages native screens keep for offline. An app that shares `auth.user` with its `id` needs neither. Otherwise call the first after a login or logout, and the second on logout | none |
 | `native.screen.lock('portrait' \| 'landscape')`, `unlock()` | Lock the way the screen turns, within `app.orientation` | none (Alpha) |
+| `native.screen.keepAwake()`, `allowSleep()` | Keep the screen on, such as while a ticket shows. Call the first when the page mounts and the second when it unmounts: an Inertia visit doesn't end it | none (Alpha) |
 | `native.opener.open(url)` | Opens a web page, `mailto:`, or `tel:` link outside the app | none |
 | `native.os.version()`, `arch()`, `locale()` | The operating system's version, processor, and language | `os` |
 | `native.deepLink.onOpen(callback)` | Each link that opens the app, before the app opens its page | `[deep_links]` (Alpha) |
@@ -36,8 +38,22 @@ Every API is on `native` from `@lairport/core`. In React or Vue, `useNative()` r
 | `native.review.request()` | The store's review prompt, Google Play's or StoreKit's. Resolves once asked; the stores limit how often it shows and never say whether it did | `review` (Alpha) |
 | `native.files.download(url, { name, onProgress, signal, overwrite, resume })`, `upload(url, file, { field, data, method, onProgress, signal })` | Downloads into the app's folder and uploads, with progress. A refusal by the server throws `TransferError` with `status` and `body`. See [Files](#files-alpha) | `transfer` (Alpha) |
 | `native.files.move(from, to, { overwrite })`, `copy(from, to, { overwrite })`, `list(folder?)`, `delete(path)` | Moves, copies, lists, and deletes [the app's own files](#files-alpha). Every other path is refused, and so is replacing a file without `overwrite` | none (Alpha) |
+| `native.files.read(path)`, `readText(path)`, `write(path, bytes)`, `writeText(path, text)`, `exists(path)`, `makeFolder(path)` | Reads and writes [the app's own files](#files-alpha), and on the desktop those the user picked. `write` and `writeText` resolve the file's full path | `fs` (Alpha) |
 | `native.notifications.granted()`, `requestPermission()`, `send(title, options)` | Local notifications | `notification` |
-| `native.push.register()`, `unregister()`, `onTap(callback)`, `onReceive(callback)` | Push notifications | `push-notifications` |
+| `native.push.registerWith(url)`, `register()`, `unregister()`, `onTap(callback)`, `onReceive(callback)` | Push notifications. `registerWith` also posts the phone's token to your route. See [Push notifications](#push-notifications) | `push-notifications` |
+| `native.http.fetch(url, init)` | `fetch` sent by the app, so CORS doesn't apply. See [Network requests](#network-requests-alpha) | `http` (Alpha) |
+| `native.websocket.connect(url, { headers })` | A WebSocket opened by the app, so it can send headers. Resolves `{ send(), onMessage(), onClose(), close() }` | `websocket` (Alpha) |
+| `native.sql.open(name)` | A SQLite database on phones and the desktop, without migrations or encryption. Resolves `{ select(sql, bindings), execute(sql, bindings), close() }` | `sql` (Alpha) |
+| `native.vault.open(name, password)` | An encrypted file of JSON values. Resolves `{ get(key), put(key, value), forget(key), save() }`; nothing reaches the disk before `save()`. Ask the user for the password, and never write it in the page. It protects a lost disk, not against a script on your pages | `stronghold` (Alpha) |
+| `native.log.info(message)`, `trace()`, `debug()`, `warn()`, `error()` | A log file on the device. Never throws, and writes to the console without the plugin | `log` (Alpha) |
+| `native.nfc.available()`, `scan({ message })`, `write(records)` | NFC tags, on phones. See [NFC](#nfc-alpha) | `nfc` (Alpha) and `[permissions] nfc` |
+| `native.updates.check()` | Desktop only: `{ version, notes, install(onProgress) }`, or `null` without a newer version | `updater` (Alpha) |
+| `native.autostart.enable()`, `disable()`, `enabled()` | Desktop only: open the app when the user logs in to the computer. Ask them first | `autostart` (Alpha) |
+| `native.process.exit()`, `restart()` | Desktop only: quit or restart the app | `process` (Alpha) |
+| `native.window.moveTo(position)` | Desktop only: move the window, such as to `'top-right'` or `'center'` | `positioner` (Alpha) |
+| `native.shortcuts.register(shortcut, callback)` | Desktop only: a shortcut such as `'CommandOrControl+Shift+K'`, also while another app is in front. Resolves a function that removes it | `global-shortcut` (Alpha) |
+| `native.cli.matches()` | Desktop only: the options the app was opened with, by name. See [Desktop programs and options](#desktop-programs-and-options-alpha) | `cli` (Alpha) |
+| `native.shell.run(name, args)` | Desktop only: runs a program you named. Resolves `{ code, stdout, stderr }`, also when it fails, so check `code` | `shell` (Alpha) |
 | `native.secureStorage.get()`, `put()`, `has()`, `forget()` | The Keychain and Android Keystore | `secure-storage` (paid) |
 | `native.biometricLogin.available()`, `enabled()`, `account()`, `enable(reason, { account })`, `enableResult()`, `login(reason, { verify })`, `loginResult()`, `disable()` | Sign back in with Face ID or a fingerprint. The `Result` methods resolve `{ ok, reason, message }` | `biometric-login` (paid) |
 | `native.privacyScreen.enable()`, `disable()`, `lockAfter(seconds)`, `lockAfterIdle(seconds)`, `status()`, `unlock()`, `onLock()`, `onUnlock()` | Hide the app in the switcher, and lock it after time away or idle | `privacy-screen` (paid, Alpha) |
@@ -46,6 +62,8 @@ Every API is on `native` from `@lairport/core`. In React or Vue, `useNative()` r
 | `native.offline.post()`, `put()`, `patch()`, `delete()`, `as(user)`, `queued()`, `retry(id)`, `forget(id)`, `clear()`, `sync()`, `onSync()` | Requests from an open page that wait for a connection | `offline` (paid) |
 
 Every `on...` function, and `location.watch`, returns a function that stops listening. `lairport docs js-adapter` has every option and return value.
+
+One plugin has no call: `persisted-scope` (Alpha) keeps the files the user picked open to `fs` after the desktop app restarts.
 
 ## Calling the device from a page
 
@@ -74,7 +92,11 @@ if (!tokens) {
 }
 ```
 
-`native.db` is the one exception: it throws in a browser and in the desktop app, so call it only when `native.isMobile()` is `true`.
+Some calls throw where they can't run, so check first:
+
+- `native.db` throws in a browser and in the desktop app. Call it only when `native.isMobile()` is `true`.
+- `native.sql`, `vault`, `websocket`, `nfc.scan()`, `nfc.write()`, the desktop calls, and the reading and writing methods of `native.files` throw an `UnsupportedError`. Check the plugin, such as `native.supports('sql')`.
+- Phones have the `dialog` plugin too, so check the method for a file picker: `native.supports('dialog.pickFile')`.
 
 ## Page security
 
@@ -234,9 +256,73 @@ Native screens are Alpha. `lairport install native-screens` adds the files. Then
 - To add a required field to a form with a native screen, first make it optional on the server and add it to the web page and both screens. Release the app and raise the rule's `minimum_version` to that version. Require the field once every store offers it.
 - `save_offline = true` in the rule keeps the page's props on the phone for 7 days, so the screen opens without a connection. Props can hold private data, so set it only where the page needs it.
 
-## Native setup for a plugin
+## Native settings
 
-What a plugin of your own needs from the native projects, such as a receiver or service with its own `<meta-data>`, belongs in the plugin: its Android library's `AndroidManifest.xml`, which Gradle merges into the app, and its `build.rs`, which can call `tauri_plugin::mobile::update_android_manifest`, `update_info_plist`, and `update_entitlements`. `sync` keeps what those write.
+What `lairport.toml` has no key for. Never edit `apps/native/gen`: the next `sync` or a new project loses the change. Each needs `lairport sync` and a new build.
+
+- `[ios.info_plist]` takes any TOML value, such as `LSApplicationQueriesSchemes = ["comgooglemaps"]`. A key that `lairport.toml` already sets, such as `CFBundleVersion`, is refused with the key to use instead.
+- `[ios.entitlements]` takes any TOML value too. Push notifications, NFC, and `deep_links.hosts` set their own. The user must turn on the matching capability for the App ID at developer.apple.com, or the build can't be signed:
+
+  ```toml
+  [ios.entitlements]
+  "com.apple.security.application-groups" = ["group.com.acme.receipts"]
+  ```
+
+- `[android.meta_data]` values may read `${NAME}` from the environment or `.env`, so an API key stays out of `lairport.toml`. Android builds stop when the variable is not set.
+- `[android] target_sdk` and `compile_sdk` override Tauri's SDK levels. Google Play needs `target_sdk` 36 or higher for a new upload.
+- `resources/native/android/manifest.xml` holds elements for the Android manifest, inside `<manifest>` or its `<application>`:
+
+  ```xml
+  <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+      <application>
+          <service android:name="com.acme.sdk.SyncService" android:exported="false" />
+      </application>
+  </manifest>
+  ```
+
+  `sync` refuses an attribute on `<manifest>` or `<application>` themselves, because it can't add one.
+- `resources/native/android/build.gradle.kts` holds Kotlin for the end of the app's own `build.gradle.kts`, such as a `dependencies` block. `sync` refuses `import` lines there: write the class's full name.
+- `resources/native/android/assets/` holds files for the app's `assets` folder, such as Google Play's `adi-registration.properties`. Deleting one removes its copy.
+
+## Custom plugins
+
+`[plugins.custom.<name>]` adds a Tauri plugin that has no key under `[plugins]`. Look for a key first: `lairport install` lists them. Name the table after the plugin's own name, the `hello` in `plugin:hello|greet`. Read `lairport docs custom-plugins` before you write one.
+
+```toml
+# A community plugin. Pin it with `=`, so a build never gets a release you haven't tested.
+[plugins.custom.siwa]
+version = "=1.0.0"
+permissions = ["siwa:default"]
+platforms = ["ios"]
+
+# A plugin you wrote, in a folder of this project.
+[plugins.custom.hello]
+path = "plugins/hello"
+permissions = ["hello:default"]
+
+# Only a permission: one of Tauri's own, or for a plugin you register in `src/lib.rs`.
+[plugins.custom.window-title]
+permissions = ["core:window:allow-set-title"]
+platforms = ["macos", "windows", "linux"]
+```
+
+- `crate` defaults to `tauri-plugin-<name>`, and `init` to the crate's `init()`. The source is one of `version`, `path`, and `git`, which needs a `rev` or a `tag`. `features` and `config` go to the crate and to `tauri.conf.json`.
+- `platforms` lists the systems the plugin runs on: `ios`, `android`, `macos`, `windows`, and `linux`. The default is both phones.
+- `sync` writes the crate's line in `apps/native/Cargo.toml` from this table, registers the plugin, and grants the permissions. Change the table, not the line. A crate you add to `Cargo.toml` yourself stays as it is.
+- Call it with `await native.invoke('plugin:hello|greet', { name })`, once `native.supports('hello')` is `true`.
+- Every script on your pages gets each permission you list, and Lairport doesn't check what it sends. List only what the page needs. Tell the user which community crate you want to add, and who maintains it, before you add it.
+
+Write a local plugin only for Swift or Kotlin code, such as a vendor's SDK. For Rust alone, a command in `apps/native/src/lib.rs` is enough, and to draw a page with SwiftUI and Compose, use a [native screen](#native-screens).
+
+What your plugin needs from the native projects belongs in the plugin: its Android library's `AndroidManifest.xml`, which Gradle merges into the app, and its `build.rs`, which can call `tauri_plugin::mobile::update_android_manifest`, `update_info_plist`, and `update_entitlements`. `sync` keeps what those write.
+
+## Purchases and social sign-in
+
+These have no key in this version. Each has a recipe with a community crate, `[plugins.custom]`, and a check on your server. Lairport has not tested them on a store account, so tell the user before you start.
+
+- In-app purchases: `lairport docs purchases`. Give the user what they paid for only after your server has checked the purchase.
+- Sign in with Apple and Google sign-in: `lairport docs social-sign-in`. Your server must verify the ID token with `lairport::oauth::IdTokenVerifier`.
+- The paid `oauth` plugin doesn't work with Google directly on Android, because Google refuses a custom scheme there. A broker such as Auth0, with Google as one of its logins, does.
 
 ## Photos and videos
 
@@ -266,14 +352,27 @@ Scan barcodes with `native.scanner.scan()`. It resolves `null` when the user can
 - Leave `windowed` out. `windowed: true` can hang the app on iOS once a code is read.
 - `scan({ timeout: 10000 })` closes the camera after that many milliseconds without a code. The time starts once the user has allowed the camera.
 
+## NFC (Alpha)
+
+`lairport install nfc` adds the plugin and `[permissions] nfc`. On iOS the App ID also needs the NFC Tag Reading capability, which the user turns on.
+
+- Show the feature only when `await native.nfc.available()` is `true`. It is `false` without NFC, while NFC is off, and outside the phone app.
+- `scan({ message })` waits for a tag and resolves `{ id, kind, records }`, where a record has `text` or `url`, and its `bytes`. `write([{ url }])` replaces what a tag had.
+- iOS shows its own sheet with `message`. Android shows nothing, so the page must ask for the tag.
+- `scan` rejects when the user closes the sheet, and `write` when the tag is read-only or too small.
+
 ## Push notifications
 
 `lairport docs push-notifications` has the Firebase and APNs setup, the `.env` keys, and the notification icon.
 
-- Run `lairport install push-notifications`. After login, call `native.push.register()` on the phone and send its token to your server.
+- `lairport install push-notifications` writes the server's migration, `Device` model, handler, and listener, where the app lacks them. It edits none of your files: it prints the lines for the module lists, the route, and the `User` model. Add those, then run `laravel migrate`.
+- After login, and again on each launch because tokens change, call `native.push.registerWith('/devices')`. It asks for permission, then posts `{ token, platform }` with the user's session. It resolves `null` in a browser and when the user says no.
+- The route must not answer with a redirect. The handler that `install` writes answers with `NoContent`.
+- Catch what it throws and try again on the next page: a `PushError` with the code `timeout` when the push service gives no token within 15 seconds, or a `NativeError` with the code `refused` when your server doesn't take it.
+- Use `native.push.register()` only to send the token yourself, such as with more fields.
 - On the server, send with the `lairport::push::Push` notification channel (`#[via(Push)]`). Its `PushMessage` can set `.url(...)` and `.badge(n)`.
 - `native.push.onTap(callback)` runs when the user taps a notification, and `onReceive(callback)` when one arrives while the app is open. Both return a function that stops listening.
-- Add a `#[listener]` for `lairport::push::DeviceGone` that deletes the device.
+- The listener deletes a phone when `lairport::push::DeviceGone` says it is gone.
 - On logout, call `native.push.unregister()` and delete the phone's device.
 
 ## Files (Alpha)
@@ -291,7 +390,44 @@ A page reaches only the app's own files:
 - `download` replaces a file of the same name on a phone, and not on the desktop. Pass `overwrite` to choose. On the desktop it never replaces a file in Downloads that this app didn't save.
 - Downloads carry no session cookie, so the page downloads its own routes through a `url::temporary_signed_route` URL behind `ValidateSignature`.
 - `upload` posts a `File` as a form with the session. It sends a file on the phone as the request's body, without the session, for `storage::temporary_upload_url`.
+- To let the user pick a file on a phone or in a browser, use `<input type="file">` and submit it with an Inertia form. `native.dialog.pickFile()` throws there. On the desktop it resolves a path for `native.files.read`, and `saveFile()` a path for `write`.
+- Every script on your pages can read and change what `fs` reaches. Ask the user before you turn it on.
 - Show an `onProgress` bar, and a Cancel button with `signal`, which rejects with an `AbortError`. `resume: true` keeps what arrived when the connection is lost; the server must send an `ETag` and accept `Range` requests.
+
+## Network requests (Alpha)
+
+Use Inertia or `fetch` for your own server. `native.http` and `native.websocket` are for another server that sends no CORS headers, or needs headers a WebSocket in a browser can't send. Calling it from your Laravel server is safer: its API key then stays there. The app reaches your own server and the hosts you name, and no other:
+
+```toml
+[plugins]
+http = true
+
+[network]
+hosts = ["api.acme.com", "*.acme.dev"]
+```
+
+- Every script on your pages can reach these hosts too. Ask the user before you turn `http` on.
+- `native.http` has its own cookies, so your server doesn't see the user's session. In a browser it is `window.fetch`, where CORS applies.
+- `native.websocket.connect` throws in a browser. Use `new WebSocket(url)` there, and `onClose(callback)` to connect again.
+
+## Desktop programs and options (Alpha)
+
+`native.shell` runs only the programs you name, and `native.cli` reads only the options you name:
+
+```toml
+[shell.commands.convert]
+program = "ffmpeg"
+args = ["-i", { pattern = "[a-z0-9-]+\\.mov" }]
+
+[[cli.args]]
+name = "open"
+short = "o"
+takes_value = true
+description = "The page to open."
+```
+
+- `native.shell.run('convert', ['-i', 'holiday.mov'])` passes a value for each of `args`, in order, and rejects when one doesn't match. Every script on your pages can run it too, so ask the user before you turn `shell` on, and keep each pattern narrow.
+- After `await update.install()`, Windows opens the new version itself. On macOS and Linux, call `native.process.restart()`. [Desktop builds](cloud-builds.md#desktop-builds) has the updater's key.
 
 ## Microphone (Alpha)
 

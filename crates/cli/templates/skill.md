@@ -13,7 +13,7 @@ Read the reference for the work at hand before you start it:
 
 - [references/cloud-builds.md](references/cloud-builds.md): Lairport Cloud, desktop installers and signing, profiles, automations, agent runs, and sending builds to Google Play.
 - [references/paid-plugins.md](references/paid-plugins.md): secure storage, biometric login, SQLite, offline requests, the privacy screen, and OAuth.
-- [references/device-apis.md](references/device-apis.md): every call on `native`, with its plugin, installed apps, header buttons, failed requests, translations, native screens, page security, photos, barcodes, push notifications, audio, and files.
+- [references/device-apis.md](references/device-apis.md): every call on `native` and its plugin, installed apps, the header, failed requests, translations, native screens, security, native settings, custom plugins, purchases, push, media, and files.
 - [references/mobile-review.md](references/mobile-review.md): reviewing an app for mobile, and the format of `mobile-suggestions.json` and `mobile-applied.json`.
 - [references/verify.md](references/verify.md): what `lairport verify` checks, and its options.
 
@@ -28,7 +28,7 @@ lairport docs tabs                # print every section about a topic
 lairport docs --path              # the folder of the files
 ```
 
-Start with `configuration` for every `lairport.toml` key, `cli-reference` for commands, `running` and `requirements` for phones and simulators, `native-plugins` and `js-adapter` for plugins and device APIs, `auth-and-security` for sessions and links, `updating-installed-apps` before a deploy or release, `building` for builds, `shared-rust` for shared code, and `troubleshooting` for problems.
+Start with `configuration` for every `lairport.toml` key, `cli-reference` for commands, `running` and `requirements` for phones and simulators, `native-plugins`, `custom-plugins`, and `js-adapter` for plugins and device APIs, `auth-and-security` for sessions and links, `updating-installed-apps` before a deploy or release, `building` for builds, `shared-rust` for shared code, and `troubleshooting` for problems.
 
 `lairport <command> --help` describes the installed CLI, which may be newer than the docs.
 
@@ -39,7 +39,7 @@ Start with `configuration` for every `lairport.toml` key, `cli-reference` for co
 - `crates/shared`: Rust that the server and the app both need. See "Sharing Rust" below.
 - `resources/native/icon.png`: the 1024×1024 app icon. Every platform size is generated from it.
 - `resources/native/offline.html`: optional. Your own page for when the server cannot be reached. Without it, the app shows a generated one.
-- `resources/native/android/assets/`: optional. Files `sync` copies into the Android app's `assets` folder, such as Google Play's `adi-registration.properties`; deleting one removes its copy.
+- `resources/native/android/`: optional. Your [entries for the Android project](references/device-apis.md#native-settings): `manifest.xml`, `build.gradle.kts`, and `assets/`.
 - Generated, never edit: `apps/native/tauri.conf.json`, `tauri.<os>.conf.json` (`ios`, `macos`, `windows`, `linux`), `build.rs`, `capabilities/`, `permissions/app-commands.toml`, `Info.ios.plist`, `Info.plist` and `Entitlements.plist` (macOS), `PrivacyInfo.xcprivacy`, `path-configuration.json`, `src/plugins.rs`, `ios/LairportPlugin.swift`, `ios/LairportScreens.swift`, `offline.html`, `connect/`, `lairport.schema.json`, `.lairport-version`, `icons/`, and everything in `apps/native/gen/`. Change `lairport.toml` instead, then run `lairport sync`.
 
 ## Commands
@@ -82,11 +82,12 @@ Start with `configuration` for every `lairport.toml` key, `cli-reference` for co
 - Don't build a separate mobile API. Handlers, validation, auth, and sessions stay the same; the app is another browser for your Laravel Rust server.
 - Write the Rust in `apps/native` and `crates/shared` the way the rest of this app is written: expressive names, short functions, no speculative layers, comments only for a non-obvious why.
 
-### Native settings
+### Native settings and plugins
 
-- A setting that `lairport.toml` has no key for goes in `[ios.info_plist]` or `[android.meta_data]`, never in the generated plist or manifest. `[ios.info_plist]` takes any TOML value, such as `LSApplicationQueriesSchemes = ["comgooglemaps"]`. A key that `lairport.toml` already sets, such as `CFBundleVersion`, is rejected with the key to use instead.
-- `[android.meta_data]` values may read `${NAME}` from the environment or `.env`, so an API key stays out of `lairport.toml`. Android builds stop when the variable is not set.
-- `[android] target_sdk` and `compile_sdk` override Tauri's SDK levels. Google Play needs `target_sdk` 36 or higher for a new upload; run `lairport sync` after you set it.
+- A setting that `lairport.toml` has no key for goes in `[ios.info_plist]`, `[ios.entitlements]`, `[android.meta_data]`, or the files in `resources/native/android`, never in a generated file. Read [native settings](references/device-apis.md#native-settings) first.
+- Ask the user before you turn on `shell`, `http`, or `fs`. Every script on your pages can then use it.
+- A community plugin, one you write yourself, or an extra Tauri permission goes in `[plugins.custom.<name>]`. Read [custom plugins](references/device-apis.md#custom-plugins).
+- In-app purchases, Sign in with Apple, and Google sign-in have no key in this version. Follow [their recipes](references/device-apis.md#purchases-and-social-sign-in).
 
 ### Tabs, header, and native screens
 
