@@ -1,6 +1,7 @@
 //! `lairport install`: adds optional features to the app. `init` offers the same list.
 
 use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use clap::ValueEnum;
 use lairport_config::{Config, OFFLINE_PAGE_PATH, PLUGINS};
@@ -12,7 +13,7 @@ use crate::InstallArgs;
 use crate::commands::starter_kit;
 use crate::commands::sync::{self, OWN_OFFLINE_PAGE};
 use crate::paid;
-use crate::project::{NATIVE_DIR, Project, cannot_write};
+use crate::project::{NATIVE_DIR, Project, cannot_write, minor_version};
 use crate::{split, tauri, ui, updater};
 
 /// A feature `install` adds. Plugins are named after their `[plugins]` key. The order is the
@@ -306,6 +307,7 @@ fn install(project: &Project, features: &[Feature], dry_run: bool) -> Result<()>
     let config_file = project.config_file();
     let mut files: Vec<(String, String)> = Vec::new();
     let own_offline_page = project.resource(OWN_OFFLINE_PAGE);
+    let has_database = project.laravel_features().iter().any(|feature| feature.starts_with("database"));
     for &feature in features {
         let name = feature.name();
         let mut changes = Vec::new();
@@ -344,6 +346,12 @@ fn install(project: &Project, features: &[Feature], dry_run: bool) -> Result<()>
             }
             _ => changes.extend(add_plugin(&mut document, &name, feature.permissions())),
         }
+        if feature == Feature::PushNotifications && has_database {
+            for (path, contents) in push_server_files(project) {
+                created.push(path.clone());
+                files.push((path, contents));
+            }
+        }
         if feature == Feature::PersistedScope && !changes.is_empty() {
             changes.extend(add_plugin(&mut document, "fs", Vec::new()));
         }
@@ -380,6 +388,11 @@ fn install(project: &Project, features: &[Feature], dry_run: bool) -> Result<()>
             }
             steps.extend(installed.changes.iter().map(|change| format!("update {config_file}: {change}")));
             steps.extend(installed.files.iter().map(|file| format!("create {file}")));
+        }
+        if !has_database
+            && results.iter().any(|(feature, installed)| *feature == Feature::PushNotifications && installed.added)
+        {
+            steps.push("skip the server files for push: this app has no database feature".to_owned());
         }
         if needs_key && saved_key.is_none() {
             let key = updater::shown(&config.app.id);
@@ -480,10 +493,20 @@ fn install(project: &Project, features: &[Feature], dry_run: bool) -> Result<()>
             ));
         }
         let google_services = project.resource(sync::GOOGLE_SERVICES);
-        if *feature == Feature::PushNotifications && !project.path(&google_services).exists() {
-            ui::info(format!(
-                "Download google-services.json from your Firebase project's Android app and save it as {google_services}, then call `native.push.register()` after login.",
-            ));
+        if *feature == Feature::PushNotifications {
+            if !installed.files.is_empty() {
+                ui::success(format!("Created {}.", installed.files.join(", ")));
+                ui::info(push_server_lines(project));
+            } else if !has_database {
+                ui::warn(
+                    "Lairport wrote no server files for push, because this app has no database feature. Add one to `laravel-rust` in Cargo.toml, such as `database-sqlite`, and run `lairport install push-notifications` again. To keep the phones elsewhere, call `native.push.register()` after login and send its token to your server.",
+                );
+            }
+            if !project.path(&google_services).exists() {
+                ui::info(format!(
+                    "Download google-services.json from your Firebase project's Android app and save it as {google_services}.",
+                ));
+            }
         }
         if *feature == Feature::Offline {
             ui::info(
@@ -662,6 +685,126 @@ fn icon_for(section: &str) -> &'static str {
     ICONS.iter().find(|(names, _)| names.contains(&section)).map_or("folder", |(_, icon)| icon)
 }
 
+/// The server side of push, as the paths and contents of the files the app lacks: the `devices`
+/// table, its model, the handler that saves a phone, and the listener that deletes a gone one.
+fn push_server_files(project: &Project) -> Vec<(String, String)> {
+    let user_id = user_id_type(project);
+    let mut migration = include_str!("../../templates/push/database/migrations/create_devices_table.rs").to_owned();
+    let mut model = include_str!("../../templates/push/src/models/device.rs").to_owned();
+    let mut handler = include_str!("../../templates/push/src/http/handlers/devices.rs").to_owned();
+    let listener = include_str!("../../templates/push/src/listeners/forget_gone_device.rs").to_owned();
+    match user_id.as_str() {
+        "Uuid" | "Ulid" => {
+            migration = migration.replace("foreign_id(", &format!("foreign_{}(", user_id.to_lowercase()));
+            model = model
+                .replace("user_id: i64", &format!("user_id: {user_id}"))
+                .replace("use laravel::time", &format!("use laravel::str::{user_id};\nuse laravel::time"));
+        }
+        integer => model = model.replace("i64", integer),
+    }
+    // `one_of` takes an array from laravel-rust 0.4 on.
+    if project.laravel_rust_version().and_then(|version| minor_version(&version)).is_some_and(|v| v < (0, 4)) {
+        handler = handler.replace("one_of([\"android\", \"ios\"])", "one_of(\"android\", \"ios\")");
+    }
+
+    let migrations = project.server_path("database/migrations");
+    let has_table = std::fs::read_dir(project.path(&migrations)).is_ok_and(|entries| {
+        entries.flatten().any(|entry| entry.file_name().to_string_lossy().ends_with("_create_devices_table.rs"))
+    });
+    let mut files = Vec::new();
+    if !has_table {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+        files.push((format!("{migrations}/{}_create_devices_table.rs", migration_time(now)), migration));
+    }
+    for (path, contents) in [
+        ("src/models/device.rs", model),
+        ("src/http/handlers/devices.rs", handler),
+        ("src/listeners/forget_gone_device.rs", listener),
+    ] {
+        let path = project.server_path(path);
+        if !project.path(&path).exists() {
+            files.push((path, contents));
+        }
+    }
+    files
+}
+
+/// The type of the app's `User.id`: an integer, `Uuid`, or `Ulid`. `i64`, as in a new app, when the
+/// model has another type or isn't found.
+fn user_id_type(project: &Project) -> String {
+    const TYPES: [&str; 6] = ["i64", "u64", "i32", "u32", "Uuid", "Ulid"];
+    let source = std::fs::read_to_string(project.path(&project.server_path("src/models/user.rs"))).unwrap_or_default();
+    source
+        .split_once("struct User {")
+        .and_then(|(_, fields)| fields.lines().find_map(|line| line.trim().strip_prefix("pub id: ")))
+        .and_then(|id| id.trim_end_matches(',').rsplit("::").next())
+        .filter(|id| TYPES.contains(id))
+        .unwrap_or("i64")
+        .to_owned()
+}
+
+/// Seconds since 1970 as the time in a migration's name, in UTC: `2026_12_04_160000`.
+fn migration_time(seconds: u64) -> String {
+    let leap = |year: u64| year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400));
+    let (mut days, time) = (seconds / 86400, seconds % 86400);
+    let mut year = 1970;
+    while days >= 365 + u64::from(leap(year)) {
+        days -= 365 + u64::from(leap(year));
+        year += 1;
+    }
+    let mut month = 1;
+    for length in [31, 28 + u64::from(leap(year)), 31, 30, 31, 30, 31, 31, 30, 31, 30] {
+        if days < length {
+            break;
+        }
+        days -= length;
+        month += 1;
+    }
+    format!("{year}_{month:02}_{:02}_{:02}{:02}{:02}", days + 1, time / 3600, time / 60 % 60, time % 60)
+}
+
+/// The lines that connect [`push_server_files`] to the app's own files, for the developer to add.
+fn push_server_lines(project: &Project) -> String {
+    let lines = [
+        ("src/models/mod.rs", "", "mod device;\npub use device::Device;"),
+        ("src/http/handlers/mod.rs", "", "pub mod devices;"),
+        ("src/listeners/mod.rs", "", "mod forget_gone_device;"),
+        ("src/routes/web.rs", "", "use crate::http::handlers::devices;"),
+        ("src/routes/web.rs", ", with the routes that need a login", "route.post(\"/devices\", devices::store);"),
+        (
+            "src/models/user.rs",
+            "",
+            "use lairport::push::{self, Push};\nuse laravel::model::HasMany;\nuse laravel::notification::Receives;\n\nuse crate::models::Device;",
+        ),
+        ("src/models/user.rs", ", as the last field of User", "#[has_many]\npub devices: HasMany<Device>,"),
+        (
+            "src/models/user.rs",
+            ", below User",
+            r#"impl Receives<Push> for User {
+    fn route(&self) -> Option<Vec<push::Device>> {
+        let devices = self.devices.iter().filter_map(|device| {
+            Some(push::Device::new(&device.token, device.platform.parse().ok()?))
+        });
+        Some(devices.collect())
+    }
+}"#,
+        ),
+    ];
+    let mut text = "Add these lines to your own files:\n".to_owned();
+    for (path, place, code) in lines {
+        text.push_str(&format!("\n    // {}{place}\n", project.server_path(path)));
+        for line in code.lines() {
+            text.push_str(if line.is_empty() { "" } else { "    " });
+            text.push_str(line);
+            text.push('\n');
+        }
+    }
+    text.push_str(
+        "\nThen run `laravel migrate`, and call `native.push.registerWith('/devices')` in your pages after login. Load a user's phones before you send to them, with `user.load(User::devices).await?`. When a user logs out, delete the phone's token, with `Device::query().filter(Device::token.eq(&token)).delete().await?`, so their notifications stop there.",
+    );
+    text
+}
+
 /// `[plugins] key = true`, and the `[permissions]` entries the plugin needs that are missing.
 /// Returns the changes made.
 fn add_plugin(document: &mut DocumentMut, key: &str, permissions: Vec<(&str, Item)>) -> Vec<String> {
@@ -705,6 +848,18 @@ mod tests {
         let automatic = |key: &str| key == "deep-link" || lairport_config::ALWAYS_ON.contains(&key);
         for plugin in lairport_config::PLUGINS.iter().filter(|plugin| !automatic(plugin.key)) {
             assert!(Feature::from_str(plugin.key, false).is_ok(), "`lairport install {}` is missing", plugin.key);
+        }
+    }
+
+    #[test]
+    fn a_migration_is_named_after_its_time_in_utc() {
+        for (seconds, name) in [
+            (0, "1970_01_01_000000"),
+            (951_827_696, "2000_02_29_123456"),
+            (1_735_689_599, "2024_12_31_235959"),
+            (1_772_323_200, "2026_03_01_000000"),
+        ] {
+            assert_eq!(migration_time(seconds), name);
         }
     }
 

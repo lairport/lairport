@@ -6206,6 +6206,103 @@ route.get("/settings/password", passwords::edit);
 }
 
 #[test]
+fn install_push_writes_the_server_files() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let read = |path: &str| std::fs::read_to_string(root.join(path)).unwrap();
+    let push = || {
+        let mut command = cli(root);
+        command.args(["install", "push-notifications"]);
+        command
+    };
+    let migrations = || -> Vec<String> {
+        let Ok(files) = std::fs::read_dir(root.join("database/migrations")) else { return Vec::new() };
+        files.map(|file| file.unwrap().file_name().into_string().unwrap()).collect()
+    };
+    let written = ["src/models/device.rs", "src/http/handlers/devices.rs", "src/listeners/forget_gone_device.rs"];
+
+    // A dry run names the files, and writes none.
+    let mut plan = push().arg("--dry-run").assert().success();
+    for file in written {
+        plan = plan.stderr(predicate::str::contains(format!("create {file}")));
+        assert!(!root.join(file).exists(), "{file}");
+    }
+    plan.stderr(predicate::str::contains("_create_devices_table.rs"));
+    assert!(migrations().is_empty());
+
+    // The files the app lacks, and the lines for the files it has, which stay as they are.
+    std::fs::create_dir_all(root.join("src/models")).unwrap();
+    let user = "#[model]\npub struct User {\n    pub id: i64,\n    pub name: String,\n}\n";
+    std::fs::write(root.join("src/models/user.rs"), user).unwrap();
+    std::fs::write(root.join("src/models/mod.rs"), "mod user;\n").unwrap();
+    push()
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("mod device;"))
+        .stderr(predicate::str::contains("pub mod devices;"))
+        .stderr(predicate::str::contains("mod forget_gone_device;"))
+        .stderr(predicate::str::contains("route.post(\"/devices\", devices::store);"))
+        .stderr(predicate::str::contains("push::Device::new(&device.token, device.platform.parse().ok()?)"))
+        .stderr(predicate::str::contains("user.load(User::devices).await?"))
+        .stderr(predicate::str::contains("When a user logs out, delete the phone's token"));
+    let [migration] = &migrations()[..] else { panic!("{:?}", migrations()) };
+    let time = migration.strip_suffix("_create_devices_table.rs").unwrap();
+    assert!(time.len() == 17 && time.starts_with("20"), "{migration}");
+    assert!(read(&format!("database/migrations/{migration}")).contains("table.foreign_id(\"user_id\")"));
+    assert!(read(written[0]).contains("pub user_id: i64,"));
+    assert!(read(written[1]).contains("one_of([\"android\", \"ios\"])"));
+    assert!(read(written[2]).contains("Event<DeviceGone>"));
+    assert_eq!(read("src/models/user.rs"), user);
+    assert_eq!(read("src/models/mod.rs"), "mod user;\n");
+
+    // A second run changes nothing, whatever the developer made of the files.
+    std::fs::write(root.join(written[1]), "// Ours\n").unwrap();
+    push().assert().success().stderr(predicate::str::contains("already has push-notifications"));
+    assert_eq!(read(written[1]), "// Ours\n");
+    assert_eq!(migrations(), std::slice::from_ref(migration));
+
+    // The files follow the type of `User.id`, and the app's laravel-rust.
+    let cargo = read("Cargo.toml");
+    std::fs::write(root.join("Cargo.toml"), cargo.replace("version = \"0.5\"", "version = \"0.3\"")).unwrap();
+    for (id, model, column) in [
+        ("u64", "pub id: u64,\n    pub user_id: u64,", "foreign_id"),
+        ("laravel::str::Uuid", "pub id: i64,\n    pub user_id: Uuid,", "foreign_uuid"),
+    ] {
+        std::fs::write(root.join("src/models/user.rs"), user.replace("i64", id)).unwrap();
+        for file in written {
+            std::fs::remove_file(root.join(file)).unwrap();
+        }
+        std::fs::remove_dir_all(root.join("database/migrations")).unwrap();
+        push().assert().success();
+        assert!(read(written[0]).contains(model), "{}", read(written[0]));
+        assert!(read(written[1]).contains("one_of(\"android\", \"ios\")"), "{}", read(written[1]));
+        let table = read(&format!("database/migrations/{}", migrations()[0]));
+        assert!(table.contains(&format!("table.{column}(\"user_id\")")), "{table}");
+    }
+}
+
+#[test]
+fn install_push_skips_the_server_files_without_a_database() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let cargo = std::fs::read_to_string(root.join("Cargo.toml")).unwrap();
+    std::fs::write(root.join("Cargo.toml"), cargo.replace("\"database-postgres\"", "\"redis\"")).unwrap();
+    cli(root)
+        .args(["install", "push-notifications", "--dry-run"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("skip the server files for push: this app has no database feature"));
+    cli(root)
+        .args(["install", "push-notifications"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("this app has no database feature"));
+    assert!(!root.join("src/models").exists() && !root.join("database").exists());
+}
+
+#[test]
 fn init_with_adds_features_and_suggests_the_tab_bar_otherwise() {
     let app = laravel_app();
     let root = app.path();
