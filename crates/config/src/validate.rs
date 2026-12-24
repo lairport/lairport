@@ -873,7 +873,8 @@ fn validate_custom_plugin(name: &str, plugin: &CustomPlugin, dropped: &[KeyPath]
 }
 
 /// The problem with a custom plugin that Lairport already has: a second copy would replace the
-/// first, without its guard, or stop the app from building.
+/// first, without its guard, or stop the app from building. An entry can't have the key of one
+/// either, because pages ask for both by that name.
 fn built_in(name: &str, plugin: &CustomPlugin, entry: &KeyPath) -> Option<Issue> {
     let package = plugin.package(name);
     let same_crate = |crate_name: &str| package.as_ref().is_some_and(|own| own.replace('_', "-") == crate_name);
@@ -891,6 +892,13 @@ fn built_in(name: &str, plugin: &CustomPlugin, entry: &KeyPath) -> Option<Issue>
             format!("to only add permissions, give the entry another name, such as `[plugins.custom.{name}-extras]`")
         } else if ALWAYS_ON.contains(&known.key) {
             "remove this entry; every app has the plugin".into()
+        } else if !same(known.crate_name) {
+            // Lairport's own has another name in Tauri, so the app can have both.
+            let own = package.as_ref().map(|own| format!(", with `crate = \"{own}\"`")).unwrap_or_default();
+            format!(
+                "set `{name} = true` under [plugins] for Lairport's plugin, or rename this entry, such as to \
+                 `[plugins.custom.my-{name}]`{own}"
+            )
         } else {
             format!("set `{} = true` under [plugins]", known.key)
         };

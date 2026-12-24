@@ -1930,7 +1930,9 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
                 coverPage(webview)
                 let page = try? JSONSerialization.jsonObject(with: saved) as? [String: Any]
                 let auth = (page?["props"] as? [String: Any])?["auth"] as? [String: Any]
-                savedUser = (auth?["user"] as? [String: Any])?["id"]
+                let user = auth?["user"]
+                let id = (user as? [String: Any])?["id"]
+                savedUser = user is NSNull ? user : id is NSNull ? nil : id
             } else {
                 hideScreen()
             }
@@ -2173,9 +2175,10 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
 
     // A saved screen on the offline page has no server to send its form to. With the `offline` plugin,
     // the page keeps the form on the phone, but not its files, and `formQueued` says if it did.
+    // `@lairport/core` sends it only for its owner, so a page that doesn't share `auth.user` keeps none.
     private func queueForm(_ url: String, _ data: String, _ files: String) {
-        guard files == "[]" else { return showQueued(false) }
-        let quoted = String(data: try! JSONSerialization.data(withJSONObject: [url, savedUser ?? NSNull()] as [Any]), encoding: .utf8)!
+        guard files == "[]", let user = savedUser else { return showQueued(false) }
+        let quoted = String(data: try! JSONSerialization.data(withJSONObject: [url, user] as [Any]), encoding: .utf8)!
         webview?.evaluateJavaScript(
             "!!window.__lairportQueue && window.__lairportQueue(\(quoted)[0], \(data), \(quoted)[1])"
         ) { [weak self] taken, _ in
@@ -4153,7 +4156,9 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
             if (saved != null && screens.show(frame, saved, true, true, night(activity.resources.configuration), screenActions)) {
                 coverPage(webView)
                 val auth = org.json.JSONObject(saved).optJSONObject("props")?.optJSONObject("auth")
-                savedUser = auth?.optJSONObject("user")?.opt("id")
+                val user = auth?.opt("user")
+                val nobody = org.json.JSONObject.NULL
+                savedUser = if (user === nobody) user else (user as? org.json.JSONObject)?.opt("id")?.takeIf { it !== nobody }
             } else {
                 hideScreen()
             }
@@ -4359,8 +4364,9 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
 
     // A saved screen on the offline page has no server to send its form to. With the `offline` plugin,
     // the page keeps the form on the phone, but not its files, and `formQueued` says if it did.
+    // `@lairport/core` sends it only for its owner, so a page that doesn't share `auth.user` keeps none.
     private fun queueForm(webView: WebView, url: String, data: String, files: String) {
-        if (files != "[]") return showQueued(false)
+        if (files != "[]" || savedUser == null) return showQueued(false)
         val quoted = org.json.JSONArray(listOf(url, savedUser))
         webView.evaluateJavascript(
             "!!window.__lairportQueue && window.__lairportQueue($quoted[0], $data, $quoted[1])"
@@ -5325,7 +5331,7 @@ impl Config {
         }
         // Not an empty table: a plugin without settings refuses one, and the app stops at launch.
         for (name, plugin) in self.custom_plugins().filter(|(_, plugin)| !plugin.config.is_empty()) {
-            config["plugins"][name] = json!(plugin.config);
+            config["plugins"][plugin.tauri_name(name)] = json!(plugin.config);
         }
         if self.plugins.cli {
             config["plugins"]["cli"] = self.cli_settings();
@@ -7169,7 +7175,9 @@ fn page_for(_config: &tauri::Config, _link: &tauri::Url) -> Option<tauri::Url> {
 /// The deep link routing in `src/plugins.rs`, when the `deep-link` plugin is installed.
 const DEEP_LINKS_RS: &str = r#"
 /// `deep_links.schemes` and `deep_links.hosts`: the only links that open a page of the app.
+#[rustfmt::skip]
 const SCHEMES: &[&str] = &[SCHEMES_PLACEHOLDER];
+#[rustfmt::skip]
 const LINK_HOSTS: &[&str] = &[LINK_HOSTS_PLACEHOLDER];
 
 /// Opens deep links, such as `acme://receipts/42` or an app link to `https://acme.com/receipts/42`,
@@ -7726,6 +7734,7 @@ const GUARDS: &str = include_str!("guards.rs");
 
 const NETWORK_HOSTS_RS: &str = r#"
     /// `network.hosts`: the servers that pages reach besides their own.
+    #[rustfmt::skip]
     const NETWORK_HOSTS: &[&str] = &[HOSTS];
 "#;
 
@@ -8223,6 +8232,7 @@ tauri::ios_plugin_binding!(init_plugin_lairport);
 
 /// The hosts whose pages open inside the app: `server.url`'s, `server.next_url`'s, and
 /// `server.allowed_hosts`.
+#[rustfmt::skip]
 const HOSTS: &[&str] = &[HOSTS_PLACEHOLDER];
 
 /// The app picks its server on the phone: every server's pages stay in the app. Only those of a
@@ -8230,6 +8240,7 @@ const HOSTS: &[&str] = &[HOSTS_PLACEHOLDER];
 const PREVIEW: bool = PREVIEW_PLACEHOLDER;
 
 /// The addresses whose pages may call native code, and so learn what the app has.
+#[rustfmt::skip]
 const ORIGINS: &[&str] = &[ORIGINS_PLACEHOLDER];
 
 /// A debug build, and an app that picks its server, may open pages from any address.

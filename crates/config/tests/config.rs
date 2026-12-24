@@ -2376,6 +2376,21 @@ fn custom_plugin_settings_sit_beside_deep_links() {
     assert_eq!(plugins["tray"]["icon"], "tray.png");
 }
 
+/// An entry can't be named `camera`, but the community plugin of that name reads its settings there.
+#[test]
+fn a_community_plugin_works_beside_lairports_own() {
+    for crate_name in ["tauri-plugin-camera", "tauri_plugin_camera"] {
+        let source = format!(
+            "{MINIMAL}\n[plugins]\ncamera = true\n\n[plugins.custom.my-camera]\ncrate = \"{crate_name}\"\n\
+             version = \"=0.1.4\"\npermissions = [\"camera:default\"]\nconfig = {{ quality = 80 }}\n"
+        );
+        let config = Config::parse(&source, "lairport.toml").unwrap();
+        assert_eq!(config.tauri_config()["plugins"], json!({ "camera": { "quality": 80 } }));
+        let plugins = config.plugins_rs();
+        assert!(plugins.contains("tauri_plugin_camera::init()") && plugins.contains("lairport_camera::init()"));
+    }
+}
+
 #[test]
 fn custom_plugin_mistakes_say_how_to_fix_them() {
     let problem = |name: &str, keys: &str| {
@@ -2434,6 +2449,27 @@ fn custom_plugin_mistakes_say_how_to_fix_them() {
             "version = \"2\"\ncrate = \"tauri_plugin_haptics\"",
             "tauri_plugin_haptics",
             "set `haptics = true` under [plugins]",
+        ),
+        // Lairport's own has another name in Tauri, so the app can have both.
+        (
+            "camera",
+            "version = \"2\"",
+            "camera",
+            "set `camera = true` under [plugins] for Lairport's plugin, or rename this entry, such as to \
+             `[plugins.custom.my-camera]`, with `crate = \"tauri-plugin-camera\"`",
+        ),
+        (
+            "camera",
+            "init = \"mine::init()\"",
+            "camera",
+            "set `camera = true` under [plugins] for Lairport's plugin, or rename this entry, such as to \
+             `[plugins.custom.my-camera]`",
+        ),
+        (
+            "mine",
+            "version = \"2\"\ncrate = \"lairport-camera\"",
+            "lairport-camera",
+            "set `camera = true` under [plugins]",
         ),
         ("upload", "version = \"2\"", "tauri-plugin-upload", "set `transfer = true` under [plugins]"),
         ("os", "version = \"2\"", "os", "remove this entry; every app has the plugin"),
@@ -4084,7 +4120,17 @@ fn generated_rust_is_already_formatted() {
     let guarded = format!("{MINIMAL}\n[plugins]\nstore = true\ntransfer = true\n");
     let custom = format!("{MINIMAL}\n{CUSTOM}");
     let picks_server = format!("{MINIMAL}preview = true\n");
-    let apps = [FULL.to_owned() + "\n[header]\n", MINIMAL.to_owned(), guarded, custom, every_plugin(), picks_server];
+    // Lists that pass either width, which rustfmt breaks into lines.
+    let names = |end: &str| (1..9).map(|n| format!("\"service{n}{end}\"")).collect::<Vec<_>>().join(", ");
+    let hosts = names(".a-long-company-name.com");
+    let long = format!(
+        "{MINIMAL}next_url = \"https://{0}.com\"\nallowed_hosts = [{hosts}]\n\n[plugins]\nhttp = true\n\n\
+         [network]\nhosts = [{hosts}]\n\n[deep_links]\nhosts = [{hosts}]\nschemes = [{1}]\n",
+        "a-long-company-name".repeat(3),
+        names("-a-long-company-name"),
+    );
+    let full = FULL.to_owned() + "\n[header]\n";
+    let apps = [full, MINIMAL.to_owned(), guarded, custom, every_plugin(), picks_server, long];
     for app in apps {
         let config = Config::parse(&app, "lairport.toml").unwrap();
         let files = config.generated_files(&["greet".to_owned()]);
@@ -6134,21 +6180,23 @@ fn a_saved_screens_form_waits_on_the_phone_with_the_offline_plugin() {
 
     let android = with.android_plugin();
     let show = between(&android, "    private fun showScreen(", "\n    }\n");
-    assert!(show.contains(r#"savedUser = auth?.optJSONObject("user")?.opt("id")"#), "{show}");
+    // A page that doesn't say who is signed in gives no owner, unlike a guest's.
+    assert!(show.contains("savedUser = if (user === nobody) user else (user as? org.json.JSONObject)"), "{show}");
     let form = between(&android, "    private fun sendForm(", "\n    }\n");
     assert!(form.contains("if (offlinePage(webView) != null) return queueForm(webView, url, data, files)"), "{form}");
     let queue = between(&android, "    private fun queueForm(", "\n    }\n");
-    assert!(queue.contains(r#"if (files != "[]") return showQueued(false)"#), "{queue}");
+    assert!(queue.contains(r#"if (files != "[]" || savedUser == null) return showQueued(false)"#), "{queue}");
     assert!(queue.contains("window.__lairportQueue($quoted[0], $data, $quoted[1])"), "{queue}");
     assert!(queue.contains(r#"if (taken != "true") showQueued(false)"#), "{queue}");
 
     let ios = with.ios_plugin();
     let show = between(&ios, "    private func showScreen() {", "\n    }\n");
-    assert!(show.contains(r#"savedUser = (auth?["user"] as? [String: Any])?["id"]"#), "{show}");
+    assert!(show.contains("savedUser = user is NSNull ? user : id is NSNull ? nil : id"), "{show}");
     let form = between(&ios, "        post: { [weak self]", "\n        },\n");
     assert!(form.contains("if self.offlinePage() != nil { return self.queueForm(url, data, files) }"), "{form}");
     let queue = between(&ios, "    private func queueForm(", "\n    }\n");
-    assert!(queue.contains(r#"guard files == "[]" else { return showQueued(false) }"#), "{queue}");
+    let refuses = r#"guard files == "[]", let user = savedUser else { return showQueued(false) }"#;
+    assert!(queue.contains(refuses), "{queue}");
     assert!(queue.contains(r"window.__lairportQueue(\(quoted)[0], \(data), \(quoted)[1])"), "{queue}");
     assert!(queue.contains("if taken as? Bool != true { self?.showQueued(false) }"), "{queue}");
 }

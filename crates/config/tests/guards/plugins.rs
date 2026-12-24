@@ -155,6 +155,7 @@ pub mod guards {
     type Answer = Result<(), String>;
 
     /// `network.hosts`: the servers that pages reach besides their own.
+    #[rustfmt::skip]
     const NETWORK_HOSTS: &[&str] = &["api.acme.com"];
 
     pub fn fs<R: Runtime>(

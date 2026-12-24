@@ -896,6 +896,14 @@ impl CustomPlugin {
         init.or_else(|| Some(format!("{}::init()", self.package(name)?.replace('-', "_"))))
     }
 
+    /// The name whose settings the plugin reads: the entry's own, except when Lairport's plugin has
+    /// it as its key, so that no entry can. Then the crate says it, such as `tauri-plugin-camera`.
+    pub(crate) fn tauri_name<'a>(&self, name: &'a str) -> &'a str {
+        let own = self.crate_name.as_ref().map(|own| own.replace('_', "-"));
+        let own = own.as_deref().and_then(|own| own.strip_prefix("tauri-plugin-"));
+        PLUGINS.iter().find(|known| Some(known.key) == own).map_or(name, |known| known.key)
+    }
+
     fn has_source(&self) -> bool {
         self.version.is_some() || self.path.is_some() || self.git.is_some()
     }
