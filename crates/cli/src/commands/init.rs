@@ -168,6 +168,8 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
             (updated != text).then_some(updated)
         }
     };
+    // `sync` reads them after the first write.
+    sync::translations(&project)?;
     let (app_path, inertia_path) = (project.server_path(APP_PATH), project.server_path(INERTIA_PATH));
     if starter_kit.is_some() && !features.contains(&Feature::Tabs) {
         features.insert(0, Feature::Tabs);
@@ -323,6 +325,7 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
         for file in config.generated_files(&[]) {
             steps.push(format!("generate {NATIVE_DIR}/{}", file.path));
         }
+        steps.push(format!("generate {NATIVE_DIR}/{}", sync::GIT_ATTRIBUTES));
         for feature in &features {
             steps.push(format!("install {}", feature.name()));
         }

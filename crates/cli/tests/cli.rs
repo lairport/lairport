@@ -278,7 +278,8 @@ fn init_dry_run_writes_nothing() {
         .success()
         .stderr(predicate::str::contains("create apps/native/Cargo.toml"))
         .stderr(predicate::str::contains("update package.json: add @lairport/core and @tauri-apps/cli"))
-        .stderr(predicate::str::contains("generate apps/native/tauri.conf.json"));
+        .stderr(predicate::str::contains("generate apps/native/tauri.conf.json"))
+        .stderr(predicate::str::contains("generate apps/native/.gitattributes"));
     assert!(!app.path().join("lairport.toml").exists());
 }
 
@@ -807,6 +808,128 @@ fn generated_files_checked_out_with_crlf_line_endings_are_up_to_date() {
     }
 
     cli(root).args(["sync", "--check"]).assert().success();
+}
+
+#[test]
+fn sync_tells_pages_which_commands_the_app_has() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let toml = root.join("lairport.toml");
+    let text = std::fs::read_to_string(&toml).unwrap();
+    std::fs::write(&toml, text.replacen("[server]\n", "[server]\nblocked_commands = [\"wipe\"]\n", 1)).unwrap();
+    let lib = root.join("apps/native/src/lib.rs");
+    let text = std::fs::read_to_string(&lib).unwrap();
+    let handler =
+        "        .invoke_handler(tauri::generate_handler![greet, #[cfg(desktop)] open_window, wipe])\n        .run(";
+    std::fs::write(&lib, text.replacen("        .run(", handler, 1)).unwrap();
+    cli(root).args(["sync", "--check"]).assert().code(1).stderr(predicate::str::contains("src/plugins.rs"));
+    cli(root).arg("sync").assert().success();
+
+    let plugins = std::fs::read_to_string(root.join("apps/native/src/plugins.rs")).unwrap();
+    let (_, list) = plugins.split_once("const COMMANDS: &[&str] = &[").unwrap();
+    let (list, _) = list.split_once("];").unwrap();
+    let list: Vec<&str> = list.split_whitespace().collect();
+    assert_eq!(list, ["\"greet\",", "#[cfg(desktop)]", "\"open_window\","]);
+}
+
+#[test]
+fn sync_puts_the_apps_translations_in_the_native_text() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let swift = root.join("apps/native/ios/LairportPlugin.swift");
+    let spanish = root.join("lang/es.json");
+    std::fs::create_dir(root.join("lang")).unwrap();
+    // Plural forms, as Laravel has them, use `other`.
+    std::fs::write(
+        &spanish,
+        r#"{ "Close": "Cerrar", "Menu": { "one": "Un menú", "other": "Menús" }, "Your own text": "Tu texto" }"#,
+    )
+    .unwrap();
+    std::fs::write(root.join("lang/README.md"), "Not a language.\n").unwrap();
+    cli(root).args(["sync", "--check"]).assert().code(1).stderr(predicate::str::contains("ios/LairportPlugin.swift"));
+    cli(root).arg("sync").assert().success();
+    let text = std::fs::read_to_string(&swift).unwrap();
+    assert!(text.contains(r#""Close": "Cerrar""#) && text.contains(r#""Menu": "Menús""#), "{text}");
+    assert!(!text.contains("Tu texto"), "only the app's own words are bundled");
+    let info = std::fs::read_to_string(root.join("apps/native/Info.ios.plist")).unwrap();
+    assert!(info.contains("<string>es</string>") && !info.contains("README"), "{info}");
+    cli(root).args(["sync", "--check"]).assert().success();
+
+    // The copy of the offline page to edit has them too.
+    std::fs::write(&spanish, r#"{ "Try again": "Reintentar" }"#).unwrap();
+    cli(root).args(["install", "offline-page"]).assert().success();
+    let page = std::fs::read_to_string(root.join("resources/native/offline.html")).unwrap();
+    assert!(page.contains("Reintentar"), "{page}");
+}
+
+#[test]
+fn a_broken_translation_is_named_before_anything_is_written() {
+    let app = laravel_app();
+    let root = app.path();
+    std::fs::create_dir(root.join("lang")).unwrap();
+    let spanish = root.join("lang/es.json");
+    let broken = "{\n    \"Close\": \"Cerrar\",\n}\n";
+    let refuses = |args: &[&str], message: &str| {
+        let before = snapshot(root, &["."]);
+        cli(root)
+            .args(args)
+            .assert()
+            .code(1)
+            .stderr(predicate::str::contains("sync::invalid_translation"))
+            .stderr(predicate::str::contains(message));
+        assert!(snapshot(root, &["."]) == before, "{args:?} changed a file");
+    };
+    std::fs::write(&spanish, broken).unwrap();
+    refuses(&["init", "--yes", "--no-install"], "lang/es.json is not valid JSON");
+    std::fs::remove_file(&spanish).unwrap();
+    init(root);
+
+    std::fs::write(&spanish, broken).unwrap();
+    for args in [&["sync"][..], &["sync", "--check"], &["install", "store"], &["install", "store", "--dry-run"]] {
+        refuses(args, "line 3");
+    }
+    std::fs::write(&spanish, "[]").unwrap();
+    refuses(&["sync"], "lang/es.json is not a JSON object");
+}
+
+#[test]
+fn git_marks_the_files_that_sync_writes() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    git(root, &["init", "-q"]);
+    let toml = std::fs::read_to_string(root.join("lairport.toml")).unwrap();
+    let mut config = lairport_config::Config::parse(&toml, "lairport.toml").unwrap();
+    // The page where a development build picks its server.
+    config.server.connect = Some(Vec::new());
+    let mut files: Vec<String> = config.generated_files(&[]).into_iter().map(|file| file.path).collect();
+    assert!(files.iter().any(|file| file == "connect/index.html"));
+    let generated = files.len();
+    files.extend(["Cargo.toml", "src/lib.rs", "src/main.rs"].map(str::to_owned));
+    let output = std::process::Command::new("git")
+        .args(["check-attr", "linguist-generated", "--"])
+        .args(&files)
+        .current_dir(root.join("apps/native"))
+        .output()
+        .unwrap();
+    let marks = String::from_utf8(output.stdout).unwrap();
+    let marks: Vec<&str> = marks.lines().collect();
+    assert_eq!(marks.len(), files.len());
+    for (at, (file, mark)) in files.iter().zip(marks).enumerate() {
+        let value = if at < generated { "set" } else { "unspecified" };
+        assert_eq!(mark, format!("{file}: linguist-generated: {value}"));
+    }
+
+    // An older app gets the file, and one of your own stays.
+    let attributes = root.join("apps/native/.gitattributes");
+    std::fs::remove_file(&attributes).unwrap();
+    cli(root).args(["sync", "--check"]).assert().code(1).stderr(predicate::str::contains("apps/native/.gitattributes"));
+    std::fs::write(&attributes, "*.swift text\n").unwrap();
+    cli(root).args(["sync", "--check"]).assert().success();
+    cli(root).arg("sync").assert().success();
+    assert_eq!(std::fs::read_to_string(&attributes).unwrap(), "*.swift text\n");
 }
 
 #[test]

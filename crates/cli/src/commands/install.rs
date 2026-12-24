@@ -234,7 +234,9 @@ fn read(project: &Project, features: &[Feature]) -> Result<(DocumentMut, Config)
     {
         document.entry("updater").or_insert(Item::Table(Table::new()))["public_key"] = value(NEW_PUBLIC_KEY);
     }
-    let config = Config::parse(&document.to_string(), project.config_file())?;
+    let mut config = Config::parse(&document.to_string(), project.config_file())?;
+    // For the offline page to edit, and so a broken file stops before the first write.
+    config.translations = sync::translations(project)?;
     Ok((document, config))
 }
 
