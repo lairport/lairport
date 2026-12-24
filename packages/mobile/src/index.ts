@@ -1379,7 +1379,8 @@ const USE_FILE_INPUT = 'On a phone and in a browser, use `<input type="file">`, 
  * Cancel the app's `lang` files can translate. On iOS the plugin's may also never show. The plugin
  * answers with the pressed button, `ok` for OK.
  *
- * Upstream: https://github.com/tauri-apps/plugins-workspace/issues/3237, for iOS.
+ * Upstream: https://github.com/tauri-apps/plugins-workspace/issues/3237, for iOS. Remove when the
+ * dialog plugin answers without a view controller.
  */
 async function showDialog(message: string, options: ConfirmOptions, buttons: unknown, ok: string): Promise<boolean> {
     const { title, kind, okLabel, cancelLabel } = options;
@@ -5519,8 +5520,12 @@ const files = {
      *
      * ```ts
      * const { path, name } = await native.files.download(signedUrl);
-     * const report = native.isDesktop() ? await native.files.move(path, name, { overwrite: true }) : path;
-     * const text = await native.files.readText(report);
+     *
+     * // `path` is null in a browser.
+     * if (path) {
+     *     const report = native.isDesktop() ? await native.files.move(path, name, { overwrite: true }) : path;
+     *     const text = await native.files.readText(report);
+     * }
      * ```
      */
     async download(url: string, options: DownloadOptions = {}): Promise<DownloadedFile> {
