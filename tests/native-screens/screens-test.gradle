@@ -1,0 +1,13 @@
+// What ScreensTest.kt needs to draw screens without a device. test-android passes it to Gradle with
+// --init-script, so the app's own Gradle files stay as Lairport wrote them.
+allprojects {
+    plugins.withId('com.android.application') {
+        android.testOptions.unitTests.includeAndroidResources = true
+        dependencies {
+            testImplementation 'org.robolectric:robolectric:4.18.1'
+            // The version is that of the app's Compose.
+            testImplementation 'androidx.compose.ui:ui-test-junit4'
+            debugImplementation 'androidx.compose.ui:ui-test-manifest'
+        }
+    }
+}

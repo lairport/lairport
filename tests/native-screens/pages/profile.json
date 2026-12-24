@@ -1,0 +1,38 @@
+{
+    "component": "settings/Profile",
+    "props": {
+        "errors": {},
+        "native": {
+            "is_app": false,
+            "platform": null,
+            "version": null,
+            "chrome": null,
+            "lairport_version": null
+        },
+        "name": "Laravel",
+        "auth": {
+            "user": {
+                "id": 1,
+                "name": "Ada Lovelace",
+                "email": "ada@example.com",
+                "email_verified_at": "2026-12-24T20:26:21.978989Z",
+                "created_at": "2026-12-24T20:26:21.87808Z",
+                "updated_at": "2026-12-24T20:26:23.64266Z"
+            }
+        },
+        "status": null,
+        "head": [
+            "<title data-inertia=\"title\">Laravel</title>"
+        ]
+    },
+    "url": "/settings/profile",
+    "version": "9b0312657ef5c98a",
+    "sharedProps": [
+        "errors",
+        "native",
+        "name",
+        "auth",
+        "status",
+        "head"
+    ]
+}
