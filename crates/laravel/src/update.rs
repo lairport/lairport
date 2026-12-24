@@ -58,7 +58,8 @@ a.button {
 /// ```
 ///
 /// A browser passes. So does every version of the app when the key is not set, or when the server
-/// can't use `lairport.toml`. An app whose version can't be read counts as old. An old app gets:
+/// can't use `lairport.toml` or [`NativeServiceProvider`](crate::NativeServiceProvider) is not
+/// registered. An app whose version can't be read counts as old. An old app gets:
 ///
 /// | Request | Response |
 /// | --- | --- |
@@ -80,6 +81,18 @@ a.button {
 /// links to Google Play with `app.id`, and to the App Store with `ios.app_store_id`. An app that is
 /// new enough also gets a link back to `server.start_path`.
 ///
+/// # Lairport Preview
+///
+/// An app with `server.preview`, such as Lairport Preview, sends its own version, not your app's. So
+/// your server refuses it when that version is below your `minimum_version`, and updating it doesn't
+/// help. To open your pages in it while you develop, turn the check off in a profile, and set
+/// `LAIRPORT_PROFILE=development` in your local `.env`:
+///
+/// ```toml
+/// [profiles.development]
+/// app.minimum_version = "0.0.0"
+/// ```
+///
 /// # The desktop app
 ///
 /// The page has no download link for the desktop app, because Lairport doesn't know where you offer
@@ -92,7 +105,7 @@ a.button {
 pub async fn minimum_version(request: Request, next: Next) -> Response {
     let native = Native::from(&request);
     let settings = laravel::config();
-    let config = settings.section::<Manifest>().config();
+    let config = settings.get::<Manifest>().and_then(Manifest::config);
     let Some(config) = config.filter(|config| too_old(&native, config)) else {
         return next.run(request).await;
     };

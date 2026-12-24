@@ -79,9 +79,10 @@ pub struct Native {
 
 /// The chrome the installed app draws natively. `Native::from(request)` answers for the page at the
 /// request's path: the app reports what it was built with, and the `[[rules]]` and `[[tabs]]` in your
-/// server's `lairport.toml` say what that page shows. An app whose tabs differ from that file can
-/// draw something else. A page that opens in a sheet counts as having all that the app has, because
-/// the sheet has its own bar and covers the page's.
+/// server's `lairport.toml` say what that page shows. Whether there is a header at all comes from the
+/// app alone, but an app whose tabs differ from that file can draw something else. A page that opens
+/// in a sheet counts as having all that the app has, because the sheet has its own bar and covers the
+/// page's.
 ///
 /// [`Native::from_user_agent`] knows no page, so there it is what the app has on any page.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
@@ -145,7 +146,10 @@ impl From<&Request> for Native {
     fn from(request: &Request) -> Self {
         let mut native = marker(request);
         if let Some(chrome) = &mut native.chrome {
-            chrome.keep_what_the_page_has(request.path(), native.version.as_deref());
+            // Apps from before 0.14 ask for the rules without their version, so they never get a rule
+            // that has a `minimum_version`.
+            let rules_version = native.lairport_version.as_ref().and(native.version.as_deref());
+            chrome.keep_what_the_page_has(request.path(), rules_version);
         }
         native
     }
@@ -163,7 +167,7 @@ impl Chrome {
             return;
         }
         let settings = laravel::config();
-        let Some(config) = settings.get::<Manifest>().and_then(Manifest::config) else { return };
+        let Some(config) = settings.get::<Manifest>().and_then(Manifest::pages) else { return };
         // The phones match a page by its decoded path.
         let page = config.page_chrome(&percent_decode_str(path).decode_utf8_lossy(), app_version);
         self.header &= page.header;

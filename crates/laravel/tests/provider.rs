@@ -389,6 +389,26 @@ async fn a_rule_for_a_newer_app_leaves_an_older_apps_chrome() {
 }
 
 #[tokio::test]
+async fn an_app_from_before_0_14_never_has_a_rule_with_a_minimum_version() {
+    let app = pages(folder("rule-before-0-14", &[ACME, CHROME].concat()));
+    let old = "Mozilla/5.0 (Linux; Android 15) Lairport/2.0.0 (android; header; tabs)";
+    let chrome = page_chrome(&app, "/dashboard", old).await;
+    assert_eq!(chrome, json!({ "header": true, "tabs": true, "actions": false }));
+    assert_eq!(page_chrome(&app, "/chat", old).await["header"], false, "it gets the other rules");
+}
+
+#[tokio::test]
+async fn the_installed_app_keeps_its_header_when_the_file_has_none() {
+    let app = pages(folder("no-header", &[ACME, &CHROME.replace("[header]\n", "")].concat()));
+    let all = json!({ "header": true, "tabs": true, "actions": true });
+    assert_eq!(page_chrome(&app, "/dashboard", FULL).await, all);
+    let only_tabs = json!({ "header": false, "tabs": true, "actions": false });
+    assert_eq!(page_chrome(&app, "/chat", FULL).await, only_tabs, "a rule still hides it");
+    let tabs = "Mozilla/5.0 (iPhone) Lairport/1.2.0 (ios; tabs; lairport/0.14.0)";
+    assert_eq!(page_chrome(&app, "/dashboard", tabs).await, only_tabs);
+}
+
+#[tokio::test]
 async fn without_a_file_the_marker_decides_the_chrome() {
     let app = pages(empty_folder("no-file-chrome"));
     let all = json!({ "header": true, "tabs": true, "actions": true });

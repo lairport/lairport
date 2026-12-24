@@ -112,6 +112,42 @@ async fn every_version_passes_when_production_cannot_read_the_file() {
 }
 
 #[tokio::test]
+async fn everyone_passes_without_the_provider() {
+    let app = Application::configure()
+        .for_testing(folder("no-provider", MANIFEST))
+        .with_routing(|routing, _| {
+            routing.routes(|route| {
+                route.get("/receipts", async || "Receipts").middleware(lairport::minimum_version);
+            });
+        })
+        .create();
+    for user_agent in [&version("1.9.0", "android"), BROWSER] {
+        from(app.get("/receipts"), user_agent).await.assert_ok().assert_see("Receipts");
+    }
+}
+
+#[tokio::test]
+async fn a_profile_can_turn_the_minimum_off() {
+    let profile = "\n[profiles.development]\napp.minimum_version = \"0.0.0\"\n";
+    let folder = folder("profile", &[MANIFEST, profile].concat());
+    for (envs, status) in [(vec![], 426), (vec![("LAIRPORT_PROFILE", "development")], 200)] {
+        let app = Application::configure()
+            .for_testing(folder.clone())
+            .with_envs(envs)
+            .with_providers(|providers| {
+                providers.add(NativeServiceProvider);
+            })
+            .with_routing(|routing, _| {
+                routing.routes(|route| {
+                    route.get("/receipts", async || "Receipts").middleware(lairport::minimum_version);
+                });
+            })
+            .create();
+        from(app.get("/receipts"), &version("1.0.0", "android")).await.assert_status(status);
+    }
+}
+
+#[tokio::test]
 async fn an_old_app_gets_the_update_page_in_place_of_a_page() {
     let app = app("page", MANIFEST);
     for request in [app.get("/receipts"), app.post("/receipts")] {

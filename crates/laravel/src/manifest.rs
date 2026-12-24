@@ -13,6 +13,8 @@ pub(crate) struct Manifest {
     base_path: PathBuf,
     /// `None` when there is no file, as before `lairport init`.
     file: Result<Option<Arc<lairport_config::Config>>, Unusable>,
+    /// The file as it is with `[header]`, for [`Self::pages`].
+    pages: Option<Arc<lairport_config::Config>>,
     /// What the server stepped over to read the file.
     issues: Vec<Issue>,
 }
@@ -37,11 +39,21 @@ impl Manifest {
             Ok((config, issues)) => (Ok(config), issues),
             Err(unusable) => (Err(unusable), Vec::new()),
         };
-        Self { base_path: base_path.to_owned(), file, issues }
+        let pages = file.as_ref().ok().and_then(Option::as_deref).map(|config| {
+            let header = Some(config.header.clone().unwrap_or_default());
+            Arc::new(lairport_config::Config { header, ..config.clone() })
+        });
+        Self { base_path: base_path.to_owned(), file, pages, issues }
     }
 
     pub(crate) fn config(&self) -> Option<&Arc<lairport_config::Config>> {
         self.file.as_ref().ok()?.as_ref()
+    }
+
+    /// What to ask for the chrome of a page. It always has `[header]`, so only a rule hides the
+    /// header: whether there is one was built into the installed app, which reports it itself.
+    pub(crate) fn pages(&self) -> Option<&lairport_config::Config> {
+        self.pages.as_deref()
     }
 
     /// Logs what is wrong with the file. A file the server can't use is an error, except in
