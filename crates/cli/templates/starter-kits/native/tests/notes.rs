@@ -71,8 +71,12 @@ async fn each_page_has_its_component(app: Application) -> laravel::Result<()> {
         (format!("/notes/{}", note.id), "notes/Show"),
         (format!("/notes/{}/edit", note.id), "notes/Form"),
     ] {
-        let response = app.get(&uri).acting_as(&user).await;
-        assert_eq!(response.assert_ok().assert_inertia().page().component, component);
+        app.get(&uri)
+            .acting_as(&user)
+            .await
+            .assert_ok()
+            .assert_inertia()
+            .component(component);
     }
     Ok(())
 }

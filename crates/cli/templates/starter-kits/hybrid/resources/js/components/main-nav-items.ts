@@ -1,0 +1,11 @@
+import { LayoutGrid } from 'lucide-react';
+import type { NavItem } from '@/types';
+
+/** The links in the sidebar. Add your own pages here. */
+export const mainNavItems: NavItem[] = [
+    {
+        title: 'Dashboard',
+        href: '/dashboard',
+        icon: LayoutGrid,
+    },
+];

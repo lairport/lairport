@@ -1,4 +1,4 @@
-import { usePage } from '@inertiajs/react';
+import { router, usePage } from '@inertiajs/react';
 import { useEffect, useRef } from 'react';
 import { toast } from '@ui-sdk/react/toast';
 
@@ -21,6 +21,8 @@ export function useStatusToast(): void {
         // In the app, a native screen that draws this page shows the message itself.
         if (page.props.status && document.documentElement.dataset.lairportScreen !== page.url) {
             toast.success(page.props.status);
+            // Loading more of a list, and Back, keep the page's props. They must not show it again.
+            router.replaceProp('status', null);
         }
     }, [page]);
 }
