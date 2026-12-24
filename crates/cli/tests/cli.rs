@@ -12316,6 +12316,281 @@ fn docs_outside_a_project_prints_the_online_url() {
     cli(empty.path()).arg("docs").assert().success().stdout(predicate::str::contains("https://docs.lairport.app"));
 }
 
+/// A lock file where the server and the native app share one workspace, with the versions of `serde`,
+/// which only the native app uses here, and `axum`, which only the server does.
+fn shared_lock(serde: &str, axum: &str) -> String {
+    let registry = "source = \"registry+https://github.com/rust-lang/crates.io-index\"\n";
+    format!(
+        "version = 4\n\n\
+         [[package]]\nname = \"acme-app\"\nversion = \"0.1.0\"\ndependencies = [\n \"axum\",\n]\n\n\
+         [[package]]\nname = \"axum\"\nversion = \"{axum}\"\n{registry}\n\
+         [[package]]\nname = \"native\"\nversion = \"0.1.0\"\ndependencies = [\n \"shared\",\n]\n\n\
+         [[package]]\nname = \"serde\"\nversion = \"{serde}\"\n{registry}\n\
+         [[package]]\nname = \"shared\"\nversion = \"0.1.0\"\ndependencies = [\n \"serde\",\n]\n"
+    )
+}
+
+/// An app released as `app-v1.2.0+42`, with three tabs and a lock file.
+fn released_app() -> TempDir {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let mut settings = std::fs::read_to_string(root.join("lairport.toml")).unwrap();
+    for (title, path) in [("Home", "/"), ("Receipts", "/receipts"), ("Settings", "/settings")] {
+        settings += &format!("\n[[tabs]]\ntitle = \"{title}\"\npath = \"{path}\"\nicon = \"home\"\n");
+    }
+    std::fs::write(root.join("lairport.toml"), settings).unwrap();
+    cli(root).arg("sync").assert().success();
+    std::fs::write(root.join("Cargo.lock"), shared_lock("1.0.1", "0.8.0")).unwrap();
+    std::fs::write(root.join(".gitignore"), "/target\n").unwrap();
+    git(root, &["init", "--quiet"]);
+    release(root, "app-v1.2.0+42");
+    app
+}
+
+/// Commits everything and tags it.
+fn release(root: &Path, tag: &str) {
+    git(root, &["add", "."]);
+    git(root, &["commit", "--quiet", "--message", tag]);
+    git(root, &["tag", tag]);
+}
+
+/// What `lairport diff --json` prints.
+fn diff_json(root: &Path, args: &[&str]) -> serde_json::Value {
+    let run = cli(root).args(["diff", "--json"]).args(args).assert().success();
+    serde_json::from_slice(&run.get_output().stdout).unwrap()
+}
+
+/// Changes a file of the app, which must have `old` once.
+fn replace_in(root: &Path, file: &str, old: &str, new: &str) {
+    let text = std::fs::read_to_string(root.join(file)).unwrap();
+    assert_eq!(text.matches(old).count(), 1, "{old} in {file}: {text}");
+    std::fs::write(root.join(file), text.replacen(old, new, 1)).unwrap();
+}
+
+fn append_to(root: &Path, file: &str, added: &str) {
+    let text = std::fs::read_to_string(root.join(file)).unwrap_or_default();
+    std::fs::create_dir_all(root.join(file).parent().unwrap()).unwrap();
+    std::fs::write(root.join(file), text + added).unwrap();
+}
+
+#[test]
+fn diff_calls_what_a_deploy_changes_web_only() {
+    let app = released_app();
+    let root = app.path();
+
+    append_to(root, "resources/js/pages/home.tsx", "export default () => null;\n");
+    append_to(root, "src/lib.rs", "// A route.\n");
+    append_to(root, "lairport.toml", "\n[[rules]]\npatterns = [\"/edit$\"]\npresentation = \"modal\"\n");
+    replace_in(root, "lairport.toml", "version = \"1.0.0\"", "version = \"1.3.0\"\nminimum_version = \"1.0.0\"");
+    cli(root).arg("sync").assert().success();
+    std::fs::write(root.join("Cargo.lock"), shared_lock("1.0.1", "0.9.0")).unwrap();
+
+    cli(root)
+        .arg("diff")
+        .env("GITHUB_ACTIONS", "true")
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("Comparing your app with app-v1.2.0+42..."))
+        .stderr(predicate::str::contains("Web only. Installed apps get these changes when you deploy."))
+        .stderr(predicate::str::contains("::warning::").not())
+        .stderr(predicate::str::contains("WARN").not());
+    let json = diff_json(root, &[]);
+    assert_eq!(json["against"], "app-v1.2.0+42");
+    assert_eq!(json["needs_release"], false);
+    assert_eq!(json["changes"], serde_json::json!([]));
+}
+
+#[test]
+fn diff_lists_each_change_that_needs_a_store_release() {
+    let app = released_app();
+    let root = app.path();
+    let changes = |args: &[&str]| {
+        let json = diff_json(root, args);
+        assert_eq!(json["needs_release"], true, "{json}");
+        json["changes"].clone()
+    };
+
+    replace_in(root, "lairport.toml", "[plugins]\n", "[plugins]\nshare = true\n");
+    cli(root).arg("sync").assert().success();
+    assert_eq!(
+        changes(&[]),
+        serde_json::json!(["plugins.share changed.", "apps/native/Cargo.toml changed."]),
+        "none of the other files that sync writes"
+    );
+    release(root, "app-v1.3.0+43");
+
+    append_to(root, "crates/shared/src/lib.rs", "// Money.\n");
+    append_to(root, "crates/shared/src/new.rs", "");
+    append_to(root, "resources/native/offline.html", "<p>Offline</p>\n");
+    append_to(root, "apps/native/gen/android/build.gradle.kts", "");
+    assert_eq!(
+        changes(&[]),
+        serde_json::json!([
+            "crates/shared/src/lib.rs changed.",
+            "crates/shared/src/new.rs changed.",
+            "resources/native/offline.html changed."
+        ])
+    );
+    release(root, "app-v1.4.0+44");
+
+    replace_in(root, "lairport.toml", "[server]\n", "[server]\nallowed_hosts = [\"auth.acme.com\"]\n");
+    replace_in(root, "lairport.toml", "path = \"/receipts\"", "path = \"/expenses\"");
+    let hosts = "server.allowed_hosts changed. Installed apps keep the old hosts until people update.";
+    let tab =
+        "The tab path /receipts is gone. Keep that route rendering the page, because installed apps still open it.";
+    assert_eq!(changes(&[]), serde_json::json!([hosts, "tabs changed.", tab]));
+    cli(root)
+        .arg("diff")
+        .env("GITHUB_ACTIONS", "true")
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("These changes need a store release:\n"))
+        .stderr(predicate::str::contains(format!(
+            "\n::warning::These changes need a store release: {hosts} tabs changed. {tab}\n"
+        )));
+    release(root, "app-v1.10.0+45");
+
+    std::fs::write(root.join("Cargo.lock"), shared_lock("1.0.2", "0.9.0")).unwrap();
+    assert_eq!(changes(&[]), serde_json::json!(["serde went from 1.0.1 to 1.0.2."]));
+    // An older release by name, and the newest by version: 1.10.0 is after 1.4.0.
+    assert_eq!(changes(&["app-v1.4.0+44"]).as_array().unwrap().len(), 4);
+    assert_eq!(diff_json(root, &[])["against"], "app-v1.10.0+45");
+}
+
+#[test]
+fn diff_does_not_count_the_native_apps_own_workspace() {
+    let app = released_app();
+    let root = app.path();
+
+    // What `sync` does once a paid plugin is on, and then Cargo, which drops the server's packages.
+    replace_in(root, "Cargo.toml", "members = [\"apps/native\", ", "exclude = [\"apps/native\"]\nmembers = [");
+    append_to(root, "apps/native/Cargo.toml", "\n[profile.release]\nlto = true\n\n[workspace]\n");
+    append_to(root, "apps/native/.cargo/config.toml", "[build]\ntarget-dir = \"../../target\"\n");
+    std::fs::write(root.join("apps/native/Cargo.lock"), shared_lock("1.0.1", "0.8.0")).unwrap();
+    std::fs::write(root.join("Cargo.lock"), "version = 4\n").unwrap();
+    assert_eq!(diff_json(root, &[])["changes"], serde_json::json!([]));
+
+    std::fs::write(root.join("apps/native/Cargo.lock"), shared_lock("1.0.2", "0.8.0")).unwrap();
+    append_to(root, "apps/native/.cargo/config.toml", "rustflags = [\"--cfg\", \"beta\"]\n");
+    assert_eq!(
+        diff_json(root, &[])["changes"],
+        serde_json::json!(["apps/native/.cargo/config.toml changed.", "serde went from 1.0.1 to 1.0.2."])
+    );
+}
+
+#[test]
+fn diff_counts_a_translation_only_in_the_apps_own_text() {
+    let app = released_app();
+    let root = app.path();
+    append_to(root, "lang/es.json", "{ \"Welcome back\": \"Hola\", \"Settings\": \"Ajustes\" }\n");
+    cli(root).arg("sync").assert().success();
+    release(root, "app-v1.3.0+43");
+
+    replace_in(root, "lang/es.json", "Hola", "Hola de nuevo");
+    assert_eq!(diff_json(root, &[])["changes"], serde_json::json!([]), "only a page says it");
+    replace_in(root, "lang/es.json", "Ajustes", "Preferencias");
+    assert_eq!(diff_json(root, &[])["changes"], serde_json::json!(["lang/es.json changed."]), "a tab's title");
+}
+
+#[test]
+fn diff_follows_the_native_apps_own_crates_in_a_larger_repository() {
+    let repository = tempfile::tempdir().unwrap();
+    let top = repository.path();
+    let app = laravel_app();
+    let root = top.join("apps/shop");
+    init(app.path());
+    std::fs::create_dir_all(top.join("apps")).unwrap();
+    std::fs::rename(app.path(), &root).unwrap();
+    let crate_toml = "[package]\nname = \"money\"\nversion = \"0.1.0\"\nedition = \"2024\"\n";
+    append_to(top, "crates/money/Cargo.toml", crate_toml);
+    append_to(top, "crates/money/src/lib.rs", "");
+    append_to(top, "crates/other/src/lib.rs", "");
+    replace_in(
+        &root,
+        "crates/shared/Cargo.toml",
+        "[dependencies]\n",
+        "[dependencies]\nmoney = { path = \"../../../../crates/money\" }\n",
+    );
+    let native = "\n[dependencies]\n";
+    replace_in(
+        &root,
+        "apps/native/Cargo.toml",
+        native,
+        &format!("{native}shared = {{ path = \"../../crates/shared\" }}\n"),
+    );
+    git(top, &["init", "--quiet"]);
+    release(top, "v1");
+
+    append_to(top, "crates/money/src/lib.rs", "// Cents.\n");
+    append_to(top, "crates/other/src/lib.rs", "// Not in the app.\n");
+    append_to(&root, "crates/shared/src/lib.rs", "// Receipts.\n");
+    assert_eq!(
+        diff_json(&root, &["v1"])["changes"],
+        serde_json::json!(["crates/shared/src/lib.rs changed.", "crates/money/src/lib.rs changed."])
+    );
+}
+
+#[test]
+fn diff_reads_a_file_that_todays_checks_refuse() {
+    let app = released_app();
+    let root = app.path();
+    let settings = std::fs::read_to_string(root.join("lairport.toml")).unwrap();
+
+    // An unknown key is stepped over.
+    append_to(root, "lairport.toml", "\n[old_table]\nkey = 1\n");
+    release(root, "app-v1.3.0+43");
+    std::fs::write(root.join("lairport.toml"), &settings).unwrap();
+    assert_eq!(diff_json(root, &[])["changes"], serde_json::json!([]));
+
+    // A value that the server needs isn't, so the files are compared as they are.
+    replace_in(root, "lairport.toml", "id = \"com.acme.app\"", "id = \"com.acme-app\"");
+    release(root, "app-v1.4.0+44");
+    std::fs::write(root.join("lairport.toml"), &settings).unwrap();
+    assert_eq!(diff_json(root, &[])["changes"], serde_json::json!(["app.id changed."]));
+}
+
+#[test]
+fn diff_compares_the_production_profile() {
+    let app = released_app();
+    let root = app.path();
+    append_to(root, "lairport.toml", "\n[profiles.staging.app]\nname = \"Acme Staging\"\n");
+    assert_eq!(diff_json(root, &[])["changes"], serde_json::json!([]));
+    append_to(root, "lairport.toml", "\n[profiles.production.app]\nname = \"Acme Pro\"\n");
+    assert_eq!(diff_json(root, &[])["changes"], serde_json::json!(["app.name changed."]));
+}
+
+#[test]
+fn diff_names_a_commit_or_tag_it_cannot_find() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    cli(root).arg("diff").assert().failure().stderr(predicate::str::contains("diff::git_failed"));
+    git(root, &["init", "--quiet"]);
+    release(root, "v1");
+    cli(root)
+        .arg("diff")
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("diff::no_release_tag"))
+        .stderr(predicate::str::contains("lairport diff origin/main"));
+    cli(root)
+        .args(["diff", "v9"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("diff::unknown_commit"))
+        .stderr(predicate::str::contains("git has no commit or tag named `v9`"))
+        .stderr(predicate::str::contains("git fetch --tags"));
+    // Without a lock file it says what it can't compare.
+    cli(root).args(["diff", "v1"]).assert().success().stderr(predicate::str::contains("Cargo.lock in v1"));
+
+    std::fs::remove_file(root.join("lairport.toml")).unwrap();
+    git(root, &["commit", "--quiet", "--all", "--message", "Web"]);
+    git(root, &["checkout", "--quiet", "v1", "--", "lairport.toml"]);
+    let json = diff_json(root, &["HEAD"]);
+    assert_eq!(json["changes"], serde_json::json!(["HEAD has no lairport.toml, so the whole app is new."]));
+}
+
 /// The `lairport-laravel` version `init` asks for: "0.6", or the pre-release itself.
 fn package_version() -> String {
     let version = env!("CARGO_PKG_VERSION");

@@ -13,6 +13,7 @@ This document contains the help content for the `lairport` command-line program.
 * [`lairport submit`↴](#lairport-submit)
 * [`lairport sync`↴](#lairport-sync)
 * [`lairport upgrade`↴](#lairport-upgrade)
+* [`lairport diff`↴](#lairport-diff)
 * [`lairport config`↴](#lairport-config)
 * [`lairport config check`↴](#lairport-config-check)
 * [`lairport config schema`↴](#lairport-config-schema)
@@ -78,6 +79,7 @@ Examples:
   lairport credentials ios check   Check the App Store Connect key and app record
   lairport submit android    Upload the latest release build to Google Play
   lairport sync              Regenerate native files after editing lairport.toml
+  lairport diff              Say whether your changes need a store release
   lairport verify            Open the app, visit its pages, and screenshot each one
   lairport docs tabs         Read the docs for this app's version of Lairport
 
@@ -93,6 +95,7 @@ Documentation: https://docs.lairport.app
 * `submit` — Upload the latest release build to TestFlight or Google Play
 * `sync` — Regenerate the native files in apps/native from lairport.toml
 * `upgrade` — Move an app from an earlier release to this version of Lairport
+* `diff` — Say whether your changes need a store release
 * `config` — Validate lairport.toml and print its schema or generated config
 * `devices` — List the simulators, emulators, and phones the app can run on (alpha)
 * `emulator` — Create an Android emulator to run the app on
@@ -534,6 +537,20 @@ An app from before Lairport 0.5 also gets today's names: mobile.toml moves to la
 
 * `--no-install` — Update package.json without running `npm install`
 * `--dry-run` — Show the changes and the commands to run without doing any of them
+
+
+
+## `lairport diff`
+
+Say whether your changes need a store release.
+
+Compares your app as it is now, uncommitted changes included, with a release: the newest app-v* tag, or the commit or tag you name, such as `lairport diff origin/main`. Pages, your server, and [[rules]] reach installed apps when you deploy. The native app's own code, packages, and files, and the rest of lairport.toml, reach them only in a new build. It lists each change that needs one, and exits with 0 either way.
+
+**Usage:** `lairport diff [COMMIT]`
+
+###### **Arguments:**
+
+* `<COMMIT>` — The commit, branch, or tag to compare with, such as app-v1.2.0+42
 
 
 

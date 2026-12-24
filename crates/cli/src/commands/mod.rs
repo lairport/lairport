@@ -8,6 +8,7 @@ pub mod credentials;
 pub mod destinations;
 pub mod dev;
 pub mod devices;
+pub mod diff;
 pub mod docs;
 pub mod doctor;
 pub mod emulator;

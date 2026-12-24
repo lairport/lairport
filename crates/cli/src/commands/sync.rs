@@ -462,21 +462,26 @@ pub fn translations(project: &Project) -> Result<BTreeMap<String, BTreeMap<Strin
             continue;
         }
         let text = std::fs::read(entry.path()).map_err(cannot_read(&entry.path()))?;
-        let texts: BTreeMap<String, serde_json::Value> = serde_json::from_slice(&text).map_err(|error| {
-            miette!(
-                code = "sync::invalid_translation",
-                help = format!("fix line {}, then run this command again", error.line()),
-                "{folder}/{language}.json is not {}: {error}",
-                if error.is_data() { "a JSON object" } else { "valid JSON" }
-            )
-        })?;
-        // The app's own words have no count, so a text with plural forms gives its `other`.
-        let texts = texts.into_iter().filter_map(|(english, value)| {
-            Some((english, value.as_str().or_else(|| value.get("other")?.as_str())?.to_owned()))
-        });
-        languages.insert(language.to_owned(), texts.collect());
+        languages.insert(language.to_owned(), translation(&format!("{folder}/{language}.json"), &text)?);
     }
     Ok(languages)
+}
+
+/// The texts of one language, from its `file` in the `lang` folder.
+pub fn translation(file: &str, text: &[u8]) -> Result<BTreeMap<String, String>> {
+    let texts: BTreeMap<String, serde_json::Value> = serde_json::from_slice(text).map_err(|error| {
+        miette!(
+            code = "sync::invalid_translation",
+            help = format!("fix line {}, then run this command again", error.line()),
+            "{file} is not {}: {error}",
+            if error.is_data() { "a JSON object" } else { "valid JSON" }
+        )
+    })?;
+    // The app's own words have no count, so a text with plural forms gives its `other`.
+    let texts = texts.into_iter().filter_map(|(english, value)| {
+        Some((english, value.as_str().or_else(|| value.get("other")?.as_str())?.to_owned()))
+    });
+    Ok(texts.collect())
 }
 
 /// `config` with the variables of `android.meta_data` filled in from the environment and `.env`.

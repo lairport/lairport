@@ -49,6 +49,7 @@ Examples:
   lairport credentials ios check   Check the App Store Connect key and app record
   lairport submit android    Upload the latest release build to Google Play
   lairport sync              Regenerate native files after editing lairport.toml
+  lairport diff              Say whether your changes need a store release
   lairport verify            Open the app, visit its pages, and screenshot each one
   lairport docs tabs         Read the docs for this app's version of Lairport
 
@@ -155,6 +156,19 @@ pub enum Command {
     /// apps/mobile to apps/native, and resources/mobile to resources/native. It lists the old names
     /// in your own code by file and line, and exits with 1 until you rename them.
     Upgrade(UpgradeArgs),
+
+    /// Say whether your changes need a store release.
+    ///
+    /// Compares your app as it is now, uncommitted changes included, with a release: the newest
+    /// app-v* tag, or the commit or tag you name, such as `lairport diff origin/main`. Pages, your
+    /// server, and [[rules]] reach installed apps when you deploy. The native app's own code,
+    /// packages, and files, and the rest of lairport.toml, reach them only in a new build. It lists
+    /// each change that needs one, and exits with 0 either way.
+    Diff {
+        /// The commit, branch, or tag to compare with, such as app-v1.2.0+42.
+        #[arg(value_name = "COMMIT")]
+        against: Option<String>,
+    },
 
     /// Validate lairport.toml and print its schema or generated config.
     #[command(subcommand)]
@@ -1225,6 +1239,7 @@ fn needs_project(command: &Command) -> bool {
         | Command::Build(_)
         | Command::Submit(_)
         | Command::Sync(_)
+        | Command::Diff { .. }
         | Command::Config(ConfigCommand::Check | ConfigCommand::PathConfig | ConfigCommand::Set { .. })
         | Command::Screenshot(_)
         | Command::Verify(_)
@@ -1362,6 +1377,7 @@ pub fn run(cli: Cli) -> miette::Result<u8> {
         Command::Submit(args) => commands::submit::run(&cwd, args),
         Command::Sync(args) => commands::sync::run(&cwd, args),
         Command::Upgrade(args) => commands::upgrade::run(&cwd, args),
+        Command::Diff { against } => commands::diff::run(&cwd, against),
         Command::Config(command) => commands::config::run(&cwd, command),
         Command::Credentials(command) => commands::credentials::run(&cwd, command),
         Command::Devices => commands::devices::run(),
