@@ -23,6 +23,7 @@ import app.tauri.plugin.Plugin
 import com.google.common.util.concurrent.ListenableFuture
 import java.util.UUID
 import java.util.concurrent.Executor
+import org.json.JSONObject
 
 @InvokeArg
 class PlayArgs {
@@ -255,7 +256,8 @@ class MediaPlugin(private val activity: Activity) : Plugin(activity) {
         return JSObject()
             .put("playing", player.isPlaying)
             .put("position", if (item == null) 0.0 else player.currentPosition / 1000.0)
-            .put("duration", if (item == null || duration == C.TIME_UNSET) null else duration / 1000.0)
-            .put("url", MediaPlaybackService.current?.takeIf { (id, _) -> id == item?.mediaId }?.second)
+            // JSONObject.NULL, because putting null removes the key, and the page expects `null`.
+            .put("duration", if (item == null || duration == C.TIME_UNSET) JSONObject.NULL else duration / 1000.0)
+            .put("url", MediaPlaybackService.current?.takeIf { (id, _) -> id == item?.mediaId }?.second ?: JSONObject.NULL)
     }
 }
