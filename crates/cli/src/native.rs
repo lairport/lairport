@@ -4,7 +4,7 @@
 //! desktop app has no generated project; it needs only the icon sizes.
 
 use lairport_config::Config;
-use miette::{Result, miette};
+use miette::{Report, Result, miette};
 
 use crate::artifact::BUILDS_DIR;
 use crate::commands::sync;
@@ -93,7 +93,8 @@ fn commands(project: &Project, config: &Config, platform: Platform) -> Vec<Proce
 
 /// Checks the toolchain `platform` needs, runs [`commands`], and syncs again so the new native
 /// project gets `lairport.toml`'s permissions and `icons/icon.png` stays the 1024px source.
-pub fn prepare(project: &Project, config: &Config, platform: Platform) -> Result<()> {
+/// Returns [`sync::Plan::unpatched`] for Android.
+pub fn prepare(project: &Project, config: &Config, platform: Platform) -> Result<Vec<String>> {
     check_toolchain(project, platform)?;
     if let Some(reason) = outdated(project, config, platform)
         && let Some(dir) = gen_dir(platform)
@@ -119,7 +120,25 @@ pub fn prepare(project: &Project, config: &Config, platform: Platform) -> Result
     }
     let plan = sync::plan(project, config, Some(platform))?;
     sync::write(&plan)?;
-    Ok(())
+    Ok(if platform == Platform::Android { plan.unpatched } else { Vec::new() })
+}
+
+/// Why a build stops when [`prepare`] found no place for some of Lairport's lines in the Android
+/// project: the app would start without what they do, such as staying clear of the system bars.
+pub fn template_changed(project: &Project, unpatched: &[String]) -> Report {
+    let tauri = match tauri::probe(project) {
+        tauri::Probe::Version(version) => version,
+        tauri::Probe::Missing | tauri::Probe::Failed(_) => "the Tauri CLI".to_owned(),
+    };
+    miette!(
+        code = "native::template_changed",
+        help = format!(
+            "if you changed the project yourself, {}. If not, run `cargo install lairport` and `lairport upgrade`, or go back to the Tauri CLI version you used before",
+            sync::remake_android(project)
+        ),
+        "Lairport can't add its lines to the Android project from {tauri}: {}",
+        unpatched.join("; ")
+    )
 }
 
 /// The App Store refuses an app icon with an alpha channel, which `tauri icon` keeps from a

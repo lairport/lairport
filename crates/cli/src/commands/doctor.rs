@@ -169,7 +169,12 @@ fn project_checks(cwd: &Path) -> Vec<Check> {
         && project.native_dir().join("Cargo.toml").exists()
     {
         checks.push(versions_check(&project, "Plugin versions", &plugins));
-        match sync::plan(&project, &config, None) {
+        let plan = sync::plan(&project, &config, None);
+        for missing in plan.iter().flat_map(|plan| &plan.unpatched) {
+            let check = Check::warn(G, "Android project", format!("{missing}, so Android builds stop"));
+            checks.push(check.hint(sync::remake_android(&project)));
+        }
+        match plan {
             Ok(plan) if plan.is_empty() => {
                 checks.push(Check::ok(G, "Native files", format!("up to date with {config_file}")))
             }

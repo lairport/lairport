@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use lairport_config::{
     ANDROID_GOOGLE_SERVICES, ANDROID_GRADLE, ANDROID_GRADLE_PROPERTIES, ANDROID_MANIFEST, ANDROID_ROOT_GRADLE,
     ANDROID_STRINGS, Config, CustomPlugin, DESKTOPS, EVERYWHERE, OFFLINE_PAGE_PATH, Os, PHONES, PLUGINS, Plugin,
+    unclosed_block,
 };
 use miette::{Result, miette};
 use semver::Version;
@@ -19,7 +20,7 @@ use crate::project::{
     NATIVE_DIR, Project, VERSION_FILE, cannot_read, cannot_write, cli_version, lowest_version, refuse_older_cli,
     skips_version_check, write_atomic,
 };
-use crate::{Platform, SyncArgs, native, signals, skill, source, split, ui};
+use crate::{Platform, SyncArgs, native, overlay, signals, skill, source, split, ui};
 
 /// The Cargo target table that holds the plugin crates that only build for phones.
 pub const MOBILE_TARGET: &str = r#"cfg(any(target_os = "android", target_os = "ios"))"#;
@@ -107,6 +108,9 @@ pub struct Plan {
     pub changes: Vec<String>,
     /// What works but needs attention, which `write` prints.
     pub warnings: Vec<String>,
+    /// Each place in the Android project that Lairport adds to and didn't find, such as
+    /// "`<file>` has no `<text>`". A build stops for one.
+    pub unpatched: Vec<String>,
     /// The app, when this plan moves `apps/native` to its own Cargo workspace.
     pub split: Option<Project>,
     /// The older version that made the files, when this plan moves the app to this CLI's.
@@ -187,6 +191,7 @@ fn plan_files(
     let mut config = config.clone();
     config.native_screens = project.native_screens();
     config.translations = translations(project)?;
+    config.android_overlay = overlay::read(project)?;
     let config = &config;
     let manifest = dir.join("Cargo.toml");
     let text = std::fs::read_to_string(&manifest).map_err(|_| {
@@ -235,6 +240,7 @@ fn plan_files(
         warnings.extend(split::warning(project));
     }
 
+    let unpatched = unpatched(project, config)?;
     // The Android project exists only after `cargo tauri android init`; patch it when it does.
     let manifest = dir.join(ANDROID_MANIFEST);
     if let Ok(current) = std::fs::read_to_string(&manifest) {
@@ -401,7 +407,47 @@ fn plan_files(
         writes.push((project.path(VERSION_FILE), format!("{version}\n").into_bytes()));
         moved_from = recorded;
     }
-    Ok(Plan { writes, removals, changes, warnings, split, moved_from })
+    Ok(Plan { writes, removals, changes, warnings, unpatched, split, moved_from })
+}
+
+/// Where the Android project lacks a place that `sync` adds to. Stops when a file has lost the end
+/// of a block, because patching it would remove the lines after it.
+fn unpatched(project: &Project, config: &Config) -> Result<Vec<String>> {
+    // `build` and `dev` make another app's project again.
+    if native::made_for_another_app(project, config) {
+        return Ok(Vec::new());
+    }
+    let mut unpatched = Vec::new();
+    let activity = config.android_activity_path();
+    for path in [ANDROID_MANIFEST, ANDROID_STRINGS, ANDROID_GRADLE, ANDROID_ROOT_GRADLE, &activity] {
+        let Ok(current) = std::fs::read_to_string(project.native_dir().join(path)) else { continue };
+        let file = format!("{}/{path}", project.native_dir_name());
+        if unclosed_block(&current) {
+            return Err(miette!(
+                code = "sync::broken_block",
+                help = remake_android(project),
+                "{file} has lost the `end lairport` line of a block, so Lairport can't tell its own lines from yours"
+            ));
+        }
+        let missing = config.missing_anchors(path, &current);
+        unpatched.extend(missing.into_iter().map(|anchor| format!("{file} has no `{anchor}`")));
+    }
+    Ok(unpatched)
+}
+
+/// The fix for an Android project that Lairport can't change.
+pub fn remake_android(project: &Project) -> String {
+    format!("delete {}/gen/android, then run `lairport build android` to make it again", project.native_dir_name())
+}
+
+/// Shows each place of [`Plan::unpatched`].
+pub fn warn_unpatched(project: &Project, unpatched: &[String]) {
+    for missing in unpatched {
+        ui::warn_once(&format!(
+            "{missing}, so Lairport can't add its lines there, and Android builds stop. To fix it, {}.",
+            remake_android(project)
+        ));
+    }
 }
 
 /// The app's translations in the server's `lang` folder, by language: `es` for `lang/es.json`.
@@ -1431,6 +1477,7 @@ pub fn run(cwd: &Path, args: SyncArgs) -> Result<u8> {
     for warning in &plan.warnings {
         ui::warn_once(warning);
     }
+    warn_unpatched(&project, &plan.unpatched);
     show_config_warnings(&project, &config);
     if native::made_for_another_app(&project, &config) {
         ui::warn(format!(

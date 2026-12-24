@@ -14,6 +14,7 @@ mod desktop;
 mod http;
 mod ios;
 mod native;
+mod overlay;
 mod paid;
 mod play;
 mod process;

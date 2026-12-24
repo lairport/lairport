@@ -4228,7 +4228,9 @@ fn a_finished_android_build_is_kept_with_its_record() {
 out=gen/android/app/build/outputs
 case "$*" in
   "android init"*) mkdir -p gen/android/app/src/main/java/com/acme/app gen/android/app/src/main/java/com/acme/staging
-    touch gen/android/app/src/main/java/com/acme/app/MainActivity.kt gen/android/app/src/main/java/com/acme/staging/MainActivity.kt ;;
+    for id in app staging; do
+      printf 'class MainActivity : TauriActivity() {\n    super.onCreate(savedInstanceState)\n}\n' > gen/android/app/src/main/java/com/acme/$id/MainActivity.kt
+    done ;;
   "android build --debug"*) mkdir -p $out/apk/universal/debug; echo debug > $out/apk/universal/debug/app-universal-debug.apk ;;
   "android build"*) mkdir -p $out/bundle/universalRelease
     [ -e $out/bundle/universalRelease/app-universal-release.aab ] || echo bundle > $out/bundle/universalRelease/app-universal-release.aab ;;
@@ -4304,10 +4306,10 @@ out=gen/android/app/build/outputs/bundle/universalRelease
 case "$*" in
   "android init"*)
     main=gen/android/app/src/main/java/$(sed -n 's/.*"identifier": "\(.*\)".*/\1/p' tauri.conf.json | tr . /)
-    mkdir -p $main && touch $main/MainActivity.kt
+    mkdir -p $main && printf 'class MainActivity : TauriActivity() {{\n    super.onCreate(savedInstanceState)\n}}\n' > $main/MainActivity.kt
     app=gen/android/app
     mkdir -p $app/src/main/res/values && echo 'android {{ }}' > $app/build.gradle.kts
-    printf '<resources>\n    <string name="app_name">native</string>\n</resources>\n' > $app/src/main/res/values/strings.xml ;;
+    printf '<resources>\n    <string name="app_name">native</string>\n    <string name="main_activity_title">native</string>\n</resources>\n' > $app/src/main/res/values/strings.xml ;;
   icon*) echo small > icons/icon.png; echo small > icons/32x32.png ;;
   "android build"*)
     mkdir -p $out && cp tauri.conf.json $out/app-universal-release.aab
@@ -5738,7 +5740,8 @@ fn dev_starts_an_app_on_each_platform_and_says_when_each_runs() {
              dev*) echo \"$CARGO_BUILD_BUILD_DIR\" > '{seen}/desktop'\n    \
              echo '    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2.00s' >&2\n    \
              echo '     Running `target/debug/native`' >&2\n    \
-             exec sleep 300 ;;\nesac\necho 'tauri-cli 2.13.0'\n",
+             exec sleep 300 ;;\nesac\nmain=gen/android/app/src/main/java/com/acme/app\nmkdir -p $main\n\
+             echo 'class MainActivity : TauriActivity() {{' > $main/MainActivity.kt\necho 'tauri-cli 2.13.0'\n",
             seen = seen.display()
         ),
     );
@@ -5765,6 +5768,8 @@ fn dev_starts_an_app_on_each_platform_and_says_when_each_runs() {
     }
     assert!(output.contains("Acme is running on moto g play - 2024."), "{output}");
     assert!(output.contains("Acme is running in a window."), "{output}");
+    let missing = "MainActivity.kt has no `super.onCreate(savedInstanceState)`, so Lairport can't add its lines there";
+    assert_eq!(output.matches(missing).count(), 1, "a changed template warns once: {output}");
     assert_eq!(output.matches("Press Ctrl+C to stop.").count(), 1, "the addresses come once: {output}");
     for platform in ["android", "desktop"] {
         let dir = std::fs::read_to_string(seen.join(platform)).unwrap();
@@ -6039,6 +6044,132 @@ fn the_first_android_project_gets_the_insets_block() {
     assert!(patched.contains("setOnApplyWindowInsetsListener"), "{patched}");
     assert!(activity.with_file_name("LairportPlugin.kt").exists());
     cli(root).args(["sync", "--check"]).assert().success();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_changed_tauri_template_warns_and_stops_a_build() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    // A Tauri CLI whose MainActivity.kt calls `super.onCreate` in another way.
+    fake_program(
+        &root.join("node_modules/.bin/tauri"),
+        "main=gen/android/app/src/main/java/com/acme/app\ncase \"$*\" in\n  \
+         --version) echo 'tauri-cli 2.19.0' ;;\n  \
+         'android init'*) mkdir -p $main\n    \
+         printf 'class MainActivity : TauriActivity() {\\n    super.onCreate(state)\\n}\\n' > $main/MainActivity.kt ;;\n  \
+         'android build'*) touch built ;;\nesac\n",
+    );
+    std::fs::create_dir_all(root.join("sdk/platform-tools")).unwrap();
+    cli(root)
+        .args(["build", "android", "--debug"])
+        .env("ANDROID_HOME", root.join("sdk"))
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("native::template_changed"))
+        .stderr(predicate::str::contains("the Android project from tauri-cli 2.19.0"))
+        .stderr(predicate::str::contains("com/acme/app/MainActivity.kt has no `super.onCreate(savedInstanceState)`"));
+    assert!(!root.join("apps/native/built").exists(), "the build itself never starts");
+
+    let missing = "MainActivity.kt has no `super.onCreate(savedInstanceState)`, so Lairport can't add its lines there";
+    for args in [&["sync"][..], &["sync", "--check"]] {
+        cli(root).args(args).assert().success().stderr(predicate::str::contains(missing).count(1));
+    }
+    let check = doctor_check(root, "Android project");
+    assert_eq!(check["status"], "warn", "{check}");
+    assert!(check["detail"].as_str().unwrap().contains("super.onCreate(savedInstanceState)"), "{check}");
+}
+
+#[test]
+fn sync_leaves_an_android_file_with_a_broken_block_alone() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let main = root.join("apps/native/gen/android/app/src/main");
+    let manifest = main.join("AndroidManifest.xml");
+    std::fs::create_dir_all(&main).unwrap();
+    std::fs::write(&manifest, include_str!("../../config/tests/AndroidManifest.xml")).unwrap();
+    edit_config(root, "[plugins]\n", "[android.meta_data]\n\"com.acme.KEY\" = \"1\"\n\n[plugins]\n");
+    cli(root).arg("sync").assert().success();
+
+    let synced = std::fs::read_to_string(&manifest).unwrap();
+    let broken = synced.replacen("<!-- end lairport -->", "", 1);
+    assert_ne!(synced, broken);
+    std::fs::write(&manifest, &broken).unwrap();
+    cli(root)
+        .arg("sync")
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("sync::broken_block"))
+        .stderr(predicate::str::contains("AndroidManifest.xml has lost the `end lairport` line"))
+        .stderr(predicate::str::contains("delete apps/native/gen/android"));
+    assert_eq!(std::fs::read_to_string(&manifest).unwrap(), broken);
+}
+
+#[test]
+fn an_apps_own_android_entries_come_and_go_with_its_files() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let own = root.join("resources/native/android");
+    std::fs::create_dir_all(&own).unwrap();
+
+    // Without an Android project too, a file that can't go in stops `sync`.
+    std::fs::write(own.join("manifest.xml"), "<manifest>\n<service>\n</manifest>\n").unwrap();
+    cli(root)
+        .arg("sync")
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("sync::invalid_android_manifest"))
+        .stderr(predicate::str::contains("resources/native/android/manifest.xml is not a valid Android manifest"));
+    std::fs::remove_file(own.join("manifest.xml")).unwrap();
+    std::fs::write(own.join("build.gradle.kts"), "import com.acme.Sdk\n").unwrap();
+    cli(root)
+        .arg("sync")
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("sync::gradle_import"))
+        .stderr(predicate::str::contains("resources/native/android/build.gradle.kts:1 imports `com.acme.Sdk`"));
+    std::fs::remove_file(own.join("build.gradle.kts")).unwrap();
+
+    let main = root.join("apps/native/gen/android/app/src/main");
+    let (manifest, gradle) =
+        (main.join("AndroidManifest.xml"), root.join("apps/native/gen/android/app/build.gradle.kts"));
+    std::fs::create_dir_all(&main).unwrap();
+    std::fs::write(&manifest, include_str!("../../config/tests/AndroidManifest.xml")).unwrap();
+    std::fs::write(&gradle, "android {\n}\n").unwrap();
+    cli(root).arg("sync").assert().success();
+    let read = || [&manifest, &gradle].map(|path| std::fs::read_to_string(path).unwrap());
+    let without = read();
+
+    std::fs::write(
+        own.join("manifest.xml"),
+        r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
+    <uses-permission android:name="com.acme.READ" tools:node="replace" />
+    <application>
+        <service android:name=".Sync" android:exported="false" />
+    </application>
+</manifest>
+"#,
+    )
+    .unwrap();
+    std::fs::write(own.join("build.gradle.kts"), "dependencies {\n    implementation(\"com.acme:sdk:1.0.0\")\n}\n")
+        .unwrap();
+    cli(root).arg("sync").assert().success();
+    cli(root).arg("sync").assert().success().stderr(predicate::str::contains("Native files are already up to date."));
+    let [xml, kotlin] = read();
+    let at = |text: &str| {
+        assert_eq!(xml.matches(text).count(), 1, "{text}:\n{xml}");
+        xml.find(text).unwrap()
+    };
+    let permission = r#"<uses-permission xmlns:tools="http://schemas.android.com/tools" android:name="com.acme.READ" tools:node="replace" />"#;
+    assert!(at(permission) < at("<application") && at("<application") < at(r#"<service android:name=".Sync""#));
+    assert_eq!(kotlin.matches("com.acme:sdk:1.0.0").count(), 1, "{kotlin}");
+
+    std::fs::remove_dir_all(&own).unwrap();
+    cli(root).arg("sync").assert().success();
+    assert_eq!(read(), without);
 }
 
 #[test]

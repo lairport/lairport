@@ -902,7 +902,7 @@ pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
         ui::success(plan.updated(&project));
     }
     for &platform in &args.platforms {
-        crate::native::prepare(&project, &config, platform)?;
+        sync::warn_unpatched(&project, &crate::native::prepare(&project, &config, platform)?);
     }
     if ios_over_network {
         let path = dev_info_plist(&project);
