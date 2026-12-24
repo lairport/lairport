@@ -58,7 +58,7 @@ The command needs `lairport login`. Use it for an app Google Play has never seen
 
 ### Signing in CI
 
-In CI, you may provide the upload key with environment variables instead of the properties file. Each variable overrides the matching line of the properties file:
+To release from GitHub Actions, start with the [workflow](#releasing-from-github-actions) below. In any CI, you may provide the upload key with environment variables instead of the properties file. Each variable overrides the matching line of the properties file:
 
 | Variable | Overrides |
 | --- | --- |
@@ -308,6 +308,246 @@ You then add the build to its groups in App Store Connect, under TestFlight. If 
 | `submit::groups_failed` | A group's name is wrong, or App Store Connect refused a request. The message says which. Add the build under TestFlight. |
 | `submit::build_rejected` | Apple couldn't process the build. Apple's email says why. Fix that, then upload a new build. |
 
+## Releasing from GitHub Actions
+
+GitHub Actions can build your app and upload it when you push a tag, so nobody needs the signing keys on their own machine. Save this workflow in your repository, and delete the job of a store you don't use:
+
+```yaml title=".github/workflows/lairport-release.yml"
+# Builds the store apps when you push a tag such as app-v1.2.0+42, and uploads them to Google Play's
+# internal testing and to TestFlight. Nothing goes to production: release it there yourself.
+# To use it, save it as .github/workflows/lairport-release.yml and delete the job you don't need.
+# Raise `version` and `build` under [app] in lairport.toml, run `lairport sync`, commit, then:
+#     git tag app-v1.2.0+42 && git push origin app-v1.2.0+42
+# The tag starts the upload, so run `lairport submit` without --tag. If one job fails, choose
+# "Re-run failed jobs": a store refuses a build number it already has.
+#
+# Add these secrets under Settings, Secrets and variables, Actions. `base64 < file` prints a file as text.
+#   ANDROID_KEYSTORE_BASE64     ~/.lairport/keystores/<app.id>.jks, in base64. `lairport credentials
+#                               android create` makes it, with a .properties file beside it.
+#   ANDROID_KEYSTORE_PASSWORD   storePassword in that .properties file
+#   ANDROID_KEY_ALIAS           keyAlias in it
+#   ANDROID_KEY_PASSWORD        keyPassword in it
+#   GOOGLE_PLAY_KEY             ~/.lairport/google-play.json, from `lairport credentials android setup`
+#   IOS_CERTIFICATE             your Apple Distribution certificate, exported from Keychain Access as a
+#                               .p12, in base64
+#   IOS_CERTIFICATE_PASSWORD    the password you gave the .p12
+#   IOS_MOBILE_PROVISION        an App Store Connect provisioning profile for your app ID, in base64, from
+#                               https://developer.apple.com/account/resources/profiles/list
+#   APPLE_API_KEY               the ID of an App Store Connect key with the App Manager role, from
+#                               https://appstoreconnect.apple.com/access/integrations/api
+#   APPLE_API_ISSUER            the issuer ID above the keys on that page
+#   APPLE_API_KEY_P8            the text of that key's .p8 file
+#   LAIRPORT_CLOUD_TOKEN        only for an app with paid plugins, as below
+name: Lairport release
+
+on:
+    push:
+        tags: ['app-v*']
+
+permissions:
+    contents: read
+
+env:
+    CARGO_TERM_COLOR: always
+
+# No job uses a cache. GitHub gives a tag's cache to no other tag, and in a public repository a cache
+# would give paid plugins away.
+jobs:
+    tag:
+        name: Tag
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v7
+
+            - name: The tag names this version
+              run: |
+                  app="$(jq -r '"app-v\(.version)+\(.bundle.android.versionCode)"' apps/native/tauri.conf.json)"
+                  if [ "$GITHUB_REF_NAME" != "$app" ]; then
+                      echo "::error title=Wrong tag::The tag is $GITHUB_REF_NAME, but the app in this commit is $app. Set version and build under [app] in lairport.toml, run lairport sync, commit, and tag that commit."
+                      exit 1
+                  fi
+
+    android:
+        name: Android
+        needs: tag
+        runs-on: ubuntu-latest
+        timeout-minutes: 90
+        steps:
+            - uses: actions/checkout@v7
+
+            - uses: actions/setup-java@v6
+              with:
+                  distribution: temurin
+                  java-version: 17
+
+            - uses: actions/setup-node@v7
+              with:
+                  node-version: 24
+
+            # The targets of release.android_targets in lairport.toml.
+            - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+              with:
+                  toolchain: stable
+                  targets: aarch64-linux-android,armv7-linux-androideabi
+
+            - name: Write the upload key
+              env:
+                  KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+              run: |
+                  umask 077
+                  base64 --decode <<< "${KEYSTORE:?Add the secret ANDROID_KEYSTORE_BASE64.}" > "$RUNNER_TEMP/upload.jks"
+
+            # The version that wrote your native files, which `lairport sync` records.
+            - name: Install lairport
+              run: cargo install lairport --version "$(cat apps/native/.lairport-version)" --locked
+
+            # The Tauri CLI comes from package.json. Change this if you use another package manager.
+            - name: Install npm packages
+              run: npm ci
+
+            # Paid plugins need a token: make one with the `registry` scope, "Paid plugins only" in
+            # your Lairport dashboard, and add it as the secret LAIRPORT_CLOUD_TOKEN. Only this step
+            # sees it, so the build runs offline.
+            - name: Download crates
+              env:
+                  LAIRPORT_CLOUD_TOKEN: ${{ secrets.LAIRPORT_CLOUD_TOKEN }}
+              run: cd apps/native && cargo fetch
+
+            # Add the variables that [android.meta_data] in lairport.toml uses.
+            - name: Build the app
+              env:
+                  CARGO_NET_OFFLINE: 'true'
+                  ANDROID_KEYSTORE: ${{ runner.temp }}/upload.jks
+                  ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+                  ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+                  ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+                  # GOOGLE_MAPS_KEY: ${{ secrets.GOOGLE_MAPS_KEY }}
+              run: lairport build android --release
+
+            # Written only now, so no code in the build can read the key.
+            - name: Write the Google Play key
+              env:
+                  PLAY_KEY: ${{ secrets.GOOGLE_PLAY_KEY }}
+              run: |
+                  umask 077
+                  printf '%s\n' "${PLAY_KEY:?Add the secret GOOGLE_PLAY_KEY.}" > "$RUNNER_TEMP/google-play.json"
+
+            - name: Upload to internal testing
+              env:
+                  GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/google-play.json
+              run: lairport submit android --track internal
+
+    # Untested: this job has not run with a real Apple account yet. In a private repository, a macOS
+    # minute costs about ten times a Linux minute.
+    ios:
+        name: iOS
+        needs: tag
+        runs-on: macos-latest
+        timeout-minutes: 120
+        steps:
+            - uses: actions/checkout@v7
+
+            - uses: actions/setup-node@v7
+              with:
+                  node-version: 24
+
+            - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+              with:
+                  toolchain: stable
+                  targets: aarch64-apple-ios
+
+            - name: Install lairport
+              run: cargo install lairport --version "$(cat apps/native/.lairport-version)" --locked
+
+            - name: Install npm packages
+              run: npm ci
+
+            - name: Download crates
+              env:
+                  LAIRPORT_CLOUD_TOKEN: ${{ secrets.LAIRPORT_CLOUD_TOKEN }}
+              run: cd apps/native && cargo fetch
+
+            # Tauri imports the certificate and the profile from these variables, and signs with them.
+            - name: Build the app
+              env:
+                  CARGO_NET_OFFLINE: 'true'
+                  IOS_CERTIFICATE: ${{ secrets.IOS_CERTIFICATE }}
+                  IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
+                  IOS_MOBILE_PROVISION: ${{ secrets.IOS_MOBILE_PROVISION }}
+              run: lairport build ios --release
+
+            - name: Write the App Store Connect key
+              env:
+                  API_KEY: ${{ secrets.APPLE_API_KEY_P8 }}
+              run: |
+                  umask 077
+                  printf '%s\n' "${API_KEY:?Add the secret APPLE_API_KEY_P8.}" > "$RUNNER_TEMP/app-store-connect.p8"
+
+            # With testflight_groups in lairport.toml, it waits until Apple has processed the build.
+            - name: Upload to TestFlight
+              env:
+                  APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+                  APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+                  APPLE_API_KEY_PATH: ${{ runner.temp }}/app-store-connect.p8
+              run: lairport submit ios
+```
+
+> **Caution**
+>
+> The iOS job has not run with a real Apple account yet. Check its first build in TestFlight before you rely on it.
+
+The workflow installs your npm packages with `npm ci`. If your app uses another package manager, change that step in both jobs.
+
+### Adding the Secrets
+
+The jobs read your keys from repository secrets. On GitHub, open your repository's Settings, then Secrets and variables, then Actions, and add the ones for your stores.
+
+The Android job needs these:
+
+| Secret | Where it comes from |
+| --- | --- |
+| `ANDROID_KEYSTORE_BASE64` | Your [upload key](#creating-your-upload-key), `~/.lairport/keystores/<app.id>.jks`, in base64. |
+| `ANDROID_KEYSTORE_PASSWORD` | `storePassword` in the `.properties` file beside the key. |
+| `ANDROID_KEY_ALIAS` | `keyAlias` in the same file. |
+| `ANDROID_KEY_PASSWORD` | `keyPassword` in the same file. |
+| `GOOGLE_PLAY_KEY` | The text of `~/.lairport/google-play.json`, which `lairport credentials android setup` saves. With `--separate`, it's `~/.lairport/google-play/<app.id>.json`. |
+
+The iOS job needs these:
+
+| Secret | Where it comes from |
+| --- | --- |
+| `IOS_CERTIFICATE` | Your Apple Distribution certificate, exported from Keychain Access as a `.p12` file, in base64. |
+| `IOS_CERTIFICATE_PASSWORD` | The password you gave the `.p12` file. |
+| `IOS_MOBILE_PROVISION` | An App Store Connect provisioning profile for your app ID, in base64, from [Profiles](https://developer.apple.com/account/resources/profiles/list) in your Apple developer account. |
+| `APPLE_API_KEY` | The ID of an App Store Connect key with the App Manager role, from [Integrations](https://appstoreconnect.apple.com/access/integrations/api) in App Store Connect. |
+| `APPLE_API_ISSUER` | The issuer ID above the keys on that page. |
+| `APPLE_API_KEY_P8` | The text of the key's `.p8` file, which Apple lets you download once. |
+
+An app with [paid plugins](/native-plugins/#in-ci) also needs `LAIRPORT_CLOUD_TOKEN`, in both jobs. Use a token that can only download paid plugins.
+
+To turn a file into base64, print it as text and copy the result:
+
+```sh
+base64 < ~/.lairport/keystores/com.acme.receipts.jks
+```
+
+### Starting a Release
+
+Raise `version` and `build` under `[app]` in `lairport.toml`, run `lairport sync`, and commit. Then push a tag with both numbers:
+
+```sh
+git tag app-v1.2.0+42
+git push origin app-v1.2.0+42
+```
+
+The first job stops the release when the tag doesn't match the version and build number in that commit. The others upload to internal testing on Google Play and to TestFlight. Nothing reaches the people who use your app until you release it in the Play Console and App Store Connect.
+
+The tag starts the upload here, so never add `--tag` to a `submit` command, in the workflow or on your own machine. It stops with `submit::cannot_tag` when a workflow starts on the tag it would make.
+
+If one job fails, choose "Re-run failed jobs" on GitHub, because a store refuses a build number it already has. The iOS job can also fail after its upload, while it adds the build to your TestFlight groups. Don't run it again then: finish in App Store Connect, as [Sending Builds to TestFlight Groups](#sending-builds-to-testflight-groups) shows.
+
+[Releasing Web and Native from One Repository](/releasing-web-and-native/) covers the tags in full, and how to release a fix for an older version.
+
 ## Releasing Another Profile
 
 A [build profile](/building/#build-profiles) with its own `app.id`, such as `staging`, is another app to the stores, with its own upload key and its own app record. Without a profile, each command on this page uses `production`. To release the staging app, add the `--profile` option to each of them:
@@ -457,4 +697,4 @@ Cloud builds for iOS and TestFlight from Lairport Cloud are coming soon. When th
 
 ## Next Steps
 
-Once your build is on a store, read [Desktop Apps](/desktop-apps/) to ship the desktop installers, and [Upgrading Lairport](/upgrading/) to keep the CLI and your app current. The [status](/status/) page lists the stage of each part of the release.
+Once your build is on a store, read [Releasing Web and Native from One Repository](/releasing-web-and-native/) to tag it and to plan your next release, [Desktop Apps](/desktop-apps/) to ship the desktop installers, and [Upgrading Lairport](/upgrading/) to keep the CLI and your app current. The [status](/status/) page lists the stage of each part of the release.

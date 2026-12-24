@@ -45,4 +45,5 @@ These guides match the version of `lairport` this application depends on.
 - [Working in One Repository](one-repository.md): How one Laravel Rust repository serves the web, iOS, Android, and desktop, which files a team touches to add Lairport, and when to share a file or split it.
 - [Quick Start](quick-start.md): Install the lairport CLI and open your Laravel Rust app as an installed Android app, from a QR code on your phone.
 - [Releasing to the Stores](releasing-to-the-stores.md): Sign your Android app, build it for release, and upload it to Google Play and TestFlight from your own machine with the free lairport CLI.
+- [Releasing Web and Native from One Repository](releasing-web-and-native.md): Deploy your website and release your app from the same branch, tag what you send to the stores, and fix a released app while main moves on.
 - [Upgrading Lairport](upgrading.md): Move your app from any earlier Lairport release to the newest one with lairport upgrade, and keep your team and CI on the same version.

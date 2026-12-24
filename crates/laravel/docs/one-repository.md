@@ -208,7 +208,7 @@ if (native.supports('camera')) {
 }
 ```
 
-The [Updating Installed Apps](/updating-installed-apps/) guide covers each step, along with asking people to update, retiring an old version, and moving to a new domain.
+The [Updating Installed Apps](/updating-installed-apps/) guide covers each step, along with asking people to update, retiring an old version, and moving to a new domain. [Releasing Web and Native from One Repository](/releasing-web-and-native/) covers the tags, and how to fix a released app while `main` moves on.
 
 ### What CI Checks
 
@@ -560,7 +560,7 @@ inertia::render(if request.is_phone_app() { "Mobile/Feed" } else { "Feed" }, pro
 
 The desktop app gets the web page here, because its window has room for it. The `is_native_app()` method is `true` in the desktop app too, so use it only for what every app shares.
 
-Add a native Rust command only when you need an operating-system feature that `@lairport/core` doesn't cover, or code that should run offline. Register the command with `tauri::generate_handler!` in `apps/native/src/lib.rs`. `lairport sync` finds it and lets your pages call it with `native.invoke`. Any script on your pages can call it too, so check each argument as you check a request. To keep a command from your pages, list it under [`server.blocked_commands`](/auth-and-security/#limiting-your-own-commands). Put any Rust that the server also needs in `crates/shared`, so that both sides agree.
+Add a native Rust command only when you need an operating-system feature that `@lairport/core` doesn't cover, or code that should run offline. Register the command with `tauri::generate_handler!` in `apps/native/src/lib.rs`. `lairport sync` finds it and lets your pages call it with `native.invoke`. Any script on your pages can call it too, so check each argument as you check a request. To keep a command from your pages, list it under [`server.blocked_commands`](/auth-and-security/#limiting-your-own-commands). Put any Rust that the server also needs in `crates/shared`. An installed app keeps the copy it was built with, so [keep old apps working](/shared-rust/#keeping-old-apps-working) when you change it.
 
 ## Native Screens
 
