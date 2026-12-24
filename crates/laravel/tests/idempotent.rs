@@ -12,7 +12,7 @@ use laravel::config::session::Driver;
 use laravel::hash::PasswordHash;
 use laravel::http::middleware::Timeout;
 use laravel::http::{Json, Redirect, Request};
-use laravel::inertia;
+use laravel::inertia::{self, Inertia, ValidationErrors};
 use laravel::session::Session;
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
@@ -618,7 +618,7 @@ fn app_with_forms(driver: Driver) -> (Application, Arc<AtomicUsize>, SessionFold
     let files = folder.clone();
     let runs = Arc::new(AtomicUsize::new(0));
     let (notes, refused, uploads) = (runs.clone(), runs.clone(), runs.clone());
-    let (slow, orders) = (runs.clone(), runs.clone());
+    let (slow, orders, short) = (runs.clone(), runs.clone(), runs.clone());
     let app = Application::configure()
         .for_testing(env!("CARGO_MANIFEST_DIR"))
         .with_config(move |config, _| {
@@ -670,6 +670,15 @@ fn app_with_forms(driver: Driver) -> (Application, Arc<AtomicUsize>, SessionFold
                         .post("/orders", move || {
                             orders.fetch_add(1, Ordering::SeqCst);
                             async { inertia::location("https://pay.example.com/1") }
+                        })
+                        .middleware(lairport::idempotent);
+                    route
+                        .post("/short", move |inertia: Inertia| {
+                            short.fetch_add(1, Ordering::SeqCst);
+                            async move {
+                                inertia.with_errors(ValidationErrors::from_iter([("title", "Too short.")]));
+                                Redirect::to("/")
+                            }
                         })
                         .middleware(lairport::idempotent);
                 });
@@ -725,6 +734,19 @@ async fn a_refused_inertia_form_runs_again_and_shows_its_errors() {
         let page = app.get("/").with_cookies_from(&phone).await;
         assert_eq!(page.json()["errors"][index]["default"]["title"][0], "Too short.", "{key}");
     }
+}
+
+#[tokio::test]
+async fn an_inertia_form_refused_by_the_framework_runs_again() {
+    let (app, runs, _folder) = app_with_forms(Driver::File);
+    let phone = session(&app).await;
+    for _ in 0..3 {
+        inertia_form(&app, &phone, "/short").await.assert_redirect_to("/").assert_header_missing("idempotent-replayed");
+    }
+    assert_eq!(runs.load(Ordering::SeqCst), 3);
+
+    let page = app.get("/").with_cookies_from(&phone).await;
+    assert_eq!(page.json()["errors"][1]["default"]["title"][0], "Too short.");
 }
 
 #[tokio::test]
