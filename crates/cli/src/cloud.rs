@@ -21,7 +21,7 @@ use sha2::{Digest as _, Sha256};
 
 use crate::commands::credentials::profile_flag;
 use crate::commands::release::with_profile;
-use crate::commands::submit::{confirm_release, play_track, release_steps};
+use crate::commands::submit::{confirm_release, play_track, release_steps, warn_about_media};
 use crate::http::Progress;
 use crate::play::Release;
 use crate::project::{PRODUCTION, Project, cannot_read, cannot_write};
@@ -880,6 +880,7 @@ pub(crate) fn submit_build(
     steps.extend(code.map(|code| format!("version code {code}")));
     steps.extend(build["git"]["sha"].as_str().map(|sha| format!("commit {sha}")));
     steps.extend(release_steps(release));
+    warn_about_media(&built);
     if dry_run {
         ui::plan("lairport submit android would:", &steps);
         return Ok(0);

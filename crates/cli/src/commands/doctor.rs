@@ -14,6 +14,7 @@ use ureq::ResponseExt;
 
 use crate::commands::build;
 use crate::commands::credentials::profile_flag;
+use crate::commands::submit::{MEDIA_DECLARATION, MEDIA_DECLARATION_FIX};
 use crate::commands::sync;
 use crate::commands::upgrade::{self, Skew};
 use crate::project::{ANDROID_SCREENS, IOS_SCREENS, PRODUCTION, Project, SHARED_DIR, cli_version, local_url};
@@ -242,7 +243,9 @@ fn project_checks(cwd: &Path) -> Vec<Check> {
         checks.extend(native_screens_checks(&project, &config));
         checks.extend(server_build_check(&project, &config));
         checks.extend(paid_plugins_check(&project, &config));
+        checks.extend(community_plugins_check(&project, &config));
         checks.extend(offline_requests_check(&project, &config));
+        checks.extend(tailwind_check(&project, &config));
         checks.extend(dev_url_check(&project, &config));
         checks.extend(cloud_settings_check(&project, &config));
     }
@@ -538,6 +541,82 @@ fn paid_plugins_check(project: &Project, config: &Config) -> Option<Check> {
     })
 }
 
+/// Whether each custom plugin's crate stays the same until the developer changes it. A plugin in a
+/// folder is the app's own. `None` without a crate from somewhere else.
+fn community_plugins_check(project: &Project, config: &Config) -> Option<Check> {
+    const G: &str = "Project";
+    const NAME: &str = "Community plugins";
+    let plugins: Vec<_> = config
+        .plugins
+        .custom
+        .iter()
+        .filter(|(_, plugin)| plugin.path.is_none())
+        .filter_map(|(name, plugin)| Some((name, plugin, plugin.package(name)?)))
+        .collect();
+    if plugins.is_empty() {
+        return None;
+    }
+    let (mut unpinned, mut fixes) = (Vec::new(), Vec::new());
+    for (name, plugin, package) in plugins {
+        if plugin.rev.is_some() || plugin.version.as_deref().is_some_and(is_exact) {
+            continue;
+        }
+        let table = format!("[plugins.custom.{name}]");
+        match (&plugin.tag, &plugin.version) {
+            (Some(tag), _) => {
+                unpinned.push(format!("{package} uses the tag {tag}, which its author can move"));
+                fixes.push(format!("replace `tag` with the commit, as `rev`, under {table}"));
+            }
+            (None, version) => {
+                let version = version.as_deref().unwrap_or("*");
+                unpinned.push(format!("{package} {version} also takes releases you haven't tested"));
+                fixes.push(match project.native_locked(&package).as_slice() {
+                    [(locked, _)] => format!("set `version = \"={locked}\"` under {table}"),
+                    _ => format!("set `version` to an exact one, such as `\"=1.0.0\"`, under {table}"),
+                });
+            }
+        }
+    }
+    if unpinned.is_empty() {
+        return Some(Check::ok(G, NAME, "each has an exact version or a commit"));
+    }
+    let hint = format!("{} in {}, then run `lairport sync`", fixes.join("; "), project.config_file());
+    Some(Check::warn(G, NAME, unpinned.join("; ")).hint(hint))
+}
+
+/// Whether a Cargo version requirement allows one version only. `=1.0` allows each `1.0` release.
+fn is_exact(requirement: &str) -> bool {
+    semver::VersionReq::parse(requirement).is_ok_and(|requirement| {
+        requirement.comparators.iter().any(|each| each.op == semver::Op::Exact && each.patch.is_some())
+    })
+}
+
+/// The first iOS with every CSS feature that Tailwind CSS 4 uses.
+const TAILWIND_IOS: (u32, u32) = (16, 4);
+
+/// Whether the oldest iPhones the app runs on can show Tailwind CSS 4. `None` when they can, and
+/// for an app without it.
+fn tailwind_check(project: &Project, config: &Config) -> Option<Check> {
+    upgrade::asked_version(project, "tailwindcss").filter(|version| version.major >= 4)?;
+    let minimum = &config.ios.minimum_version;
+    let (major, minor) = minimum.split_once('.').unwrap_or((minimum, "0"));
+    if (major.parse().ok()?, minor.parse().ok()?) >= TAILWIND_IOS {
+        return None;
+    }
+    let (major, minor) = TAILWIND_IOS;
+    Some(
+        Check::warn(
+            "Project",
+            "iOS minimum version",
+            format!("the app runs on iOS {minimum}, but Tailwind CSS 4 needs iOS {major}.{minor}, so its pages can look broken"),
+        )
+        .hint(format!(
+            "set `minimum_version = \"{major}.{minor}\"` under [ios] in {}. Older iPhones then keep the version they have",
+            project.config_file()
+        )),
+    )
+}
+
 /// Whether the server runs a request that the phone sends again only once. `None` without
 /// `offline`.
 fn offline_requests_check(project: &Project, config: &Config) -> Option<Check> {
@@ -717,11 +796,33 @@ fn cargo_bin() -> std::path::PathBuf {
     std::env::var_os("CARGO_HOME").map(std::path::PathBuf::from).unwrap_or_else(|| home().join(".cargo")).join("bin")
 }
 
+/// The oldest Rust that `laravel-rust` compiles with. The native app needs less.
+const RUST_MINIMUM: (u64, u64) = (1, 99);
+
+/// Whether `rustc`, the first line of `rustc --version`, is new enough for the app. `None` when the
+/// line has no version.
+fn rust_version_check(rustc: &str) -> Option<Check> {
+    const G: &str = "Rust";
+    const NAME: &str = "Rust version";
+    let found = Version::parse(rustc.split_whitespace().nth(1)?).ok()?;
+    let (major, minor) = RUST_MINIMUM;
+    if (found.major, found.minor) >= RUST_MINIMUM {
+        return Some(Check::ok(G, NAME, format!("{found}; your app needs {major}.{minor} or newer")));
+    }
+    Some(Check::fail(G, NAME, format!("{found}, but your app needs Rust {major}.{minor} or newer")).hint(
+        "run `rustup update`. If the app has a rust-toolchain.toml that names an older version, raise its `channel`",
+    ))
+}
+
 fn rust_checks(platform: Option<Platform>) -> Vec<Check> {
     const G: &str = "Rust";
     let mut checks = Vec::new();
     match version("rustc", &["--version"]) {
-        Some(v) => checks.push(Check::ok(G, "rustc", v)),
+        Some(v) => {
+            let new_enough = rust_version_check(&v);
+            checks.push(Check::ok(G, "rustc", v));
+            checks.extend(new_enough);
+        }
         // rustup installs into ~/.cargo/bin and only shells that source ~/.cargo/env find it.
         None if cargo_bin().join(format!("rustc{}", std::env::consts::EXE_SUFFIX)).exists() => {
             let dir = cargo_bin().display().to_string();
@@ -1324,18 +1425,36 @@ fn live_page_checks(
     ]
 }
 
-/// A GET route, as `route:list --json` prints it.
+/// A route, as `route:list --json` prints it.
 #[derive(Debug, Deserialize)]
 struct Route {
+    methods: Vec<String>,
     uri: String,
     handler: String,
 }
 
 impl Route {
-    /// Whether the route answers `path`. A parameter matches any one part, and a wildcard the rest.
+    fn takes(&self, method: &str) -> bool {
+        self.methods.iter().any(|each| each.eq_ignore_ascii_case(method) || each.eq_ignore_ascii_case("ANY"))
+    }
+
+    /// Whether the route looks like the one that deletes the user's own account, such as
+    /// `DELETE /settings/profile` or `POST /account/delete`.
+    fn deletes_user(&self) -> bool {
+        const USER: [&str; 5] = ["account", "me", "profile", "user", "users"];
+        const DELETE: [&str; 3] = ["close", "delete", "destroy"];
+        let parts = self.uri.split('/').filter(|part| !part.contains('{'));
+        let words: Vec<&str> = parts.flat_map(|part| part.split(['-', '_'])).filter(|word| !word.is_empty()).collect();
+        let last = words.iter().rev().find(|word| !DELETE.contains(word));
+        last.is_some_and(|word| USER.contains(word))
+            && (self.takes("DELETE") || (self.takes("POST") && words.iter().any(|word| DELETE.contains(word))))
+    }
+
+    /// Whether the route answers a GET request for `path`. A parameter matches any one part, and a
+    /// wildcard the rest.
     fn answers(&self, path: &str) -> bool {
         // A fallback answers every path, usually with the 404 page.
-        if self.uri.ends_with("{fallback}") {
+        if self.uri.ends_with("{fallback}") || !self.takes("GET") {
             return false;
         }
         let path = path.split(['?', '#']).next().unwrap_or_default();
@@ -1369,11 +1488,11 @@ impl Route {
     }
 }
 
-/// The app's GET routes. `None` when the app doesn't build or start.
+/// The app's routes. `None` when the app doesn't build or start.
 fn routes(project: &Project) -> Option<Vec<Route>> {
     ui::step("Building the app to list its routes...");
     let output = Command::new("cargo")
-        .args(["run", "--", "route:list", "--json", "--method=GET"])
+        .args(["run", "--", "route:list", "--json"])
         .current_dir(&project.root)
         .stdin(std::process::Stdio::null())
         .output()
@@ -1567,6 +1686,10 @@ fn release_checks(project: &Project, config: &Config, platform: Option<Platform>
                     )),
             );
         }
+        if config.plugins.media {
+            checks
+                .push(Check::warn(G, "Foreground service declaration", MEDIA_DECLARATION).hint(MEDIA_DECLARATION_FIX));
+        }
     }
 
     if platform.is_none_or(|p| p == Platform::Ios) {
@@ -1605,8 +1728,96 @@ fn release_checks(project: &Project, config: &Config, platform: Option<Platform>
             ),
         }
         checks.extend(build_number_check(project, config, Platform::Ios));
+        checks.extend(app_review_checks(project, config, routes.as_deref()));
     }
     checks
+}
+
+/// What App Review and App Store Connect ask that Lairport can't answer for the app. `routes` tell
+/// whether people can delete their account.
+fn app_review_checks(project: &Project, config: &Config, routes: Option<&[Route]>) -> Vec<Check> {
+    const G: &str = "Release";
+    const GUIDE: &str = "https://docs.lairport.app/app-store-readiness/";
+    const ENCRYPTION: &str = "ITSAppUsesNonExemptEncryption";
+    let file = project.config_file();
+    let native = project.native_dir_name();
+    let mut checks = Vec::new();
+
+    let manifest = format!("{native}/{PRIVACY_MANIFEST}");
+    checks.push(match project.native_dir().join(PRIVACY_MANIFEST).is_file() {
+        true => Check::ok(G, "Privacy manifest", manifest),
+        false => {
+            Check::fail(G, "Privacy manifest", format!("{manifest} is missing, so App Store Connect refuses the app"))
+                .fix("lairport sync")
+        }
+    });
+    checks.push(match config.ios.info_plist.get(ENCRYPTION) {
+        Some(answer) => Check::ok(G, "Export compliance", format!("{ENCRYPTION} = {answer}")),
+        None => Check::warn(
+            G,
+            "Export compliance",
+            "TestFlight holds each build until you answer Apple's encryption question in App Store Connect",
+        )
+        .hint(format!(
+            "to answer it once, set `{ENCRYPTION} = false` under [ios.info_plist] in {file}. That is right only when the app uses no encryption, or only exempt encryption such as HTTPS"
+        )),
+    });
+    let entitlements = config.ios_entitlements();
+    let capabilities: Vec<&str> = entitlements.keys().filter_map(|key| capability(key)).collect();
+    if !capabilities.is_empty() {
+        checks.push(
+            Check::warn(G, "App ID capabilities", format!("{} needs {}", config.app.id, capabilities.join(", "))).hint(
+                "check that each is on for the app ID at https://developer.apple.com/account/resources/identifiers, or the build can't be signed",
+            ),
+        );
+    }
+    if config.plugins.oauth {
+        checks.push(
+            Check::warn(
+                G,
+                "Sign in options",
+                "App Review guideline 4.8 asks for a private way to sign in beside one such as Google or Facebook",
+            )
+            .hint(format!(
+                "offer Sign in with Apple too, unless people sign in only with accounts of your own company. See {GUIDE}"
+            )),
+        );
+    }
+    checks.push(match routes {
+        None => Check::warn(G, "Account deletion", "not checked, because the app doesn't build or start")
+            .hint("run `cargo run -- route:list` to see why"),
+        Some(routes) => match routes.iter().find(|route| route.deletes_user()) {
+            Some(route) => {
+                Check::ok(G, "Account deletion", format!("{} {}", route.methods.join("|"), route.uri))
+            }
+            None => Check::warn(
+                G,
+                "Account deletion",
+                "no route deletes the user, which App Review guideline 5.1.1(v) asks for when people can create an account",
+            )
+            .hint(format!(
+                "add a page where people delete their account, with a route such as `route.delete(\"/settings/profile\", profile::destroy)`. See {GUIDE}"
+            )),
+        },
+    });
+    checks
+}
+
+/// The iOS app's privacy manifest, which `sync` writes in the native app's folder.
+const PRIVACY_MANIFEST: &str = "PrivacyInfo.xcprivacy";
+
+/// What Apple's developer site calls the capability behind an entitlement, or the entitlement's own
+/// name. `None` for one that no app ID needs.
+fn capability(entitlement: &str) -> Option<&str> {
+    Some(match entitlement {
+        "aps-environment" => "Push Notifications",
+        "com.apple.developer.applesignin" => "Sign in with Apple",
+        "com.apple.developer.associated-domains" => "Associated Domains",
+        "com.apple.developer.nfc.readersession.formats" => "NFC Tag Reading",
+        "com.apple.security.application-groups" => "App Groups",
+        other if other.starts_with("com.apple.developer.") => other,
+        _ => return None,
+    })
 }
 
 /// Whether the store takes `app.build`, and the next number it takes when it doesn't. Without the
@@ -1852,7 +2063,11 @@ mod tests {
     }
 
     fn route(uri: &str) -> Route {
-        Route { uri: uri.into(), handler: "app::http::handlers::page".into() }
+        Route {
+            methods: vec!["GET".into(), "HEAD".into()],
+            uri: uri.into(),
+            handler: "app::http::handlers::page".into(),
+        }
     }
 
     fn named<'a>(checks: &'a [Check], name: &str) -> &'a Check {
@@ -2010,6 +2225,46 @@ mod tests {
     }
 
     #[test]
+    fn a_route_that_only_takes_posts_shows_no_page() {
+        let posts = Route { methods: vec!["POST".into()], ..route("/lists") };
+        assert!(!posts.answers("/lists"));
+        assert!(Route { methods: vec!["ANY".into()], ..posts }.answers("/lists"));
+    }
+
+    #[test]
+    fn a_route_that_deletes_the_user_is_found() {
+        for (method, uri, deletes) in [
+            ("DELETE", "/settings/profile", true),
+            ("DELETE", "/users/{user}", true),
+            ("ANY", "/account", true),
+            ("POST", "/account/delete", true),
+            ("POST", "/delete-account", true),
+            ("POST", "/settings/profile", false),
+            ("GET", "/account/delete", false),
+            ("DELETE", "/profile/photo", false),
+            ("DELETE", "/lists/{list}", false),
+            ("DELETE", "/", false),
+        ] {
+            let route = Route { methods: vec![method.into()], ..route(uri) };
+            assert_eq!(route.deletes_user(), deletes, "{method} {uri}");
+        }
+    }
+
+    #[test]
+    fn only_a_full_version_after_an_equals_sign_is_exact() {
+        for (requirement, exact) in [
+            ("=1.0.0", true),
+            ("= 1.0.0-beta.1", true),
+            ("=1.0", false),
+            ("1.0.0", false),
+            ("~1.0.0", false),
+            ("*", false),
+        ] {
+            assert_eq!(is_exact(requirement), exact, "{requirement}");
+        }
+    }
+
+    #[test]
     fn released_paths_need_a_route_that_renders_the_page() {
         let mut server = mockito::Server::new();
         let tabs = |second: &str| {
@@ -2038,7 +2293,7 @@ mod tests {
         assert!(warned.hint.unwrap().contains("A redirect isn't enough"));
         assert_eq!(check(None).status, Status::Warn, "the routes are unknown");
         assert_eq!(check(Some(&[route("/shopping")])).status, Status::Ok);
-        let redirect = Route { uri: "/shopping".into(), handler: "redirect 301 → /lists".into() };
+        let redirect = Route { handler: "redirect 301 → /lists".into(), ..route("/shopping") };
         assert_eq!(check(Some(&[redirect])).status, Status::Warn);
 
         server.reset();

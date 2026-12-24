@@ -135,6 +135,7 @@ pub fn run(cwd: &Path, args: SubmitArgs) -> Result<u8> {
             let track = args.track.clone().unwrap_or_else(|| play_track(&config));
             let key = play_key(&config.app.id)?;
             let account = ServiceAccount::read(&key)?;
+            warn_about_media(&config);
             if args.dry_run {
                 let mut steps =
                     vec![format!("upload {shown} to the {track} track of {} on Google Play", config.app.id)];
@@ -528,6 +529,19 @@ fn add_to_testflight_groups(store: &AppStore, config: &Config, ipa: &Ipa) -> Res
     store.add_to_groups(&build, &ids)?;
     ui::success(format!("Added build {number} to {} on TestFlight.", groups.join(", ")));
     Ok(())
+}
+
+/// What Google Play asks of an app with `media`, whose player is a foreground service. Nothing says
+/// whether the form is filled in, so this is shown each time.
+pub(crate) const MEDIA_DECLARATION: &str = "Google Play asks you to declare why the app plays media in the background";
+pub(crate) const MEDIA_DECLARATION_FIX: &str = "fill in the foreground service permissions form in Play Console under App \
+     content, as https://docs.lairport.app/media/#releasing-to-google-play shows";
+
+/// Says so before a build with `media` goes to Google Play.
+pub(crate) fn warn_about_media(config: &Config) {
+    if config.plugins.media {
+        ui::warn(format!("{MEDIA_DECLARATION}: {MEDIA_DECLARATION_FIX}."));
+    }
 }
 
 /// The warning for an app that leaves Apple's encryption question open. Lairport never answers it, as

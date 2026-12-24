@@ -4111,6 +4111,18 @@ fn submit_android_refuses_a_build_of_another_profile() {
 }
 
 #[test]
+fn submit_android_names_the_media_declaration() {
+    const ASKS: &str = "Google Play asks you to declare why the app plays media in the background";
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    kept_build(root, 11, b"production bundle", |_| {});
+    submit_dry_run(root, &[]).assert().success().stderr(predicate::str::contains(ASKS).not());
+    cli(root).args(["config", "set", "plugins.media", "true"]).assert().success();
+    submit_dry_run(root, &[]).assert().success().stderr(predicate::str::contains(ASKS));
+}
+
+#[test]
 fn submit_with_that_profile_uploads_it() {
     let app = laravel_app();
     let root = app.path();
@@ -5482,6 +5494,156 @@ fn doctor_release_checks_what_the_stores_need() {
     assert!(taken["hint"].as_str().unwrap().contains("set `build = 8` under [app] in lairport.toml"), "{taken}");
     cli(root).args(["config", "set", "app.build", "8"]).assert().success();
     assert_eq!(build_number(&[7])["detail"], "8 is free in Google Play");
+
+    // `media` plays in a foreground service, which has a form in Play Console.
+    assert_eq!(release("Foreground service declaration"), None);
+    cli(root).args(["config", "set", "plugins.media", "true"]).assert().success();
+    let declaration = release("Foreground service declaration").unwrap();
+    assert_eq!(declaration["status"], "warn");
+    assert!(declaration["hint"].as_str().unwrap().contains("media/#releasing-to-google-play"), "{declaration}");
+
+    // iOS: what App Store Connect refuses or holds.
+    let ios = |name: &str| {
+        let mut command = cli(root);
+        crate::home(command.args(["doctor", "--json", "--release", "--platform", "ios"]), &home);
+        let output = without_internet(&mut command).output().unwrap();
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        report["checks"].as_array().unwrap().iter().find(|check| check["name"] == name).cloned()
+    };
+    assert_eq!(ios("Foreground service declaration"), None);
+    assert_eq!(ios("Privacy manifest").unwrap()["status"], "ok");
+    std::fs::remove_file(root.join("apps/native/PrivacyInfo.xcprivacy")).unwrap();
+    let manifest = ios("Privacy manifest").unwrap();
+    assert_eq!((&manifest["status"], &manifest["fix"]), (&"fail".into(), &"lairport sync".into()));
+
+    let compliance = ios("Export compliance").unwrap();
+    assert_eq!(compliance["status"], "warn");
+    assert!(compliance["hint"].as_str().unwrap().contains("`ITSAppUsesNonExemptEncryption = false`"), "{compliance}");
+    let toml = std::fs::read_to_string(&mobile).unwrap();
+    std::fs::write(&mobile, format!("{toml}\n[ios.info_plist]\nITSAppUsesNonExemptEncryption = false\n")).unwrap();
+    assert_eq!(ios("Export compliance").unwrap()["status"], "ok");
+
+    assert_eq!(ios("App ID capabilities"), None);
+    let toml = std::fs::read_to_string(&mobile).unwrap();
+    std::fs::write(&mobile, format!("{toml}\n[deep_links]\nhosts = [\"acme.com\"]\n")).unwrap();
+    let capabilities = ios("App ID capabilities").unwrap();
+    assert_eq!(capabilities["status"], "warn");
+    assert_eq!(capabilities["detail"], "com.acme.app needs Associated Domains");
+}
+
+#[cfg(unix)]
+#[test]
+fn doctor_release_warns_about_app_review() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let checks = |method: &str| {
+        let routes = serde_json::json!([
+            { "methods": ["GET", "HEAD"], "uri": "/", "handler": "app::home" },
+            { "methods": [method], "uri": "/settings/profile", "handler": "app::profile" },
+        ]);
+        fake_program(&root.join("bin/cargo"), &format!("echo '{routes}'\n"));
+        let mut command = cli(root);
+        command.args(["doctor", "--json", "--release", "--platform", "ios"]).env("PATH", root.join("bin"));
+        let output = without_internet(&mut command).output().unwrap();
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        report["checks"].as_array().unwrap().clone()
+    };
+
+    let without = checks("PATCH");
+    let deletion = check(&without, "Account deletion");
+    assert_eq!(deletion["status"], "warn");
+    assert!(deletion["detail"].as_str().unwrap().contains("guideline 5.1.1(v)"), "{deletion}");
+    assert!(!without.iter().any(|check| check["name"] == "Sign in options"), "the app has no oauth");
+
+    let toml = root.join("lairport.toml");
+    let source = std::fs::read_to_string(&toml).unwrap() + "\n[deep_links]\nschemes = [\"acme\"]\n";
+    std::fs::write(&toml, source).unwrap();
+    cli(root).args(["config", "set", "plugins.oauth", "true"]).assert().success();
+    let with = checks("DELETE");
+    assert_eq!(check(&with, "Account deletion")["detail"], "DELETE /settings/profile");
+    let sign_in = check(&with, "Sign in options");
+    assert_eq!(sign_in["status"], "warn");
+    assert!(sign_in["detail"].as_str().unwrap().contains("guideline 4.8"), "{sign_in}");
+}
+
+#[test]
+fn doctor_names_an_unpinned_custom_plugin() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let toml = root.join("lairport.toml");
+    let source = std::fs::read_to_string(&toml).unwrap();
+    let named = |plugins: &str| {
+        std::fs::write(&toml, format!("{source}\n{plugins}")).unwrap();
+        project_checks(root).into_iter().find(|check| check["name"] == "Community plugins")
+    };
+
+    assert_eq!(named(""), None);
+    assert_eq!(named("[plugins.custom.mine]\npath = \"plugins/mine\"\n"), None, "your own code");
+    let pinned = "[plugins.custom.hello]\nversion = \"=1.0.0\"\n\n[plugins.custom.other]\ngit = \"https://github.com/acme/other\"\nrev = \"4f2a91c\"\n";
+    assert_eq!(named(pinned).unwrap()["status"], "ok");
+
+    let loose = "[plugins.custom.hello]\nversion = \"1.0\"\n\n[plugins.custom.other]\ngit = \"https://github.com/acme/other\"\ntag = \"v1\"\n";
+    let warned = named(loose).unwrap();
+    assert_eq!(warned["status"], "warn");
+    assert_eq!(
+        warned["detail"],
+        "tauri-plugin-hello 1.0 also takes releases you haven't tested; tauri-plugin-other uses the tag v1, which its author can move"
+    );
+    std::fs::write(root.join("Cargo.lock"), "[[package]]\nname = \"tauri-plugin-hello\"\nversion = \"1.0.3\"\n")
+        .unwrap();
+    let hint = named(loose).unwrap()["hint"].as_str().unwrap().to_owned();
+    assert!(hint.contains("set `version = \"=1.0.3\"` under [plugins.custom.hello]"), "{hint}");
+    assert!(hint.contains("as `rev`, under [plugins.custom.other]"), "{hint}");
+}
+
+#[test]
+fn doctor_warns_about_tailwind_on_old_iphones() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let minimum = |version: &str| {
+        cli(root).args(["config", "set", "ios.minimum_version", version]).assert().success();
+        project_checks(root).into_iter().find(|check| check["name"] == "iOS minimum version")
+    };
+    assert_eq!(minimum("15.0"), None, "the app has no Tailwind CSS");
+
+    let package = std::fs::read_to_string(root.join("package.json")).unwrap();
+    let with = |version: &str| {
+        let mut package: serde_json::Value = serde_json::from_str(&package).unwrap();
+        package["devDependencies"]["tailwindcss"] = version.into();
+        std::fs::write(root.join("package.json"), package.to_string()).unwrap();
+    };
+    with("^3.4.0");
+    assert_eq!(minimum("15.0"), None);
+    with("^4.3.0");
+    let warned = minimum("16.3").unwrap();
+    assert_eq!(warned["status"], "warn");
+    assert!(warned["hint"].as_str().unwrap().contains("set `minimum_version = \"16.4\"` under [ios]"), "{warned}");
+    assert_eq!(minimum("16.4"), None);
+}
+
+// Its stand-in rustc is a shell script.
+#[cfg(unix)]
+#[test]
+fn doctor_names_an_old_rust() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let rust = |version: &str| {
+        fake_program(&root.join("bin/rustc"), &format!("echo 'rustc {version} (4a4ef493e 2026-03-02)'\n"));
+        let mut command = cli(root);
+        command.args(["doctor", "--json", "--platform", "android"]).env("PATH", root.join("bin"));
+        let report: serde_json::Value = serde_json::from_slice(&command.output().unwrap().stdout).unwrap();
+        check(report["checks"].as_array().unwrap(), "Rust version").clone()
+    };
+    let old = rust("1.94.0");
+    assert_eq!(old["status"], "fail");
+    assert_eq!(old["detail"], "1.94.0, but your app needs Rust 1.99 or newer");
+    assert!(old["hint"].as_str().unwrap().contains("rustup update"), "{old}");
+    assert_eq!(rust("1.99.0")["status"], "ok");
+    assert_eq!(rust("1.101.0-nightly")["status"], "ok");
 }
 
 #[cfg(unix)]
@@ -5507,7 +5669,7 @@ fn doctor_release_checks_that_each_app_path_has_a_route() {
             .map(|uri| serde_json::json!({ "methods": ["GET", "HEAD"], "uri": uri, "domain": null, "handler": "app::page", "middleware": [] }))
             .collect();
         format!(
-            "[ \"$*\" = 'run -- route:list --json --method=GET' ] || exit 1\necho 'a log line'\necho '{}'\n",
+            "[ \"$*\" = 'run -- route:list --json' ] || exit 1\necho 'a log line'\necho '{}'\n",
             serde_json::Value::from(routes)
         )
     };
@@ -8307,6 +8469,7 @@ fn submit_android_build_dry_run_sends_nothing() {
         command
     };
 
+    cli(root).args(["config", "set", "plugins.media", "true"]).assert().success();
     submit(&["8", "--to", "QA testers", "--rollout", "12.5%", "--notes", "Faster sync."])
         .assert()
         .success()
@@ -8317,7 +8480,8 @@ fn submit_android_build_dry_run_sends_nothing() {
         .stderr(predicate::str::contains("profile staging"))
         .stderr(predicate::str::contains("commit 0a1b2c3d"))
         .stderr(predicate::str::contains("roll it out to 12.5% of users first"))
-        .stderr(predicate::str::contains("with the release notes \"Faster sync.\""));
+        .stderr(predicate::str::contains("with the release notes \"Faster sync.\""))
+        .stderr(predicate::str::contains("Google Play asks you to declare why the app plays media"));
     submit(&["7"])
         .assert()
         .success()
