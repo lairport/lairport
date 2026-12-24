@@ -286,24 +286,59 @@ const drafts = await native.db.select('SELECT * FROM drafts ORDER BY id DESC');
 
 Pages can't attach other database files or write SQLite's own schema tables, so make every schema change with `migrate`.
 
-### Sending Requests Offline
+### Offline Requests
 
-The `offline` plugin holds the requests your pages make while the phone is offline, and sends them once it's back online. Send a request with `native.offline.post` or `put`, then check whether it went out or was queued. Call `sync()` once when the app starts, to send anything still waiting from the last launch:
+The `offline` plugin holds the requests your pages make on the phone while your server can't take them, and sends them later, in order. Add the free `idempotent` middleware to the `web` group in `src/app.rs` first, so your server runs a request that is sent twice only once:
+
+```rust
+.with_middleware(|middleware, _| {
+    middleware.web(|web| {
+        web.append(lairport::idempotent);
+    });
+})
+```
+
+Then import the adapter in your app's entry file, so every page sends what still waits, such as from the last launch. In a Vue app, import `@lairport/core/vue` instead:
+
+```tsx title="resources/js/app.tsx"
+import '@lairport/core/react';
+```
+
+Now send a request with `native.offline.post`, `put`, `patch`, or `delete`. The result says whether your server answered, or the request waits on the phone and why:
 
 ```ts
-native.offline.sync();
-
 const result = await native.offline.post('/drafts', { title: 'Lunch' });
 
 if (result.status === 'queued') {
-    native.toast('Saved. It will sync when you are back online.');
+    const messages = {
+        offline: "Saved. It will send when you're back online.",
+        'signed-out': 'Saved. Log in again to send it.',
+        server: "Saved. The server can't take it now, so it will send later.",
+        waiting: 'Saved. It will send after the ones before it.',
+    };
+
+    native.toast(messages[result.reason]);
 } else if (result.response.ok) {
     router.reload({ only: ['drafts'] });
+} else {
+    native.toast('The draft was not saved. Check it and try again.');
 }
+```
 
-const stop = native.offline.onSync(({ failed }) => {
+A `sent` result means that your server gave its final answer, which may be a refusal such as a `422`, so always check `response.ok`. A request that gets no answer within 15 seconds is queued with the reason `offline`. If your handler takes longer than that, move the work to a queued job.
+
+Requests go out by themselves while the app is open: when it starts or comes back to the screen, when the connection returns, and while requests wait, first after 5 seconds and then less often, up to every 5 minutes. If your server sends a `Retry-After` header, the app follows it. You don't need to call `native.offline.sync()`, unless your app doesn't use Inertia; then call it once when the app starts. You may also call it from a "Send now" button. It resolves how many requests were `sent`, `failed`, and are still `pending`, and `blocked` holds the request that the others wait for, or `null`.
+
+To refresh a page after its requests went out, listen with `onSync`. It calls you after every `sync()` your page makes, and after an automatic sync that sent a request or marked one as failed:
+
+```ts
+const stop = native.offline.onSync(({ sent, failed }) => {
     if (failed > 0) router.visit('/drafts/failed');
+    else if (sent > 0) router.reload({ only: ['drafts'] });
 });
+
+// Later, such as when the page unmounts:
+stop();
 ```
 
 Only reload the page after a request was sent. An Inertia request made while the phone is offline can't reach your server, so the app shows its offline page in place of yours, hiding the message that the request was saved. For the same reason, a page that refreshes itself on a timer should skip the refresh while `native.network.online()` returns `false`:
@@ -314,19 +349,170 @@ setInterval(() => {
 }, 4000);
 ```
 
-### Offline Requests
+In a browser and in the desktop app nothing is queued, and each request is sent right away.
 
-The `offline` plugin holds the requests your pages make while the phone is offline, and sends them once it's back online. A request whose response was lost may be sent twice, so your server should run it once. Add the free `idempotent` middleware to the `web` group in `src/app.rs`:
+#### Shared Phones and Logging Out
 
-```rust
-.with_middleware(|middleware, _| {
-    middleware.web(|web| {
-        web.append(lairport::idempotent);
-    });
-})
+A request belongs to the user who made it. It is listed and sent only while that user is signed in, so on a shared phone it never goes out as the next user. Lairport reads the user from the `auth.user.id` that your pages share, as the starter kits do.
+
+If your app shares the user another way, name the user with `native.offline.as` on each page load, and again after each login and logout. It wins over `auth.user` until the next full page load:
+
+```ts
+native.offline.as(user.id);
 ```
 
-The middleware runs a request that carries an `Idempotency-Key` header once. A key belongs to the session that sent it, or, for a request without a session, to its `Authorization` header, so one user never gets another user's response; a request with neither runs as usual. The first successful (`2xx`) response to a `POST`, `PUT`, `PATCH`, or `DELETE` request is kept for 24 hours, and a retry with the same key, method, path, and query string gets it back, with an `Idempotent-Replayed: true` header, instead of running your handler again. Sending the same key with a different body returns a `422`, so always send a new key with each new request. A retry that arrives while the first attempt is still running gets a `409`, which the offline plugin retries later. Redirects and error responses are not kept, so a retry runs again. `lairport install offline` prints the middleware line as a next step.
+An Inertia login needs nothing more. If you log people in with your own `fetch`, call `as(null)` before it, so nothing goes out while the session changes hands, then name the new user:
+
+```ts
+native.offline.as(null);
+
+const response = await fetch('/login', { method: 'POST', headers, body: JSON.stringify(form) });
+
+native.offline.as(response.ok ? (await response.json()).id : null);
+```
+
+When a user logs out, their requests stay on the phone until they log in again. If they would rather not keep them, call `clear()` before the logout request. It deletes the user's requests and those with no owner, and leaves other users' requests alone. The work is lost for good, so ask first. The confirmation needs `dialog = true` under `[plugins]`:
+
+```ts
+const waiting = await native.offline.queued();
+
+if (waiting.length > 0 && (await native.dialog.confirm('Delete the changes that were not sent yet?', { okLabel: 'Delete', cancelLabel: 'Keep' }))) {
+    await native.offline.clear();
+}
+
+router.post('/logout');
+```
+
+The requests are not encrypted on the phone, so don't queue passwords or other secrets.
+
+#### When a Request Fails
+
+A queued request that your server refuses, such as with a `422`, a `403`, or a `404`, is marked `failed`, and the next one goes out. A `401`, an expired CSRF token, a `409`, `426`, or `429`, and a server that is away with a `502`, `503`, or `504` are not refusals: the request waits, and so do the ones after it. Any other `5xx`, such as a `500`, also waits at first. After 8 in a row, over at least an hour, the request is marked `failed`, so one broken request can't block the rest.
+
+A failed request stays on the phone until someone decides. List them with `queued()`, send one again with `retry(id)`, or drop it with `forget(id)`:
+
+```tsx
+import { native, type OfflineRequest } from '@lairport/core';
+import { useEffect, useState } from 'react';
+
+export default function FailedRequests() {
+    const [failed, setFailed] = useState<OfflineRequest[]>([]);
+
+    async function refresh() {
+        setFailed((await native.offline.queued()).filter(({ status }) => status === 'failed'));
+    }
+
+    useEffect(() => {
+        void refresh();
+
+        return native.offline.onSync(() => void refresh());
+    }, []);
+
+    return failed.map(({ id, data, response }) => (
+        <div key={id}>
+            <p>{JSON.stringify(data)}</p>
+            {response?.status === 0 && <p>The server may have saved this already.</p>}
+            <button onClick={() => native.offline.retry(id).then(refresh)}>Send Again</button>
+            <button onClick={() => native.offline.forget(id).then(refresh)}>Delete</button>
+        </div>
+    ));
+}
+```
+
+The `response` of a request holds your server's last answer. A `status` of `0` means the page couldn't read the answer: it was a redirect, or your handler took too long. The handler may have run, so let the user decide before you send the request again.
+
+A request that was made while nobody was signed in, or before Lairport 0.14, has no `owner`. While a user is signed in it is listed as `failed` and is not sent, and `retry(id)` sends it as that user. If an older version sent it and got a redirect, your server may have saved it already, so a retry can save it twice.
+
+#### What Works Without a Connection
+
+A web page needs your server to open, so without a connection the app shows its offline page. A page that is already open keeps working, and its `native.offline` requests wait on the phone.
+
+A [native screen](/one-repository/#native-screens) with `save_offline = true` in its rule opens again without a connection, and with the `offline` plugin its forms wait on the phone too. The app says "Saved. It will send when you're back online.", and the form goes out when the app next opens a page of your server. Such a form belongs to the user you named with `native.offline.as`, or else to the page's `auth.user`. A form with files, or on a page that names no user, asks the user to connect first. These forms usually answer with a redirect, so their routes need `lairport::idempotent`.
+
+`native.offline` sends JSON, so it refuses a `File`, a `Blob`, or a `FormData` anywhere in the data, in a browser too. Save the text offline, then upload the file with [`native.files.upload`](/transfers/) while the phone is online. It needs `transfer = true` under `[plugins]`:
+
+```ts
+const result = await native.offline.post('/receipts', { title });
+
+if (result.status === 'sent' && result.response.ok) {
+    const { id } = await result.response.json();
+    await native.files.upload(`/receipts/${id}/photo`, photo, { field: 'photo' });
+}
+```
+
+A request may arrive hours after it was made, and the last one to arrive wins. If someone else may have changed the record in the meantime, send the `updated_at` that the page showed, and refuse the request when the record has a newer one:
+
+```rust title="src/http/handlers/drafts.rs"
+use laravel::auth::Authenticated;
+use laravel::http::Json;
+use laravel::model::update;
+use laravel::prelude::*;
+use laravel::time::Timestamp;
+use laravel::validation::invalid;
+
+use crate::models::{Draft, User};
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct UpdateDraft {
+    #[validate(required, max_length(255))]
+    title: String,
+    #[validate(required)]
+    updated_at: Timestamp,
+}
+
+pub async fn update(
+    Authenticated(user): Authenticated<User>,
+    mut draft: Draft,
+    Valid(form): Valid<UpdateDraft>,
+) -> laravel::Result<Json<Draft>> {
+    laravel::abort_unless(draft.user_id == user.id, 403)?;
+
+    if draft.updated_at != form.updated_at {
+        invalid!(updated_at => "This draft was changed on another device.");
+    }
+
+    update!(draft { title: form.title }).await?;
+
+    Ok(Json(draft))
+}
+```
+
+The request is then marked `failed` with a `422`. Don't answer with a `409`, because the app would send the request again and again. Two edits of one draft that wait together carry the same `updated_at`, so the second is refused as well.
+
+Phones may hold requests for days. When you change a route that receives them, keep the old path and its fields working for a few weeks. The [Updating Installed Apps](/updating-installed-apps/#keeping-old-paths-working) guide shows how.
+
+#### Answering Offline Requests
+
+Answer an offline request with JSON when you can. A page can't read a redirect, so when your handler answers a signed-in user with one, `lairport::idempotent` turns it into a `204` that counts as sent. Without the middleware the page can't tell what happened: `post()` resolves `sent` with a response that isn't `ok`, and a queued request is marked `failed`, although your handler ran.
+
+This also means that a redirect which reports a failure would count as sent, and the user's work would be lost. Validation and `invalid!` already answer an offline request with a `422` and the errors as JSON. A handler that returns `redirect!(...).with_errors(errors)` doesn't, so return the errors themselves. Middleware of your own that redirects a signed-in user, such as to a billing page, must answer an offline request with JSON too:
+
+```rust title="src/http/middleware/subscribed.rs"
+use laravel::auth::Authenticated;
+use laravel::http::{Next, middleware};
+use laravel::prelude::*;
+
+use crate::http::handlers::billing;
+use crate::models::User;
+
+#[middleware]
+pub async fn subscribed(
+    Authenticated(user): Authenticated<User>,
+    request: Request,
+    next: Next,
+) -> laravel::Result<Response> {
+    if user.subscribed {
+        return Ok(next.run(request).await);
+    }
+
+    laravel::abort_if(request.expects_json(), 403)?;
+
+    Ok(redirect!(billing::show).into_response())
+}
+```
+
+Every attempt of a request carries the same `Idempotency-Key` header. The key belongs to the signed-in user, so it still works after they log in again. Without a user it belongs to the session, and without a session to the `Authorization` header. The first successful answer to an offline request is kept for 7 days, and a repeated request gets it back instead of running your handler again. Answers to requests with a key of your own, which don't come from `native.offline`, are kept for 24 hours. The [Laravel Server](/laravel-server/) guide describes the middleware in full.
 
 Turnkey premium plugins, such as in-app purchases with RevenueCat, Apple Pay and Google Pay, and background geolocation, are planned for a later release.
 

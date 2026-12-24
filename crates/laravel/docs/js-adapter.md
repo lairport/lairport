@@ -286,19 +286,22 @@ The paid plugins are not in the desktop app, so the desktop app treats them as a
 | `native.db.statement(sql, bindings?)` | Runs any other statement, such as `CREATE INDEX`. | Throws. | `sqlite = true`. A paid plugin. |
 | `native.db.transaction(queries)` | Runs every `[sql, bindings?]` pair in the list, or none of them. | Throws. | `sqlite = true`. A paid plugin. |
 | `native.db.migrate(migrations)` | Runs the migrations that have not run yet, in the order given, records them, and resolves their names. | Throws. | `sqlite = true`. A paid plugin. |
-| `native.offline.post(url, data?)`, `.put`, `.patch`, `.delete` | Sends a JSON request with the session cookie and CSRF token. When the phone is offline, it queues the request on the phone. Resolves `{ status: 'sent', response }` or `{ status: 'queued', id }`. | Sends right away and never queues. Resolves `{ status: 'sent', response }`. | `offline = true`. A paid plugin. |
-| `native.offline.queued()` | Every queued request, oldest first, including failed ones. | `[]` | `offline = true`. A paid plugin. |
-| `native.offline.sync()` | Sends the pending requests now, in order. Resolves `{ sent, failed, pending }`. | `{ sent: 0, failed: 0, pending: 0 }` | `offline = true`. A paid plugin. |
-| `native.offline.onSync(callback)` | Calls `callback` after every sync. Returns a function that stops listening. | Never called, since nothing is queued. | `offline = true`. A paid plugin. |
+| `native.offline.post(url, data?)`, `.put`, `.patch`, `.delete` | Sends a JSON request with the session cookie and CSRF token. Resolves `{ status: 'sent', response }` with the server's final answer, which can be a refusal, or `{ status: 'queued', id, reason }` when the request waits on the phone. `reason` is `'offline'`, also after 15 seconds without an answer, `'signed-out'`, `'server'`, or `'waiting'`, behind earlier requests. Data with a file is refused. | Sends right away and never queues. Resolves `{ status: 'sent', response }`. | `offline = true`. A paid plugin. |
+| `native.offline.queued()` | The signed-in user's queued requests, oldest first, including failed ones. Each has `id`, `owner`, `method`, `url`, `data`, `queuedAt`, `attempts`, `status`, and `response`, the server's last answer. A request with no owner has `owner: null`, and is listed as `failed` while a user is signed in. | `[]` | `offline = true`. A paid plugin. |
+| `native.offline.sync()` | Sends the pending requests now, in order. Requests also go out by themselves, so call it only for something like a "Send now" button, or at startup in an app without Inertia. Resolves `{ sent, failed, pending, blocked }`, where `blocked` is the request that the others wait for, or `null`. | `{ sent: 0, failed: 0, pending: 0, blocked: null }` | `offline = true`. A paid plugin. |
+| `native.offline.onSync(callback)` | Calls `callback` with the same summary after every `sync()` your page calls, and after an automatic sync that sent a request or marked one `failed`. Returns a function that stops listening. | Never called, since nothing is queued. | `offline = true`. A paid plugin. |
+| `native.offline.retry(id)` | Puts a failed request back in the queue as the signed-in user's, and starts a sync. | Does nothing. | `offline = true`. A paid plugin. |
 | `native.offline.forget(id)` | Removes a queued request, such as a failed one the user dismissed. | Does nothing. | `offline = true`. A paid plugin. |
+| `native.offline.clear()` | Deletes the signed-in user's queued requests and those with no owner. Call it before the logout request, once the user agrees to lose them. | Does nothing. | `offline = true`. A paid plugin. |
+| `native.offline.as(user)` | Says whose requests these are, by the user's ID, or `null` for nobody, in an app whose pages don't share `auth.user.id`. It holds until the next full page load. | Nothing is queued, so it changes nothing. | `offline = true`. A paid plugin. |
 
 ## Using the Paid Plugins
 
 Six groups of methods above come from paid plugins: `secureStorage`, `biometricLogin`, `privacyScreen`, `oauth`, `db`, and `offline`. Paid plugins come from the `lairport` Cargo registry, which needs a sign-in with `lairport login`, and they are part of a Lairport Cloud plan. The [Status](/status/) page lists the stage of each one.
 
-If your app lacks a paid plugin, its call throws an error that names the `[plugins]` line and the `lairport` registry in `.cargo/config.toml`. The `lairport install` command adds the `[plugins]` line, and `lairport sync` adds the registry.
+If your app lacks a paid plugin, its call throws an error that names the `[plugins]` line and the `lairport` registry in `.cargo/config.toml`. The `lairport install` command adds the `[plugins]` line, and `lairport sync` adds the registry. `offline` is different: in an app without it, `native.offline.post()` sends the request right away, and nothing is queued.
 
-The `offline` plugin also needs the free `idempotent` middleware in the `web` group of your server, so that a request resent after a lost response runs once. The [Native Plugins](/native-plugins/) guide shows how to add it.
+The `offline` plugin also needs the free `idempotent` middleware in the `web` group of your server, so that a request resent after a lost response runs once. The [Offline Requests](/native-plugins/#offline-requests) guide shows how to add it, and what to do when a request fails.
 
 ## Calling a Plugin You Haven't Enabled
 
@@ -312,7 +315,7 @@ On Android, the page shrinks when the keyboard opens, so it stays above the keyb
 
 ## Exported Types
 
-The package also exports the TypeScript types for the values above: `Platform`, `NativeProp`, `NativeChrome`, `ImpactStyle`, `ShareData`, `NotificationOptions`, `AuthenticateOptions`, `VerificationMethod`, `Coordinates`, `ScanOptions`, `PushToken`, `PushNotification`, `BiometricLoginOptions`, `PrivacyScreenState`, `OAuthProvider`, `OAuthTokens`, `Bindings`, `OfflineRequest`, `OfflineResult`, `SyncSummary`, and `Native`. It also exports the `nativeChrome()` function, which reads a `native` prop and returns the same `header` and `tabs` values as `useNativeChrome()`.
+The package also exports the TypeScript types for the values above: `Platform`, `NativeProp`, `NativeChrome`, `ImpactStyle`, `ShareData`, `NotificationOptions`, `AuthenticateOptions`, `VerificationMethod`, `Coordinates`, `ScanOptions`, `PushToken`, `PushNotification`, `BiometricLoginOptions`, `PrivacyScreenState`, `OAuthProvider`, `OAuthTokens`, `Bindings`, `OfflineRequest`, `OfflineReason`, `OfflineResult`, `SyncSummary`, and `Native`. It also exports the `nativeChrome()` function, which reads a `native` prop and returns the same `header` and `tabs` values as `useNativeChrome()`.
 
 ## Next Steps
 
