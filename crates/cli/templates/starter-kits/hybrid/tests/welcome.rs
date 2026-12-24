@@ -17,7 +17,10 @@ async fn the_app_starts_at_logging_in(app: Application) {
 async fn the_app_gets_its_styles_from_the_server(app: Application) {
     let page = app
         .get("/login")
-        .header("user-agent", "Mozilla/5.0 (Linux; Android 15) Lairport/1.0.0 (android; header; tabs)")
+        .header(
+            "user-agent",
+            "Mozilla/5.0 (Linux; Android 15) Lairport/1.0.0 (android; header; tabs)",
+        )
         .await;
     page.assert_ok();
     page.assert_see_html("<html data-app");
@@ -41,7 +44,10 @@ async fn only_the_apps_own_scripts_run_on_a_page(app: Application) {
     let nonce = format!(r#"nonce="{}""#, nonce.expect("the policy has a nonce"));
 
     let html = page.text();
-    let tags = html.split("<script").skip(1).filter_map(|script| script.split('>').next());
+    let tags = html
+        .split("<script")
+        .skip(1)
+        .filter_map(|script| script.split('>').next());
     // Inertia's page data is JSON, which never runs.
     let scripts: Vec<_> = tags.filter(|tag| !tag.contains("application/json")).collect();
     assert!(!scripts.is_empty(), "run `npm run build` first");
