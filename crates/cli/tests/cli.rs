@@ -269,6 +269,28 @@ fn the_workflows_keep_paid_crates_out_of_a_public_cache() {
     }
 }
 
+/// The guide "Releasing from GitHub Actions" shows this file, and the developer copies it.
+#[test]
+fn the_release_workflow_runs_commands_the_cli_has() {
+    let text = include_str!("../templates/workflow-release.yml");
+    let workflow = &YamlLoader::load_from_str(text).unwrap()[0];
+    let mut commands = Vec::new();
+    for (_, job) in workflow["jobs"].as_hash().unwrap() {
+        let runs = job["steps"].as_vec().unwrap().iter().filter_map(|step| step["run"].as_str());
+        commands.extend(runs.flat_map(str::lines).map(str::trim).filter(|line| line.starts_with("lairport ")));
+    }
+    assert_eq!(commands.len(), 4, "{commands:?}");
+    for command in commands {
+        let cli = <lairport::Cli as clap::Parser>::try_parse_from(command.split_whitespace());
+        match cli.unwrap_or_else(|error| panic!("{command}: {error}")).command {
+            // The tag started the workflow, so it is there already.
+            lairport::Command::Submit(args) => assert!(!args.tag, "{command}"),
+            lairport::Command::Build(args) => assert!(args.release, "{command}"),
+            other => panic!("{command}: {other:?}"),
+        }
+    }
+}
+
 /// Runs the script of the step `name` in the workflow `file` as GitHub does, and gives its outputs.
 #[cfg(unix)]
 fn workflow_step(root: &Path, file: &str, job: &str, name: &str, env: (&str, &str)) -> String {
@@ -313,7 +335,13 @@ fn the_workflow_looks_for_native_changes() {
     commit();
     assert_eq!(native("resources/css/app.css"), "native=false\n");
     assert_eq!(native("public/logo.png"), "native=false\n", "not the app's icon yet");
-    for path in ["lairport.toml", "apps/native/src/lib.rs", "crates/shared/src/lib.rs", "resources/native/icon.png"] {
+    for path in [
+        "lairport.toml",
+        "apps/native/src/lib.rs",
+        "crates/shared/src/lib.rs",
+        "resources/native/icon.png",
+        "lang/fr.json",
+    ] {
         assert_eq!(native(path), "native=true\n", "{path}");
     }
 
