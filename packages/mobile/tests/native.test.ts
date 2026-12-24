@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { type DesktopDownload, MediaError, MicrophoneError, native, NativeError, nativeChrome } from '../src/index';
+import { type DesktopDownload, MediaError, MicrophoneError, native, NativeError, nativeChrome, PushError } from '../src/index';
 import { useNative as useReactNative } from '../src/react';
 import { useNative as useVueNative } from '../src/vue';
 import { fakePage, globals, inApp, notInApp } from './helpers';
@@ -131,7 +131,7 @@ describe('inside the app', () => {
     });
 
     it('calls the haptics plugin commands with their argument names', async () => {
-        const invoke = inApp();
+        const invoke = inApp('Mozilla/5.0 (Linux; Android 14)');
 
         await native.haptics.impact();
         await native.haptics.impact('rigid');
@@ -351,10 +351,32 @@ describe('inside the app', () => {
         send({ message: { timestamp: 3, coords: { latitude: 0, longitude: 0, accuracy: 1 } }, index: 3 });
         expect(seen).toHaveLength(2);
 
-        // Stopped before the plugin's watch started: it's cleared as soon as it starts.
+        // Stopped before the plugin's watch started: it never starts.
+        invoke.mockClear();
         native.location.watch(() => {})();
         await tick();
-        expect(invoke).toHaveBeenLastCalledWith('plugin:geolocation|clear_watch', { channelId: 8 });
+        expect(invoke.mock.calls.map(([command]) => command)).toEqual(['plugin:geolocation|check_permissions']);
+    });
+
+    it('stops a watch that the plugin has not answered, and once more when it does', async () => {
+        let answer = () => {};
+        const invoke = inApp('Mozilla/5.0 (Linux; Android 14)', (command) =>
+            command.endsWith('|watch_position') ? new Promise<void>((resolve) => (answer = resolve)) : { location: 'granted' },
+        );
+        (globals.window as Record<string, Record<string, unknown>>).__TAURI_INTERNALS__.transformCallback = () => 7;
+        const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+        const cleared = () => invoke.mock.calls.filter(([command]) => command === 'plugin:geolocation|clear_watch');
+
+        const stop = native.location.watch(() => {});
+        await tick();
+        expect(cleared()).toEqual([]);
+
+        stop();
+        expect(cleared()).toEqual([['plugin:geolocation|clear_watch', { channelId: 7 }]]);
+
+        answer();
+        await tick();
+        expect(cleared()).toHaveLength(2);
     });
 
     it('opens pages in the in-app browser, and says how to enable it', async () => {
@@ -590,7 +612,7 @@ describe('inside the app', () => {
 
     it('shows the system alert and confirm, reading custom labels back as OK or not', async () => {
         const answers = ['Ok', 'Cancel', 'Delete', 'Keep'];
-        const invoke = inApp(undefined, (command) => (command === 'plugin:dialog|message' ? answers.shift() : undefined));
+        const invoke = inApp('Mozilla/5.0 (Linux; Android 14)', (command) => (command === 'plugin:dialog|message' ? answers.shift() : undefined));
 
         await native.dialog.alert('Saved.', { title: 'Receipts' });
         expect(invoke).toHaveBeenLastCalledWith('plugin:dialog|message', { message: 'Saved.', title: 'Receipts', kind: undefined, buttons: 'Ok' });
@@ -609,11 +631,128 @@ describe('inside the app', () => {
         expect(await native.dialog.confirm('Delete receipt 43?', { okLabel: 'Delete', cancelLabel: 'Keep' })).toBe(false);
     });
 
+    it.each([
+        [{ cancelLabel: 'Not yet' }, ['OK', 'Not yet']],
+        [{ okLabel: 'Send' }, ['Send', 'Cancel']],
+        [{ cancelLabel: 'Yes' }, ['OK', 'Yes']],
+        [{ cancelLabel: 'Ok' }, ['OK', 'Ok']],
+    ])('confirms with %o only when the user presses the first button', async (options, labels) => {
+        let pressed = labels[0];
+        const invoke = inApp('Mozilla/5.0 (Linux; Android 14)', () => pressed);
+
+        expect(await native.dialog.confirm('Send now?', options)).toBe(true);
+        expect(invoke.mock.lastCall?.[1]).toMatchObject({ buttons: { OkCancelCustom: labels } });
+
+        pressed = labels[1];
+        expect(await native.dialog.confirm('Send now?', options)).toBe(false);
+    });
+
+    it("shows the app's own dialog on iOS", async () => {
+        let ok = true;
+        const invoke = inApp(undefined, () => ({ ok }));
+
+        await native.dialog.alert('Saved.', { title: 'Receipts', kind: 'warning' });
+        expect(await native.dialog.confirm('Sign out?')).toBe(true);
+        ok = false;
+        expect(await native.dialog.confirm('Send now?', { okLabel: 'Send', cancelLabel: 'Not yet' })).toBe(false);
+
+        // Without a `cancelLabel` the dialog has only OK.
+        expect(invoke.mock.calls).toEqual([
+            ['plugin:lairport|message_dialog', { title: 'Receipts', message: 'Saved.', okLabel: undefined, cancelLabel: undefined }],
+            ['plugin:lairport|message_dialog', { title: undefined, message: 'Sign out?', okLabel: undefined, cancelLabel: 'Cancel' }],
+            ['plugin:lairport|message_dialog', { title: undefined, message: 'Send now?', okLabel: 'Send', cancelLabel: 'Not yet' }],
+        ]);
+    });
+
+    it("shows the plugin's dialog in an iOS app without its own", async () => {
+        const invoke = inApp(undefined, (command) => {
+            if (command.startsWith('plugin:lairport|')) {
+                throw 'lairport.message_dialog not allowed. Command not found';
+            }
+
+            return 'Ok';
+        });
+
+        await native.dialog.alert('Saved.');
+        expect(await native.dialog.confirm('Sign out?')).toBe(true);
+        expect(invoke.mock.calls.map(([command]) => command)).toEqual([
+            'plugin:lairport|message_dialog',
+            'plugin:dialog|message',
+            'plugin:lairport|message_dialog',
+            'plugin:dialog|message',
+        ]);
+    });
+
+    it('shows no second dialog on iOS when the first one fails', async () => {
+        const invoke = inApp(undefined, () => {
+            throw 'The app has no window to show the dialog in.';
+        });
+
+        await expect(native.dialog.confirm('Sign out?')).rejects.toThrow('no window');
+        await expect(native.dialog.alert('Saved.')).rejects.toThrow('no window');
+        expect(invoke).toHaveBeenCalledTimes(2);
+        expect(invoke).not.toHaveBeenCalledWith('plugin:dialog|message', expect.anything());
+    });
+
+    it("plays haptics through the app's own command on iOS, all but `vibrate`", async () => {
+        const invoke = inApp();
+
+        await native.haptics.impact();
+        await native.haptics.impact('rigid');
+        await native.haptics.success();
+        await native.haptics.warning();
+        await native.haptics.error();
+        await native.haptics.selection();
+        await native.haptics.vibrate(300);
+
+        expect(invoke.mock.calls).toEqual([
+            ['plugin:lairport|haptic', { kind: 'impact', style: 'medium' }],
+            ['plugin:lairport|haptic', { kind: 'impact', style: 'rigid' }],
+            ['plugin:lairport|haptic', { kind: 'notification', style: 'success' }],
+            ['plugin:lairport|haptic', { kind: 'notification', style: 'warning' }],
+            ['plugin:lairport|haptic', { kind: 'notification', style: 'error' }],
+            ['plugin:lairport|haptic', { kind: 'selection' }],
+            ['plugin:haptics|vibrate', { duration: 300 }],
+        ]);
+    });
+
+    it('plays haptics through the plugin in an older iOS app', async () => {
+        const invoke = inApp(undefined, (command) => {
+            if (command.startsWith('plugin:lairport|')) {
+                throw 'Command plugin:lairport|haptic not allowed by ACL';
+            }
+        });
+
+        await native.haptics.impact('heavy');
+        await native.haptics.success();
+        await native.haptics.selection();
+        expect(invoke.mock.calls.filter(([command]) => command.startsWith('plugin:haptics|'))).toEqual([
+            ['plugin:haptics|impact_feedback', { style: 'heavy' }],
+            ['plugin:haptics|notification_feedback', { type: 'success' }],
+            ['plugin:haptics|selection_feedback', undefined],
+        ]);
+    });
+
+    it('does nothing on iOS with haptics off, naming only the plugin in a debug build', async () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        inApp(undefined, (command) => {
+            throw command === 'plugin:lairport|haptic'
+                ? 'Command haptic not found. Set `haptics = true` under [plugins] in lairport.toml.'
+                : 'plugin haptics not found';
+        });
+        (globals.window as Record<string, unknown>).__LAIRPORT__ = { platform: 'ios', debug: true };
+
+        await native.haptics.success();
+        await native.haptics.selection();
+        expect(warn.mock.calls).toEqual([[expect.stringContaining('This app has no `haptics`.')]]);
+        warn.mockRestore();
+    });
+
     it('says how to enable dialogs, and opens links through the opener every app has', async () => {
         // A fresh module, which no dialog has answered yet.
         vi.resetModules();
         const { native } = await import('../src/index');
-        const invoke = inApp();
+        const invoke = inApp('Mozilla/5.0 (Linux; Android 14)');
         invoke.mockRejectedValueOnce('Command plugin:dialog|message not allowed by ACL');
         await expect(native.dialog.confirm('Sure?')).rejects.toThrow('`dialog = true` under [plugins] in lairport.toml');
 
@@ -1080,6 +1219,77 @@ describe('push notifications', () => {
         delete globals.location;
     });
 
+    describe('without an answer from the push service', () => {
+        /** A promise that the test settles. */
+        function settling() {
+            let resolve!: (value: string) => void;
+            let reject!: (error: unknown) => void;
+            const promise = new Promise<string>((...settle) => ([resolve, reject] = settle));
+
+            return { promise, resolve, reject };
+        }
+
+        /** An app whose registrations answer when the test settles them. */
+        function registering(allow: () => unknown = () => 'granted') {
+            const registrations: ReturnType<typeof settling>[] = [];
+            const invoke = inApp('Mozilla/5.0 (Linux; Android 14)', (command) => {
+                if (command.endsWith('|request_permission')) {
+                    return allow();
+                }
+
+                if (command.endsWith('|register_for_push_notifications')) {
+                    registrations.push(settling());
+
+                    return registrations.at(-1)!.promise;
+                }
+            });
+            (globals.window as Record<string, Record<string, unknown>>).__TAURI_INTERNALS__.transformCallback = () => 0;
+
+            return { invoke, registrations };
+        }
+
+        beforeEach(() => void vi.useFakeTimers());
+        afterEach(() => void vi.useRealTimers());
+
+        it('rejects after 15 seconds, ignores a late answer, and can register again', async () => {
+            const { registrations } = registering();
+            const failed = vi.fn();
+            native.push.register().catch(failed);
+
+            await vi.advanceTimersByTimeAsync(14_999);
+            expect(failed).not.toHaveBeenCalled();
+            await vi.advanceTimersByTimeAsync(1);
+            expect(failed).toHaveBeenCalledOnce();
+            const error = failed.mock.calls[0][0];
+            expect(error).toBeInstanceOf(PushError);
+            expect(error).toBeInstanceOf(NativeError);
+            expect(error).toMatchObject({ name: 'PushError', code: 'timeout', plugin: 'push-notifications' });
+
+            const again = native.push.register();
+            await vi.advanceTimersByTimeAsync(0);
+            registrations[0].reject('Timeout waiting for device token');
+            registrations[1].resolve('fcm-token');
+            expect(await again).toEqual({ token: 'fcm-token', platform: 'android' });
+            expect(vi.getTimerCount()).toBe(0);
+        });
+
+        it('waits as long as the user takes to allow notifications', async () => {
+            const permission = settling();
+            const { registrations } = registering(() => permission.promise);
+            const settled = vi.fn();
+            const token = native.push.register();
+            token.then(settled, settled);
+
+            await vi.advanceTimersByTimeAsync(60_000);
+            expect(settled).not.toHaveBeenCalled();
+
+            permission.resolve('granted');
+            await vi.advanceTimersByTimeAsync(0);
+            registrations[0].resolve('fcm-token');
+            expect(await token).toEqual({ token: 'fcm-token', platform: 'android' });
+        });
+    });
+
     it('returns null when the user says no', async () => {
         inApp('Mozilla/5.0 (Linux; Android 14)', (command) =>
             command === 'plugin:notifications|request_permission' ? 'denied' : command.endsWith('is_permission_granted') ? false : 'unexpected',
@@ -1378,6 +1588,116 @@ describe('toasts, action sheets, and the screen lock', () => {
         delete globals.window;
         expect(await native.dialog.actionSheet({ actions: ['Share'] })).toBeNull();
         await native.toast('Saved');
+    });
+});
+
+describe('native.screen.keepAwake', () => {
+    /** Stands in for the WebView's or browser's own wake lock, listing the locks it gave out. */
+    function withWakeLock(request?: () => Promise<unknown>) {
+        const locks: { released: boolean }[] = [];
+        const listeners = new Set<() => void>();
+        const give = async () => {
+            const lock = { released: false, release: async () => void (lock.released = true) };
+            locks.push(lock);
+
+            return lock;
+        };
+        const asked = vi.fn(request ?? give);
+        (globals.navigator as Record<string, unknown>).wakeLock = { request: asked };
+        const document = {
+            visibilityState: 'visible',
+            addEventListener: (_: string, listener: () => void) => listeners.add(listener),
+            removeEventListener: (_: string, listener: () => void) => listeners.delete(listener),
+        };
+        globals.document = document;
+        const turn = async (state: string) => {
+            document.visibilityState = state;
+            listeners.forEach((listener) => listener());
+            await new Promise((resolve) => setTimeout(resolve, 0));
+        };
+
+        return { locks, asked, turn, held: () => locks.filter((lock) => !lock.released).length };
+    }
+
+    afterEach(async () => {
+        await native.screen.allowSleep();
+    });
+
+    it.each(['Mozilla/5.0 (Linux; Android 14)', undefined])('asks the phone app', async (agent) => {
+        const invoke = inApp(agent);
+        const { asked } = withWakeLock();
+
+        await native.screen.keepAwake();
+        await native.screen.allowSleep();
+        expect(invoke.mock.calls).toEqual([
+            ['plugin:lairport|keep_awake', { on: true }],
+            ['plugin:lairport|keep_awake', { on: false }],
+        ]);
+        expect(asked).not.toHaveBeenCalled();
+    });
+
+    it('does nothing in an app older than the command', async () => {
+        inApp('Mozilla/5.0 (Linux; Android 14)').mockImplementation(async () => {
+            throw 'lairport.keep_awake not allowed. Command not found';
+        });
+
+        await native.screen.keepAwake();
+        await native.screen.allowSleep();
+    });
+
+    it.each(['a browser', 'the desktop app'])("uses the page's wake lock in %s", async (where) => {
+        const invoke = inApp('Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0)');
+        if (where === 'a browser') {
+            globals.window = {};
+        }
+        const { asked, held } = withWakeLock();
+
+        await native.screen.keepAwake();
+        await native.screen.keepAwake();
+        expect(asked).toHaveBeenCalledWith('screen');
+        expect(held()).toBe(1);
+
+        await native.screen.allowSleep();
+        expect(held()).toBe(0);
+        expect(invoke).not.toHaveBeenCalled();
+    });
+
+    it('takes the lock again when the user comes back to the page, until `allowSleep`', async () => {
+        globals.navigator = {};
+        const { locks, turn, held } = withWakeLock();
+        await native.screen.keepAwake();
+
+        // The browser lets go of the lock when the page is hidden.
+        locks[0].released = true;
+        await turn('hidden');
+        expect(held()).toBe(0);
+        await turn('visible');
+        expect(held()).toBe(1);
+
+        await native.screen.allowSleep();
+        await turn('visible');
+        expect(held()).toBe(0);
+    });
+
+    it('lets go of a lock that arrives after `allowSleep`', async () => {
+        globals.navigator = {};
+        const { held, locks } = withWakeLock();
+
+        const awake = native.screen.keepAwake();
+        await native.screen.allowSleep();
+        await awake;
+        expect(locks).toHaveLength(1);
+        expect(held()).toBe(0);
+    });
+
+    it('does nothing where the page has no wake lock, or may not take it', async () => {
+        await native.screen.keepAwake();
+        await native.screen.allowSleep();
+
+        globals.navigator = {};
+        const { asked } = withWakeLock(() => Promise.reject(new Error('The battery is low.')));
+        await native.screen.keepAwake();
+        expect(asked).toHaveBeenCalledOnce();
     });
 });
 

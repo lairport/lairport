@@ -230,6 +230,8 @@ const METHODS: Record<string, Method> = {
     'app.onBack': {},
     'screen.lock': { command: 'plugin:lairport|lock_orientation' },
     'screen.unlock': {},
+    'screen.keepAwake': { command: 'plugin:lairport|keep_awake' },
+    'screen.allowSleep': {},
     'haptics.impact': { plugin: 'haptics' },
     'haptics.success': { plugin: 'haptics' },
     'haptics.warning': { plugin: 'haptics' },
@@ -903,31 +905,62 @@ function tellApp(command: string, args?: Record<string, unknown>): void {
     });
 }
 
+/** Runs `own`, a command of the app's own, on iOS. Runs `plugin` elsewhere, and in an iOS app without that command. */
+async function onIos<T>(own: () => Promise<T>, plugin: () => Promise<T>): Promise<T> {
+    if (native.platform() !== 'ios') {
+        return plugin();
+    }
+
+    try {
+        return await own();
+    } catch (error) {
+        if (!(error instanceof UnsupportedError)) {
+            throw error;
+        }
+
+        return plugin();
+    }
+}
+
+/**
+ * Plays a haptic: `own` with the app's command on iOS, where the plugin's can crash, as it leaves
+ * the main thread, and `command` with the plugin.
+ *
+ * Upstream: https://github.com/tauri-apps/plugins-workspace/issues/2471. Remove when the haptics
+ * plugin makes its generators on the main thread.
+ */
+async function playHaptic(own: { kind: string; style?: string }, command: string, args?: Record<string, unknown>): Promise<void> {
+    await onIos<unknown>(
+        () => call('plugin:lairport|haptic', own),
+        () => callExtra(command, args),
+    );
+}
+
 /** Haptics. An app without the plugin does nothing, so a missing tap never breaks a form. */
 const haptics = {
     /** A tap, as when a view lands or snaps into place. */
     async impact(style: ImpactStyle = 'medium'): Promise<void> {
-        await callExtra('plugin:haptics|impact_feedback', { style });
+        await playHaptic({ kind: 'impact', style }, 'plugin:haptics|impact_feedback', { style });
     },
 
     /** The haptic for a task that succeeded. */
     async success(): Promise<void> {
-        await callExtra('plugin:haptics|notification_feedback', { type: 'success' });
+        await playHaptic({ kind: 'notification', style: 'success' }, 'plugin:haptics|notification_feedback', { type: 'success' });
     },
 
     /** The haptic for a task that needs attention. */
     async warning(): Promise<void> {
-        await callExtra('plugin:haptics|notification_feedback', { type: 'warning' });
+        await playHaptic({ kind: 'notification', style: 'warning' }, 'plugin:haptics|notification_feedback', { type: 'warning' });
     },
 
     /** The haptic for a task that failed. */
     async error(): Promise<void> {
-        await callExtra('plugin:haptics|notification_feedback', { type: 'error' });
+        await playHaptic({ kind: 'notification', style: 'error' }, 'plugin:haptics|notification_feedback', { type: 'error' });
     },
 
     /** The light tick of a changing selection, such as a picker value. */
     async selection(): Promise<void> {
-        await callExtra('plugin:haptics|selection_feedback');
+        await playHaptic({ kind: 'selection' }, 'plugin:haptics|selection_feedback');
     },
 
     /** Vibrates for the given number of milliseconds. */
@@ -966,18 +999,38 @@ interface BiometricStatus {
     errorCode?: string;
 }
 
+/** Whether this is an app that can check it's the user: on a phone or a Mac, not on Windows or Linux. */
+function checksBiometrics(): boolean {
+    return native.isMobile() || native.platform() === 'macos';
+}
+
+/** Whether a Mac app refused as it has no Touch ID, like those from before 0.14. There `native.biometrics` does nothing. */
+function macWithoutTouchId(error: unknown): boolean {
+    return native.platform() === 'macos' && error instanceof UnsupportedError;
+}
+
+/**
+ * Checks that it's the user, on phones and with Touch ID on a Mac. Needs `biometric = true` under
+ * [plugins]. The desktop app on Windows and Linux has no biometrics, as a browser has none.
+ */
 const biometrics = {
     /**
      * How `authenticate` will check it's the user: `'face'`, `'fingerprint'`, or `'iris'` when one
-     * is set up, `'passcode'` when the phone only has a passcode, PIN, or pattern, and `null`
-     * when it has none or this is not the phone app. The desktop app has no biometrics yet.
+     * is set up, `'passcode'` when the device only has a passcode, PIN, pattern, or a Mac's
+     * password, and `null` when it has none or this is not the app on a phone or a Mac.
      */
     async method(): Promise<VerificationMethod | null> {
-        if (!phone()) {
+        if (!checksBiometrics()) {
             return null;
         }
 
-        const status = await call<BiometricStatus>('plugin:biometric|status');
+        const status = await call<BiometricStatus>('plugin:biometric|status').catch((error) => {
+            if (!macWithoutTouchId(error)) {
+                throw error;
+            }
+
+            return undefined;
+        });
 
         if (status?.isAvailable) {
             return ({ 2: 'face', 3: 'iris', 4: 'iris' } as const)[status.biometryType ?? 1] ?? 'fingerprint';
@@ -987,7 +1040,7 @@ const biometrics = {
     },
 
     /**
-     * Whether `authenticate` can check it's the user, with biometrics or the phone's passcode.
+     * Whether `authenticate` can check it's the user, with biometrics or the device's passcode.
      * Call `method()` to tell which.
      */
     async available(): Promise<boolean> {
@@ -995,10 +1048,10 @@ const biometrics = {
     },
 
     /**
-     * Asks the user to confirm it's them, with biometrics or else the phone's passcode. Resolves
+     * Asks the user to confirm it's them, with biometrics or else the device's passcode. Resolves
      * `true` once they do, and `false` when they cancel, fail, or the device can't check,
      * including in a browser. Call `verify()` to tell which. Pass `allowDeviceCredential: false`
-     * to accept biometrics only. Throws `UnsupportedError` in an app without the plugin.
+     * to accept biometrics only. Throws `UnsupportedError` in a phone app without the plugin.
      *
      * The answer goes to your page, and your server can't check it. Use it to guard the screen, not
      * as access control: a route that needs proof must ask for a password or a passkey itself.
@@ -1009,7 +1062,7 @@ const biometrics = {
 
     /**
      * Asks as `authenticate` does, and says why when it could not confirm it's the user. A browser
-     * and the desktop app answer `unavailable`.
+     * and the desktop app on Windows and Linux answer `unavailable`.
      *
      * ```ts
      * const check = await native.biometrics.verify('Unlock your wallet');
@@ -1020,7 +1073,7 @@ const biometrics = {
      * ```
      */
     async verify(reason: string, options: AuthenticateOptions = {}): Promise<VerificationResult> {
-        if (!phone()) {
+        if (!checksBiometrics()) {
             return { verified: false, reason: 'unavailable' };
         }
 
@@ -1035,6 +1088,10 @@ const biometrics = {
 
             return { verified: true };
         } catch (error) {
+            if (macWithoutTouchId(error)) {
+                return { verified: false, reason: 'unavailable' };
+            }
+
             if (!(error instanceof NativeError) || unreachable(error)) {
                 throw error;
             }
@@ -1045,11 +1102,11 @@ const biometrics = {
 };
 
 /**
- * Whether a phone without usable biometrics has a passcode. iOS reports a missing passcode in
+ * Whether a device without usable biometrics has a passcode. iOS and macOS report a missing one in
  * the biometric status; Android's WebView can't tell, so the app's own plugin asks the system.
  */
 async function hasPasscode(status: BiometricStatus | undefined): Promise<boolean> {
-    if (native.platform() === 'ios') {
+    if (native.platform() !== 'android') {
         return status !== undefined && status.errorCode !== 'passcodeNotSet';
     }
 
@@ -1303,6 +1360,22 @@ async function openPicker<T>(method: string, command: string, options: Record<st
 const USE_FILE_INPUT = 'On a phone and in a browser, use `<input type="file">`, which gives your page a `File`.';
 
 /**
+ * Shows a dialog, resolving whether the user pressed OK. On iOS it's the app's own, as the plugin's
+ * may never show there. The plugin answers with the pressed button, `ok` for OK.
+ *
+ * Upstream: https://github.com/tauri-apps/plugins-workspace/issues/3237. Remove when the dialog
+ * plugin answers without a view controller.
+ */
+async function showDialog(message: string, options: ConfirmOptions, buttons: unknown, ok: string): Promise<boolean> {
+    const { title, kind, okLabel, cancelLabel } = options;
+
+    return onIos(
+        async () => (await call<{ ok: boolean }>('plugin:lairport|message_dialog', { title, message, okLabel, cancelLabel }))?.ok ?? false,
+        async () => (await call<string>('plugin:dialog|message', { message, title, kind, buttons })) === ok,
+    );
+}
+
+/**
  * The system's own alert and confirm dialogs, and the desktop's file pickers. Needs
  * `dialog = true` under [plugins]. In a browser the first two are `window.alert` and
  * `window.confirm`.
@@ -1311,7 +1384,7 @@ const dialog = {
     /** Shows `message` with an OK button, resolving once the user closes it. */
     async alert(message: string, options: AlertOptions = {}): Promise<void> {
         if (internals()) {
-            await call('plugin:dialog|message', { message, title: options.title, kind: options.kind, buttons: 'Ok' });
+            await showDialog(message, { title: options.title, kind: options.kind }, 'Ok', 'Ok');
 
             return;
         }
@@ -1324,12 +1397,17 @@ const dialog = {
     /** Asks the user to confirm `message`, resolving `true` when they press OK. */
     async confirm(message: string, options: ConfirmOptions = {}): Promise<boolean> {
         if (internals()) {
-            const { okLabel, cancelLabel } = options;
-            // Custom labels come back as the pressed button's label.
-            const buttons = okLabel || cancelLabel ? { OkCancelCustom: [okLabel ?? 'OK', cancelLabel ?? 'Cancel'] } : 'OkCancel';
-            const result = await call<string>('plugin:dialog|message', { message, title: options.title, kind: options.kind, buttons });
+            const cancelLabel = options.cancelLabel || 'Cancel';
+            const shown = { ...options, okLabel: options.okLabel || undefined, cancelLabel };
 
-            return result === 'Ok' || result === 'Yes' || (okLabel !== undefined && result === okLabel);
+            if (!options.okLabel && !options.cancelLabel) {
+                return showDialog(message, shown, 'OkCancel', 'Ok');
+            }
+
+            // Custom labels come back as the pressed button's label.
+            const ok = options.okLabel || 'OK';
+
+            return showDialog(message, shown, { OkCancelCustom: [ok, cancelLabel] }, ok);
         }
 
         return typeof window !== 'undefined' && typeof window.confirm === 'function' && window.confirm(message);
@@ -1511,12 +1589,43 @@ function toastInPage(message: string, seconds: number): void {
 /** The ways the app turns, as `native.screen.lock` takes them. */
 export type ScreenOrientation = 'portrait' | 'landscape';
 
+/** Whether the page asked to keep the screen on, and the wake lock that does so outside the phone app. */
+let awake = false;
+let wakeLock: WakeLockSentinel | undefined;
+
+/** Takes the page's wake lock, where there is one. The system may refuse it, such as on a low battery. */
+async function takeWakeLock(): Promise<void> {
+    try {
+        const lock = await navigator.wakeLock.request('screen');
+
+        // `allowSleep` came first.
+        if (!awake) {
+            await lock.release();
+
+            return;
+        }
+
+        const earlier = wakeLock;
+        wakeLock = lock;
+        await earlier?.release();
+    } catch {
+        // The screen sleeps as usual.
+    }
+}
+
+/** The system drops the wake lock of a hidden page, so takes it again once the page is back. */
+function wakeOnReturn(): void {
+    if (document.visibilityState === 'visible') {
+        void takeWakeLock();
+    }
+}
+
 /**
- * Which way the screen turns. Locks stay within `orientation` under [app] in lairport.toml, and
- * last until `unlock()` or the app restarts. A browser and the desktop app don't turn, and an app
- * older than this command can't lock, so there both do nothing.
+ * Which way the screen turns, and whether it sleeps. Locks stay within `orientation` under [app] in
+ * lairport.toml, and last until `unlock()` or the app restarts. A browser and the desktop app don't
+ * turn, and an app older than these commands doesn't have them, so there they do nothing.
  */
-const screenTurns = {
+const screen = {
     /** Keeps the app upright or on its side, such as for a video, until `unlock()`. */
     async lock(orientation: ScreenOrientation): Promise<void> {
         await callExtra('plugin:lairport|lock_orientation', { orientation });
@@ -1525,6 +1634,49 @@ const screenTurns = {
     /** Lets the app turn the ways lairport.toml allows again. */
     async unlock(): Promise<void> {
         await callExtra('plugin:lairport|lock_orientation', {}, 'screen.unlock');
+    },
+
+    /**
+     * Keeps the screen on, such as while a recipe or a ticket shows, until `allowSleep()`. Call it
+     * when the page mounts: a full page load lets the screen sleep again, and an Inertia visit
+     * doesn't. A browser and the desktop app do the same where they can.
+     *
+     *     onMounted(() => native.screen.keepAwake());
+     *     onUnmounted(() => native.screen.allowSleep());
+     */
+    async keepAwake(): Promise<void> {
+        if (phone()) {
+            await callExtra('plugin:lairport|keep_awake', { on: true });
+
+            return;
+        }
+
+        if (typeof navigator === 'undefined' || !navigator.wakeLock) {
+            return;
+        }
+
+        awake = true;
+        document.addEventListener('visibilitychange', wakeOnReturn);
+        await takeWakeLock();
+    },
+
+    /** Lets the screen sleep again after `keepAwake()`. */
+    async allowSleep(): Promise<void> {
+        if (phone()) {
+            await callExtra('plugin:lairport|keep_awake', { on: false }, 'screen.allowSleep');
+
+            return;
+        }
+
+        if (!awake) {
+            return;
+        }
+
+        awake = false;
+        document.removeEventListener('visibilitychange', wakeOnReturn);
+        const lock = wakeLock;
+        wakeLock = undefined;
+        await lock?.release();
     },
 };
 
@@ -1918,7 +2070,8 @@ const geolocation = {
         if (phone()) {
             watchOnPhone(
                 (coordinates) => watching && callback(coordinates),
-                (clear) => (watching ? (stop = clear) : clear()),
+                () => watching,
+                (clear) => (stop = clear),
             ).catch((error) => {
                 if (unreachable(error)) {
                     console.error(error.message);
@@ -1958,13 +2111,18 @@ async function locationAllowed(): Promise<boolean> {
 }
 
 /**
- * Starts the geolocation plugin's watch, which sends each position down a channel, and hands
- * `started` the function that clears it. Errors the plugin sends down the channel are skipped.
+ * Starts the geolocation plugin's watch, unless the page stopped `watching` while the user was
+ * asked. The plugin sends each position down a channel, and errors, which are skipped. `started`
+ * gets the function that clears the watch before the plugin answers, as an older one never does.
  */
-async function watchOnPhone(callback: (coordinates: Coordinates) => void, started: (clear: () => void) => void): Promise<void> {
+async function watchOnPhone(
+    callback: (coordinates: Coordinates) => void,
+    watching: () => boolean,
+    started: (clear: () => void) => void,
+): Promise<void> {
     const tauri = internals();
 
-    if (!tauri?.transformCallback || !(await locationAllowed())) {
+    if (!tauri?.transformCallback || !(await locationAllowed()) || !watching()) {
         return;
     }
 
@@ -1979,8 +2137,15 @@ async function watchOnPhone(callback: (coordinates: Coordinates) => void, starte
         }
     });
 
-    await call('plugin:geolocation|watch_position', { options: LOCATION_OPTIONS, channel: `__CHANNEL__:${channel}` });
-    started(() => void call('plugin:geolocation|clear_watch', { channelId: channel }).catch(() => {}));
+    const clear = () => void call('plugin:geolocation|clear_watch', { channelId: channel }).catch(() => {});
+    const watch = call('plugin:geolocation|watch_position', { options: LOCATION_OPTIONS, channel: `__CHANNEL__:${channel}` });
+    started(clear);
+    await watch;
+
+    // The page's clear may have come before the plugin had the watch.
+    if (!watching()) {
+        clear();
+    }
 }
 
 function pick({ latitude, longitude, accuracy }: Coordinates): Coordinates {
@@ -2184,6 +2349,22 @@ export interface PushToken {
     token: string;
     /** Which service the token is for. */
     platform: 'ios' | 'android';
+}
+
+/** Why the phone could not register for push notifications, as `PushError`'s `code` says it. */
+export type PushErrorCode = 'timeout';
+
+/**
+ * The phone could not register for push notifications. `code` is `timeout` when Apple's or Google's
+ * push service gave no token within 15 seconds, such as on a network that blocks it.
+ */
+export class PushError extends NativeError {
+    declare readonly code: PushErrorCode;
+
+    constructor(message: string, code: PushErrorCode, cause?: unknown) {
+        super(message, code, 'push-notifications', cause);
+        this.name = 'PushError';
+    }
 }
 
 interface ChannelMessage {
@@ -2400,11 +2581,41 @@ function pushNotification(payload: PushPayload | undefined): PushNotification {
 const tapCallbacks = new Set<(notification: PushNotification) => void>();
 let tapsReady: Promise<void> | undefined;
 
+/**
+ * The phone's push token. The plugin may never answer on iOS when Apple's service doesn't, so this
+ * stops waiting after 15 seconds.
+ *
+ * Upstream: https://github.com/Choochmeque/tauri-plugin-notifications/pull/283. Remove when the
+ * plugin's own timeout always answers.
+ */
+async function pushToken(): Promise<string | undefined> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<never>((_, reject) => {
+        timer = setTimeout(
+            () =>
+                reject(
+                    new PushError(
+                        "The push service gave this phone no token within 15 seconds. Check the phone's connection, and call `native.push.register()` again, such as on the next page.",
+                        'timeout',
+                    ),
+                ),
+            15_000,
+        );
+    });
+
+    try {
+        return await Promise.race([call<string>('plugin:notifications|register_for_push_notifications'), timeout]);
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
 const push = {
     /**
      * Asks the user to allow notifications, then registers the phone for push notifications.
      * Resolves the token to send to your server, or `null` when the user says no or the page is
-     * not in the phone app. Call it on every launch, such as after login: tokens change.
+     * not in the phone app. Call it on every launch, such as after login: tokens change. Rejects
+     * with a `PushError` when the push service doesn't answer within 15 seconds.
      *
      * Tapping a notification whose data has a `url`, such as `/orders/42`, opens that page.
      */
@@ -2422,7 +2633,7 @@ const push = {
         }
 
         await listenForTaps();
-        const token = await call<string>('plugin:notifications|register_for_push_notifications');
+        const token = await pushToken();
 
         return token ? { token, platform: native.platform() as 'ios' | 'android' } : null;
     },
@@ -7979,7 +8190,7 @@ export const native = {
 
     app,
     navigation,
-    screen: screenTurns,
+    screen,
     haptics,
     biometrics,
     browser,

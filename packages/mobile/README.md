@@ -52,13 +52,14 @@ Give each item a `label`, and an `href` to visit or an `onClick` to run. `icon`,
 | `native.supports(feature)` | Whether the installed app has a plugin such as `'camera'`, a method such as `'gallery.save'`, or one of your own commands. `false` in an app built before Lairport 0.14. | `false` |
 | `native.app.info()` | `{ platform, version, lairport, plugins }`. What an older app doesn't say is `null`. | `null` |
 | `native.app.atLeast(version)` | Whether the installed app is this version or newer, such as `'1.4.0'`. | `false` |
+| `native.screen.keepAwake()`, `.allowSleep()` | Keeps the screen on, such as while a ticket shows, and lets it sleep again. Call `keepAwake` when the page mounts, as a full page load ends it. | The same, where the browser can. |
 | `native.haptics.impact(style?)`, `.success()`, `.warning()`, `.error()`, `.selection()`, `.vibrate(ms)` | Haptic feedback. Needs `haptics = true`. | Nothing. |
-| `native.biometrics.method()` | `'face'`, `'fingerprint'`, `'iris'`, or `'passcode'`, or `null` when there is none. Needs `biometric = true`. | `null` |
+| `native.biometrics.method()` | `'face'`, `'fingerprint'`, `'iris'`, or `'passcode'`, or `null` when there is none. On phones and macOS, where it is Touch ID. Windows and Linux apps answer as a browser does. Needs `biometric = true`. | `null` |
 | `native.biometrics.available()` | Whether `authenticate` can check it's the user. Needs `biometric = true`. | `false` |
 | `native.biometrics.authenticate(reason, options?)` | `true` once the user confirms, `false` if they cancel. Your server can't check the answer. Needs `biometric = true` and `permissions.biometrics`. | `false` |
 | `native.biometrics.verify(reason, options?)` | Asks the same, and answers `{ verified: true }`, or `{ verified: false, reason }` with `'cancelled'`, `'lockout'`, `'unavailable'`, or `'failed'`. Needs `biometric = true` and `permissions.biometrics`. | The reason `'unavailable'`. |
 | `native.notifications.requestPermission()`, `.granted()`, `.send(title, options?)` | Local notifications. Needs `permissions.notifications`, and `push-notifications = true` on phones. | Web notifications. |
-| `native.push.register()`, `.unregister()`, `.onTap(callback)`, `.onReceive(callback)` | Push notifications. Needs `push-notifications = true` and `permissions.notifications`. | `null`, and nothing. |
+| `native.push.register()`, `.unregister()`, `.onTap(callback)`, `.onReceive(callback)` | Push notifications. `register` throws a `PushError` with the code `'timeout'` when the push service doesn't answer within 15 seconds. Needs `push-notifications = true` and `permissions.notifications`. | `null`, and nothing. |
 | `native.push.registerWith(url)` | Registers as `register` does, and posts `{ token, platform }` to a route of your app with the user's session. Rejects when your server refuses it. Needs `push-notifications = true` and `permissions.notifications`. | `null`, and sends nothing. |
 | `native.storage.get(key, fallback?)`, `.put(key, value)`, `.has(key)`, `.forget(key)` | Small JSON values kept between launches. Needs `store = true`. | `localStorage`. |
 | `native.clipboard.copy(text)`, `.read()` | The system clipboard. Needs `clipboard-manager = true`. | The browser's clipboard. |

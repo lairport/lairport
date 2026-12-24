@@ -105,6 +105,57 @@ describe('biometric checks', () => {
         await expect(native.biometrics.verify('Unlock Acme')).rejects.toBeInstanceOf(UnsupportedError);
     });
 
+    describe('in the desktop app', () => {
+        function onDesktop(platform: string, reply?: (command: string) => unknown) {
+            const invoke = inApp('', reply);
+            (globals.window as Record<string, unknown>).__LAIRPORT__ = { platform };
+
+            return invoke;
+        }
+
+        it('asks for Touch ID on a Mac', async () => {
+            const invoke = onDesktop('macos', (command) =>
+                command === 'plugin:biometric|status' ? { isAvailable: true, biometryType: 1 } : undefined,
+            );
+
+            expect(await native.biometrics.method()).toBe('fingerprint');
+            expect(await native.biometrics.available()).toBe(true);
+            expect(await native.biometrics.authenticate('Unlock Acme')).toBe(true);
+            expect(invoke).toHaveBeenLastCalledWith('plugin:biometric|authenticate', expect.objectContaining({ reason: 'Unlock Acme' }));
+
+            invoke.mockRejectedValueOnce({ message: 'User canceled', code: 'userCancel' });
+            expect(await native.biometrics.verify('Unlock Acme')).toEqual({ verified: false, reason: 'cancelled' });
+        });
+
+        it("offers the password of a Mac without Touch ID, which only the plugin's status tells", async () => {
+            let errorCode = 'biometryNotAvailable';
+            const invoke = onDesktop('macos', () => ({ isAvailable: false, biometryType: 0, errorCode }));
+
+            expect(await native.biometrics.method()).toBe('passcode');
+            errorCode = 'passcodeNotSet';
+            expect(await native.biometrics.method()).toBeNull();
+            expect(invoke).not.toHaveBeenCalledWith('plugin:lairport|device_secure', undefined);
+        });
+
+        it('has none in a Mac app from before it asked for Touch ID', async () => {
+            onDesktop('macos').mockImplementation(notInApp);
+
+            expect(await native.biometrics.method()).toBeNull();
+            expect(await native.biometrics.available()).toBe(false);
+            expect(await native.biometrics.authenticate('Unlock Acme')).toBe(false);
+            expect(await native.biometrics.verify('Unlock Acme')).toEqual({ verified: false, reason: 'unavailable' });
+        });
+
+        it.each(['windows', 'linux'])('asks nothing on %s', async (platform) => {
+            const invoke = onDesktop(platform);
+
+            expect(await native.biometrics.method()).toBeNull();
+            expect(await native.biometrics.available()).toBe(false);
+            expect(await native.biometrics.authenticate('Unlock Acme')).toBe(false);
+            expect(invoke).not.toHaveBeenCalled();
+        });
+    });
+
     it('is unavailable in a browser', async () => {
         expect(await native.biometrics.verify('Unlock Acme')).toEqual({ verified: false, reason: 'unavailable' });
     });
