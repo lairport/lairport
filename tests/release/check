@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Tests wait-for-checks against made-up runs, with fake-gh in place of `gh`, then unassigned-jobs,
 # the step of retry-runners.yml, audit, the upload step of publish-npm.yml, how make-released-app
-# reads crates.io and the last step of laravel-rust.yml. Needs jq.
+# reads crates.io, the last step of laravel-rust.yml and the files that workflows give to
+# `node --test`. Needs jq.
 #
 #   tests/release/check
 set -euo pipefail
@@ -425,5 +426,13 @@ passes 0.5 0.5 ""
 title="a pass on a laravel-rust older than the tested one"
 passes 0.10 0.9 ""
 
+# Node 24, which the workflows install, takes a folder after `node --test` for a module and fails.
+# Newer versions run the tests in it, so the mistake can pass on a laptop.
+title="the files for node --test"
+said="$(cd "$here/../.." && grep -ohE 'node --test .+' .github/workflows/*.yml | sort -u | while read -r _ _ files; do
+    for file in $files; do [[ "$file" == --* || -f "$file" ]] || echo "$file is not a file"; done
+done)"
+if [[ -z "$said" ]]; then echo "ok: $title"; else wrong "a workflow names something else"; fi
+
 ((failures == 0)) || { echo "$failures checks failed." >&2; exit 1; }
-echo "wait-for-checks, unassigned-jobs, the retry, audit, the npm upload, make-released-app and the laravel-rust issue pass their tests."
+echo "wait-for-checks, unassigned-jobs, the retry, audit, the npm upload, make-released-app, the laravel-rust issue and the files for node --test pass their tests."

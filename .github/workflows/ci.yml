@@ -190,7 +190,7 @@ jobs:
       # The script that every app puts in its pages, against the Inertia that `npm ci` installed.
       - name: Test the app's page script
         working-directory: .
-        run: node --test crates/config/tests/page/
+        run: node --test crates/config/tests/page/*.test.mjs
 
       - run: npm test
       - run: npm run types:check
