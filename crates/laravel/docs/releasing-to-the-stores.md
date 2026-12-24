@@ -319,7 +319,8 @@ GitHub Actions can build your app and upload it when you push a tag, so nobody n
 # Raise `version` and `build` under [app] in lairport.toml, run `lairport sync`, commit, then:
 #     git tag app-v1.2.0+42 && git push origin app-v1.2.0+42
 # The tag starts the upload, so run `lairport submit` without --tag. If one job fails, choose
-# "Re-run failed jobs": a store refuses a build number it already has.
+# "Re-run failed jobs": a store refuses a build number it already has. When the log says "the upload
+# worked", don't run that job again. Do what the error says.
 #
 # Add these secrets under Settings, Secrets and variables, Actions. `base64 < file` prints a file as text.
 #   ANDROID_KEYSTORE_BASE64     ~/.lairport/keystores/<app.id>.jks, in base64. `lairport credentials
