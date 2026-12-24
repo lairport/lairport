@@ -16,10 +16,13 @@ use flate2::Compression;
 use flate2::write::GzEncoder;
 use lairport_config::Config;
 use miette::{Result, miette};
+use semver::Version;
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 
+use crate::artifact;
 use crate::commands::credentials::profile_flag;
+use crate::commands::init::PACKAGE_NAME;
 use crate::commands::release::with_profile;
 use crate::commands::submit::{confirm_release, play_track, release_steps, warn_about_media};
 use crate::http::Progress;
@@ -164,6 +167,38 @@ impl Cloud {
                 return Ok(build);
             }
         }
+    }
+
+    /// Has the cloud send `build` to a store, and asks only once. When the reply is lost, a submission
+    /// that `build` didn't have before says that the cloud took it.
+    fn submit(&self, app_id: &str, build: &Value, track: &str, body: Value) -> Result<()> {
+        let path = format!("/v1/builds/{}", build["id"].as_str().unwrap_or_default());
+        let reason = match self.send("POST", &format!("{path}/submit"), Some(body)) {
+            Ok((200..=299, _)) => return Ok(()),
+            Ok((status, value)) if !transient(status) => return Err(self.refusal(status, &value)),
+            Ok((status, value)) => busy(status, &value),
+            Err(error) => error.to_string(),
+        };
+        // First, so a request that is still on its way can land before the build is read.
+        pause(1);
+        let submissions = |build: &Value| build["submissions"].as_array().cloned().unwrap_or_default();
+        let earlier = submissions(build);
+        let taken = self.get_retrying(&path).is_ok_and(|now| {
+            submissions(&now)
+                .iter()
+                .any(|each| each["track"] == track && !earlier.iter().any(|other| other["id"] == each["id"]))
+        });
+        if taken {
+            return Ok(());
+        }
+        Err(miette!(
+            code = "cloud::submit_unknown",
+            help = format!(
+                "it may still show up: look at {} before you run this command again",
+                self.app_url(app_id, "/submissions")
+            ),
+            "Lairport Cloud did not say whether it took the submission: {reason}"
+        ))
     }
 
     /// The source of a build an earlier run made, with its `state` and the parts already uploaded.
@@ -368,7 +403,10 @@ pub fn build(
         ui::info("Stopped. Nothing was uploaded.");
         return Ok(1);
     }
-    let lairport_version = project.recorded_version()?.map(|version| version.to_string());
+    // The cloud builds with the version that made the native files, else the newest in Cargo.lock, as
+    // it reads a repository.
+    let locked = || project.locked(PACKAGE_NAME).iter().filter_map(|(version, _)| Version::parse(version).ok()).max();
+    let lairport_version = project.recorded_version()?.or_else(locked).map(|version| version.to_string());
     check_sources(project, config)?;
     let format = kind.format();
     let format = format.as_str();
@@ -1010,7 +1048,7 @@ pub(crate) fn submit_build(
         return Ok(1);
     }
     let body = json!({ "destination": to, "rollout": release.rollout, "notes": release.notes });
-    cloud.call("POST", &format!("/v1/builds/{id}/submit"), Some(with_profile(body, profile)))?;
+    cloud.submit(&config.app.id, &build, &track, with_profile(body, profile))?;
     follow_submission(&cloud, config, &built, id)
 }
 
@@ -1450,6 +1488,12 @@ fn save(
     let signed = build["signed"].as_bool().unwrap_or(false);
     let path = dir.join(format!("build-{number}{}.{format}", if signed { "" } else { "-unsigned" }));
     download(cloud, id, build, &artifact, &path)?;
+    let test_key = build["signing"] == "test_key";
+    let profile = profile_of(build);
+    if format == "aab" {
+        artifact::record_cloud_aab(&path, profile, build["git"]["sha"].as_str(), signed && !test_key)
+            .map_err(cannot_write(&dir))?;
+    }
 
     let shown = ui::relative(&path, &project.root);
     ui::data("artifacts", [&shown]);
@@ -1474,7 +1518,6 @@ fn save(
         ui::next_steps(&set_up_key);
         return Ok(());
     }
-    let test_key = build["signing"] == "test_key";
     if test_key {
         ui::warn(format!(
             "Built {shown}, signed with a test key because Lairport Cloud has no upload key for {}. It installs on phones, but Google Play won't take it.",
@@ -1497,8 +1540,12 @@ fn save(
     }
     let next = if format == "apk" {
         (format!("adb install {shown}"), "install it on a phone connected by USB")
+    } else if project.config_with(Some(profile)).is_ok() {
+        let flag = profile_flag(Some(profile).filter(|name| *name != PRODUCTION));
+        (format!("lairport submit android --path {shown}{flag}"), "upload it to Google Play")
     } else {
-        (format!("lairport submit android --path {shown}"), "upload it to Google Play")
+        // This machine doesn't know a profile that only the dashboard has.
+        (format!("lairport submit android --build {number}"), "have Lairport Cloud send it to Google Play")
     };
     ui::next_steps(&[(next.0.as_str(), next.1)]);
     Ok(())

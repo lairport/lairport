@@ -466,6 +466,8 @@ fn unfit_for_stores(record: &BuildRecord, config: &Config) -> String {
         format!("loads {url}, a quick tunnel that stops working when `lairport dev` stops")
     } else if record.platform == Platform::Ios.tauri() {
         "was not built for the App Store".into()
+    } else if record.file.ends_with("-unsigned.aab") {
+        "is unsigned, so Google Play won't take it".into()
     } else {
         "is a debug build".into()
     }

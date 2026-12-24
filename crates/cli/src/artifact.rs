@@ -11,7 +11,7 @@ use plist::{Dictionary, Value};
 use serde::{Deserialize, Serialize};
 
 use crate::cloud::sha256;
-use crate::project::{Project, cannot_read, write_atomic};
+use crate::project::{Project, cannot_read, local_url, write_atomic};
 use crate::ui;
 
 /// Where finished phone builds go, relative to the project root, as `<profile>/<version>-<build>/`.
@@ -31,7 +31,8 @@ pub struct BuildRecord {
     pub server_url: String,
     pub version: String,
     pub build: u32,
-    /// Whether a store may get it: not --debug, not a development build, and a public server.url.
+    /// Whether a store may get it: signed, not --debug, not a development build, and a public
+    /// server.url.
     pub store: bool,
     /// The commit that was checked out, when the project is a Git checkout.
     pub commit: Option<String>,
@@ -91,6 +92,66 @@ pub fn builds(project: &Project, profile: &str, extension: &str) -> Vec<(PathBuf
         .collect();
     found.sort_by_key(|(modified, ..)| std::cmp::Reverse(*modified));
     found.into_iter().map(|(_, path, record)| (path, record)).collect()
+}
+
+/// Writes a record beside an .aab that Lairport Cloud built. What the cloud chose for it, such as its
+/// build number and what a dashboard profile changes, is read from the .aab itself. One that doesn't
+/// say gets no record.
+pub fn record_cloud_aab(path: &Path, profile: &str, commit: Option<&str>, signed: bool) -> std::io::Result<()> {
+    let dir = path.parent().unwrap_or(Path::new(""));
+    let file = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let before = records(dir);
+    let mut kept = before.clone();
+    kept.retain(|other| other.file != file);
+    if let Some(app) = read_aab(path) {
+        let store =
+            signed && !app.picks_server && !local_url(&app.server_url) && !crate::tunnel::is_quick(&app.server_url);
+        kept.push(BuildRecord {
+            sha256: sha256(path)?,
+            file,
+            platform: "android".into(),
+            app_id: app.id,
+            profile: profile.to_owned(),
+            server_url: app.server_url,
+            version: app.version,
+            build: app.build,
+            store,
+            commit: commit.map(str::to_owned),
+        });
+    }
+    if kept == before {
+        return Ok(());
+    }
+    write_atomic(&dir.join(RECORDS_FILE), serde_json::to_string_pretty(&kept)? + "\n")
+}
+
+/// What an .aab says about itself.
+#[derive(Debug, PartialEq, Eq)]
+struct Aab {
+    id: String,
+    version: String,
+    build: u32,
+    server_url: String,
+    /// Whether it is a development build, which picks its server on the phone.
+    picks_server: bool,
+}
+
+/// Reads an .aab's `tauri.conf.json`, which Tauri bundles with every value the build used.
+fn read_aab(path: &Path) -> Option<Aab> {
+    let mut zip = zip::ZipArchive::new(std::fs::File::open(path).ok()?).ok()?;
+    let config: serde_json::Value = serde_json::from_reader(zip.by_name("base/assets/tauri.conf.json").ok()?).ok()?;
+    // Tauri writes the address with a slash at its end.
+    let url = |value: &serde_json::Value| {
+        value.as_str().filter(|text| text.starts_with("http")).map(|url| url.trim_end_matches('/').to_owned())
+    };
+    let server = url(&config["build"]["frontendDist"]);
+    Some(Aab {
+        id: config["identifier"].as_str()?.to_owned(),
+        version: config["version"].as_str()?.to_owned(),
+        build: config["bundle"]["android"]["versionCode"].as_u64()?.try_into().ok()?,
+        picks_server: server.is_none(),
+        server_url: server.or_else(|| url(&config["bundle"]["homepage"]))?,
+    })
 }
 
 fn records(dir: &Path) -> Vec<BuildRecord> {
@@ -278,6 +339,38 @@ mod tests {
             assert_eq!(error.code().unwrap().to_string(), "submit::unreadable_ipa");
             assert!(error.to_string().starts_with(&format!("cannot read the app's {what} from `")), "{error}");
         }
+    }
+
+    #[test]
+    fn read_aab_reads_what_the_build_used() {
+        let aab = |config: serde_json::Value| {
+            let file = tempfile::NamedTempFile::new().unwrap();
+            let mut zip = zip::ZipWriter::new(file.reopen().unwrap());
+            zip.start_file("base/assets/tauri.conf.json", zip::write::SimpleFileOptions::default()).unwrap();
+            zip.write_all(config.to_string().as_bytes()).unwrap();
+            zip.finish().unwrap();
+            read_aab(file.path())
+        };
+        let mut config = json!({
+            "identifier": "com.acme.app", "version": "1.2.0", "build": { "frontendDist": "https://acme.com/" },
+            "bundle": { "homepage": "https://acme.com", "android": { "versionCode": 42 } },
+        });
+        let mut expected = Aab {
+            id: "com.acme.app".into(),
+            version: "1.2.0".into(),
+            build: 42,
+            server_url: "https://acme.com".into(),
+            picks_server: false,
+        };
+        assert_eq!(aab(config.clone()).as_ref(), Some(&expected));
+
+        // A development build has its connect page there.
+        config["build"]["frontendDist"] = json!("connect");
+        expected.picks_server = true;
+        assert_eq!(aab(config.clone()), Some(expected));
+
+        config["bundle"]["android"] = json!({});
+        assert_eq!(aab(config), None);
     }
 
     #[test]

@@ -7686,6 +7686,29 @@ fn a_cloud_build_sends_its_lairport_version() {
     build(serde_json::Value::Null);
 }
 
+#[test]
+fn a_build_without_a_version_file_names_the_locked_version() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    lock_packages(root);
+    std::fs::remove_file(root.join("apps/native/.lairport-version")).unwrap();
+    // The newest one, as builds from GitHub read it.
+    let locked = ["0.9.2", "0.13.1"]
+        .map(|version| format!("[[package]]\nname = \"lairport-laravel\"\nversion = \"{version}\"\n"));
+    std::fs::write(root.join("Cargo.lock"), format!("version = 4\n\n{}", locked.join("\n"))).unwrap();
+    let mut server = mockito::Server::new();
+    server.mock("GET", "/v1/projects").with_body("[]").create();
+    let create = server
+        .mock("POST", "/v1/builds")
+        .match_body(mockito::Matcher::PartialJson(serde_json::json!({ "lairport_version": "0.13.1" })))
+        .with_status(422)
+        .with_body(r#"{"error":"builder_too_old","message":"Try again later."}"#)
+        .create();
+    cloud_build(root, &server.url()).assert().code(1).stderr(predicate::str::contains("Try again later."));
+    create.assert();
+}
+
 /// `lairport build android --cloud` against `url`, where a second of waiting takes a millisecond.
 fn cloud_build(root: &Path, url: &str) -> Command {
     let mut command = cli(root);
@@ -7954,6 +7977,51 @@ fn a_submission_poll_survives_a_503() {
 }
 
 #[test]
+fn a_lost_submit_reply_does_not_submit_twice() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let failed = r#"{"id":"s1","state":"failed","track":"internal","error":"An old problem."}"#;
+    let submit = |lost: &dyn Fn(mockito::Mock) -> mockito::Mock, after: String| {
+        let mut server = mockito::Server::new();
+        server
+            .mock("GET", "/v1/builds")
+            .match_query(mockito::Matcher::Any)
+            .with_body(r#"[{"id":"b8","number":8}]"#)
+            .create();
+        let before = format!(r#"{{"id":"b8","number":8,"submissions":[{failed}]}}"#);
+        server.mock("GET", "/v1/builds/b8").with_body(before).expect(1).create();
+        let sent = lost(server.mock("POST", "/v1/builds/b8/submit")).expect(1).create();
+        server.mock("GET", "/v1/builds/b8").with_body(after).create();
+        let ended = cli(root)
+            .args(["submit", "android", "--build", "8"])
+            .env("LAIRPORT_CLOUD_URL", server.url())
+            .env("LAIRPORT_CLOUD_TOKEN", "lrm_test")
+            .env("LAIRPORT_CLOUD_SECOND_MS", "1")
+            .assert();
+        sent.assert();
+        ended
+    };
+    let cut = |mock: mockito::Mock| mock.with_chunked_body(cut_short);
+    let busy = |mock: mockito::Mock| mock.with_status(503);
+
+    // The cloud took it, so the new submission is followed.
+    let new = r#"{"id":"s2","state":"succeeded","track":"internal","version_code":8}"#;
+    for lost in [&cut as &dyn Fn(mockito::Mock) -> mockito::Mock, &busy] {
+        submit(lost, format!(r#"{{"id":"b8","number":8,"submissions":[{new},{failed}]}}"#))
+            .success()
+            .stderr(predicate::str::contains("Sent Acme version code 8 to the internal track"));
+    }
+
+    // Only the earlier submission is there, and its problem isn't this one's.
+    submit(&cut, format!(r#"{{"id":"b8","number":8,"submissions":[{failed}]}}"#))
+        .code(1)
+        .stderr(predicate::str::contains("cloud::submit_unknown"))
+        .stderr(predicate::str::contains("/apps/com.acme.app/submissions"))
+        .stderr(predicate::str::contains("An old problem.").not());
+}
+
+#[test]
 fn a_submission_still_pending_exits_with_3() {
     let app = laravel_app();
     let root = app.path();
@@ -8077,6 +8145,81 @@ fn allow_unsigned_builds_it() {
         .assert()
         .code(2)
         .stderr(predicate::str::contains("--cloud"));
+}
+
+/// An .aab with what Tauri bundles of `tauri.conf.json`.
+fn aab(app_id: &str, server: &str, number: u32) -> Vec<u8> {
+    use std::io::Write as _;
+
+    let config = serde_json::json!({
+        "identifier": app_id, "version": "1.0.0", "build": { "frontendDist": format!("{server}/") },
+        "bundle": { "android": { "versionCode": number } },
+    });
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    zip.start_file("base/assets/tauri.conf.json", zip::write::SimpleFileOptions::default()).unwrap();
+    zip.write_all(config.to_string().as_bytes()).unwrap();
+    zip.finish().unwrap().into_inner()
+}
+
+#[test]
+fn a_cloud_aab_has_a_build_record() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    add_staging_profile(root);
+    let commit = "0a1b2c3d0a1b2c3d0a1b2c3d0a1b2c3d0a1b2c3d";
+    let download = |profile: &str, signed: bool, bundle: Vec<u8>| {
+        let mut server = mockito::Server::new();
+        let build = serde_json::json!({
+            "id": "b7", "number": 7, "state": "succeeded", "platform": "android", "format": "aab", "signed": signed,
+            "signing": if signed { "upload_key" } else { "" }, "git": { "sha": commit },
+            "settings": { "profile": profile },
+        });
+        let list = serde_json::json!([build]).to_string();
+        server.mock("GET", "/v1/builds").match_query(mockito::Matcher::Any).with_body(list).create();
+        server.mock("GET", "/v1/builds/b7").with_body(build.to_string()).create();
+        server.mock("GET", "/v1/builds/b7/artifact").with_body(bundle).create();
+        builds(root, &server, &["download", "7"]).success()
+    };
+    let no_record = "Lairport has no record of this file";
+
+    // The cloud chose the build number, so only the bundle has it.
+    let path = "target/mobile-cloud/build-7.aab";
+    download("production", true, aab("com.acme.app", "https://acme.com", 42))
+        .stderr(predicate::str::contains(format!("lairport submit android --path {path}")))
+        .stderr(predicate::str::contains("--profile").not());
+    submit_dry_run(root, &["--path", path])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains(no_record).not())
+        .stderr(predicate::str::contains("so submit sends it anyway").not())
+        .stderr(predicate::str::contains("profile production"))
+        .stderr(predicate::str::contains("server https://acme.com"))
+        .stderr(predicate::str::contains("version 1.0.0 (build 42)"))
+        .stderr(predicate::str::contains(format!("commit {commit}")));
+
+    // The suggested command names the profile, which submit asks for.
+    download("staging", true, aab("com.acme.staging", "https://staging.acme.com", 43))
+        .stderr(predicate::str::contains(format!("lairport submit android --path {path} --profile staging")));
+    submit_dry_run(root, &["--path", path])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("submit::bundle_mismatch"));
+    submit_dry_run(root, &["--path", path, "--profile", "staging"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains(no_record).not())
+        .stderr(predicate::str::contains("server https://staging.acme.com"));
+
+    // Only the cloud can submit with a profile that only the dashboard has.
+    download("qa", true, aab("com.acme.qa", "https://qa.acme.com", 44))
+        .stderr(predicate::str::contains("lairport submit android --build 7"));
+
+    download("production", false, aab("com.acme.app", "https://acme.com", 45));
+    submit_dry_run(root, &["--path", "target/mobile-cloud/build-7-unsigned.aab"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("Build 45 is unsigned, so Google Play won't take it."));
 }
 
 #[test]
