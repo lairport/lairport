@@ -62,3 +62,22 @@ fn run(verb: &str, arguments: &[String], console: &mut Console) -> laravel::Resu
         Err(error) => Err(laravel::Error::msg(format!("cannot run lairport {verb}: {error}"))),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{Commands, register};
+
+    #[test]
+    #[ignore = "the guide lists six of the twelve commands until docs-p31 lands"]
+    fn the_guide_lists_every_command() {
+        let mut commands = Commands::default();
+        register(&mut commands);
+        // The registry's debug output is its list of names, and the only public way to read them.
+        let names: Vec<String> = serde_json::from_str(&format!("{commands:?}")).unwrap();
+        assert!(!names.is_empty());
+
+        let guide = include_str!("../docs/laravel-server.md");
+        let missing: Vec<_> = names.iter().filter(|name| !guide.contains(&format!("`{name}`"))).collect();
+        assert!(missing.is_empty(), "docs/laravel-server.md does not list {missing:?}");
+    }
+}
