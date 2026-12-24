@@ -126,7 +126,14 @@ impl StarterKit {
         }
         let rule = |patterns: &[&str], keys: &[(&str, Value)]| {
             let mut rule = Table::new();
-            rule.insert("patterns", value(patterns.iter().copied().collect::<Array>()));
+            let mut list: Array = patterns.iter().copied().collect();
+            // As the app's own formatter writes a line over 120 characters.
+            if format!("patterns = {list}").len() > 120 {
+                list.iter_mut().for_each(|pattern| pattern.decor_mut().set_prefix("\n    "));
+                list.set_trailing_comma(true);
+                list.set_trailing("\n");
+            }
+            rule.insert("patterns", value(list));
             for (key, setting) in keys {
                 rule.insert(key, value(setting.clone()));
             }
