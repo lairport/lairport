@@ -272,6 +272,13 @@ impl Cloud {
                     "install Lairport's GitHub App on the repo at https://github.com/apps/lairport/installations/new",
                 "{message}"
             ),
+            // Each of these messages names the account to use, or the person to ask.
+            _ if let Some(
+                error @ ("app_in_other_account" | "other_account" | "linked_elsewhere" | "owner_required"),
+            ) = value["error"].as_str() =>
+            {
+                miette!(code = format!("cloud::{error}"), "{message}")
+            }
             409 if value["error"] == "key_exists" => miette!(code = "cloud::key_exists", "{message}"),
             404 if value["error"] == "project_not_found" => miette!(
                 code = "cloud::no_app",

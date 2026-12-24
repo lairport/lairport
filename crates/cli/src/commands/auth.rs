@@ -56,7 +56,12 @@ pub fn status() -> Result<u8> {
     let me: Value = response.body_mut().read_json().unwrap_or(Value::Null);
     let plan = me["account"]["plan"].as_str().unwrap_or("free").to_owned();
     let paid_plugins = plan != "free";
-    let who = me["user"]["login"].as_str().or(me["account"]["name"].as_str()).unwrap_or("an API token").to_owned();
+    let who = match (me["user"]["login"].as_str(), me["account"]["name"].as_str()) {
+        // Your own account is named after you, so your login alone says it.
+        (Some(login), Some(account)) if login != account => format!("{login}, in the account {account}"),
+        (Some(name), _) | (None, Some(name)) => name.to_owned(),
+        (None, None) => "an API token".to_owned(),
+    };
     ui::data("signed_in", true);
     ui::data(
         "account",

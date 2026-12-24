@@ -2,13 +2,20 @@
 
 use std::path::Path;
 
-use lairport_config::{CloudSettings, Config};
+use lairport_config::{Automation, CloudSettings, Config};
 use miette::{Result, miette};
 use serde_json::{Value, json};
+use toml_edit::Array;
 
 use crate::cloud::Cloud;
-use crate::project::Project;
+use crate::commands::init::PACKAGE_NAME;
+use crate::project::{Project, minor_version};
+use crate::tauri::PackageManager;
 use crate::ui;
+
+/// The first `lairport-laravel` that knows an automation's `paths` and `ignore_paths`. An older one
+/// doesn't start on a lairport.toml that has them.
+const PATHS_SINCE: (u64, u64) = (0, 14);
 
 pub fn link(cwd: &Path, repo: Option<String>, branch: Option<String>) -> Result<u8> {
     let project = Project::find(cwd)?;
@@ -40,7 +47,9 @@ pub fn link(cwd: &Path, repo: Option<String>, branch: Option<String>) -> Result<
     match file {
         Some(mut settings) if settings.repo.eq_ignore_ascii_case(repo) => {
             settings.branch = settings.branch.or(Some(linked_branch.to_owned()));
+            add_paths(&cloud, &project, app, &mut settings)?;
             apply(&cloud, &project, app, &settings)?;
+            show_paths(&settings.automations);
         }
         Some(_) => ui::warn(format!(
             "{} names another repo under [cloud], so nothing in it was applied. Change `repo` there to {repo}.",
@@ -53,6 +62,86 @@ pub fn link(cwd: &Path, repo: Option<String>, branch: Option<String>) -> Result<
         cloud.app_url(app, "/automations")
     ));
     Ok(0)
+}
+
+/// Whether the app's server starts on a lairport.toml that has an automation's paths.
+fn takes_paths(project: &Project) -> bool {
+    let locked = project.locked(PACKAGE_NAME);
+    !locked.is_empty()
+        && locked.iter().all(|(version, _)| minor_version(version).is_some_and(|version| version >= PATHS_SINCE))
+}
+
+/// What a new automation's builds depend on, as the dashboard fills it in: the app, not the website.
+fn new_paths(project: &Project) -> Vec<String> {
+    let mut paths: Vec<String> = [
+        project.config_file(),
+        "apps/native/**",
+        "resources/native/**",
+        "crates/**",
+        ".cargo/**",
+        "Cargo.toml",
+        "Cargo.lock",
+        "package.json",
+    ]
+    .map(str::to_owned)
+    .into();
+    // Not one in a folder above the app: these paths start at the repo's root, which is the app's.
+    let lock = PackageManager::lock_file(&project.root);
+    paths.extend(lock.and_then(|lock| Some(lock.strip_prefix(&project.root).ok()?.to_str()?.to_owned())));
+    paths
+}
+
+/// Gives each automation that Lairport Cloud doesn't have yet the paths of a new one, in `settings`
+/// and in lairport.toml, unless the file sets its own.
+fn add_paths(cloud: &Cloud, project: &Project, app: &str, settings: &mut CloudSettings) -> Result<()> {
+    let unset = |each: &Automation| each.paths.is_none() && each.ignore_paths.is_none();
+    if !takes_paths(project) || !settings.automations.iter().any(unset) {
+        return Ok(());
+    }
+    let held = cloud.call("GET", &format!("/v1/projects/{app}/settings"), None)?;
+    let held: Vec<&Value> = held["cloud"]["automations"].as_array().into_iter().flatten().collect();
+    let mut document = project.document()?;
+    let mut added = Vec::new();
+    for (index, automation) in settings.automations.iter_mut().enumerate() {
+        if unset(automation) && !held.iter().any(|each| each["name"] == automation.name.as_str()) {
+            let paths = new_paths(project);
+            document["cloud"]["automations"][index]["paths"] = toml_edit::value(paths.iter().collect::<Array>());
+            automation.paths = Some(paths);
+            added.push(automation.name.as_str());
+        }
+    }
+    if added.is_empty() {
+        return Ok(());
+    }
+    let text = document.to_string();
+    let file = project.config_file();
+    Config::parse(&text, file)?;
+    project.write(file, &text)?;
+    ui::success(format!(
+        "Added `paths` to {} in {file}, so a push that only changes the website builds nothing. Commit the file, or \
+         set `paths = []` there to build every push.",
+        added.join(", ")
+    ));
+    Ok(())
+}
+
+/// Says which pushes start a build, for the automations that don't build each one.
+fn show_paths(automations: &[Automation]) {
+    let list = |patterns: &Option<Vec<String>>| {
+        let patterns = patterns.as_deref().unwrap_or_default();
+        patterns.iter().map(|pattern| format!("`{pattern}`")).collect::<Vec<_>>().join(", ")
+    };
+    for automation in automations {
+        let (name, paths, ignored) = (&automation.name, list(&automation.paths), list(&automation.ignore_paths));
+        match (paths.is_empty(), ignored.is_empty()) {
+            (true, true) => {}
+            (false, true) => ui::info(format!("{name} builds when a push changes {paths}.")),
+            (true, false) => ui::info(format!("{name} builds each push, ignoring changes to {ignored}.")),
+            (false, false) => {
+                ui::info(format!("{name} builds when a push changes {paths}, ignoring changes to {ignored}."));
+            }
+        }
+    }
 }
 
 /// Makes Lairport Cloud hold what [cloud] says. It only adds: what only the cloud has is listed.
@@ -137,7 +226,18 @@ fn write_settings(cloud: &Cloud, project: &Project, app: &str, repo: &str, branc
             automations: Vec::new(),
             environments: Default::default(),
         });
+    let takes_paths = takes_paths(project);
+    let mut waiting = Vec::new();
     for automation in &mut held.automations {
+        for paths in [&mut automation.paths, &mut automation.ignore_paths] {
+            // The cloud's empty list means no filter, which the file says by leaving the key out.
+            if paths.as_ref().is_some_and(Vec::is_empty) {
+                *paths = None;
+            }
+        }
+        if !takes_paths && (automation.paths.take().is_some() | automation.ignore_paths.take().is_some()) {
+            waiting.push(automation.name.clone());
+        }
         let default = match automation.platform {
             lairport_config::AutomationPlatform::Android => "apk",
             lairport_config::AutomationPlatform::Desktop => "linux,windows",
@@ -157,6 +257,17 @@ fn write_settings(cloud: &Cloud, project: &Project, app: &str, repo: &str, branc
         "Added [cloud] to {}. Commit it, and Lairport Cloud applies its changes on each push.",
         project.config_file()
     ));
+    show_paths(&held.automations);
+    if !waiting.is_empty() {
+        ui::warn(format!(
+            "The paths of {} are only in Lairport Cloud, and builds use them. {} can have them once the app uses \
+             Lairport {}.{} or later: run `lairport upgrade`, then push.",
+            waiting.join(", "),
+            project.config_file(),
+            PATHS_SINCE.0,
+            PATHS_SINCE.1
+        ));
+    }
     Ok(())
 }
 

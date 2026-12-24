@@ -7939,6 +7939,135 @@ fn link_names_the_origin_remotes_repo_and_explains_a_missing_github_app() {
         .stderr(predicate::str::contains("https://github.com/apps/lairport/installations/new"));
 }
 
+/// An app with `lairport-laravel` at `version` in its lock file, and a cloud that links it to
+/// acme/notes and holds `settings`.
+fn linked_app(version: &str, settings: &str) -> (TempDir, mockito::ServerGuard) {
+    let app = laravel_app();
+    init(app.path());
+    std::fs::write(app.path().join("Cargo.lock"), locked("lairport-laravel", version)).unwrap();
+    std::fs::write(app.path().join("pnpm-lock.yaml"), "lockfileVersion: '9.0'\n").unwrap();
+    let mut server = mockito::Server::new();
+    server
+        .mock("PUT", "/v1/projects/com.acme.app/repo")
+        .with_body(r#"{"app_id":"com.acme.app","repo":"acme/notes","ref":"main"}"#)
+        .create();
+    server.mock("GET", "/v1/projects/com.acme.app/settings").with_body(settings).create();
+    (app, server)
+}
+
+fn link(root: &Path, server: &mockito::ServerGuard) -> assert_cmd::assert::Assert {
+    cli(root)
+        .args(["link", "acme/notes"])
+        .env("LAIRPORT_CLOUD_URL", server.url())
+        .env("LAIRPORT_CLOUD_TOKEN", "lrm_test")
+        .assert()
+        .success()
+}
+
+/// Two automations in the cloud: one with paths, and one that builds every push.
+const HELD_AUTOMATIONS: &str = r#"{"cloud":{"repo":"acme/notes","branch":"main","environments":{},"automations":[
+    {"name":"Nightly","branch":"main","platform":"android","format":"apk","profile":null,"environment":null,
+     "paths":["apps/native/**","lairport.toml"],"ignore_paths":["**/*.md"]},
+    {"name":"Releases","branch":"release/*","platform":"android","format":"apk","profile":null,"environment":null,
+     "paths":[],"ignore_paths":[]}]}}"#;
+
+#[test]
+fn link_writes_paths_for_a_0_14_app() {
+    // Without [cloud], the file gets the paths the cloud holds, and no empty lists.
+    let (app, server) = linked_app("0.14.0", HELD_AUTOMATIONS);
+    let file = app.path().join("lairport.toml");
+    let before = std::fs::read_to_string(&file).unwrap();
+    link(app.path(), &server).stderr(predicate::str::contains(
+        "Nightly builds when a push changes `apps/native/**`, `lairport.toml`, ignoring changes to `**/*.md`.",
+    ));
+    let written = std::fs::read_to_string(&file).unwrap();
+    assert!(
+        written.ends_with(
+            "[[cloud.automations]]\nname = \"Nightly\"\nbranch = \"main\"\n\
+             paths = [\"apps/native/**\", \"lairport.toml\"]\nignore_paths = [\"**/*.md\"]\n\n\
+             [[cloud.automations]]\nname = \"Releases\"\nbranch = \"release/*\"\n"
+        ),
+        "{written}"
+    );
+
+    // With [cloud], an automation the cloud doesn't have starts with what the app is built from.
+    // One it has, and one whose file says `paths = []`, keep what they have.
+    let (app, mut server) = linked_app("0.14.0", HELD_AUTOMATIONS);
+    let file = app.path().join("lairport.toml");
+    let section = "\n[cloud]\nrepo = \"acme/notes\"\nbranch = \"main\"\n\n\
+                   [[cloud.automations]]\nname = \"Releases\"\nbranch = \"release/*\"\n\n\
+                   [[cloud.automations]]\nname = \"Every push\"\nbranch = \"main\"\npaths = []\n\n\
+                   # Testers get this one.\n[[cloud.automations]]\nname = \"Staging\"\nbranch = \"staging\"\n";
+    std::fs::write(&file, format!("{before}{section}")).unwrap();
+    let paths = [
+        "lairport.toml",
+        "apps/native/**",
+        "resources/native/**",
+        "crates/**",
+        ".cargo/**",
+        "Cargo.toml",
+        "Cargo.lock",
+        "package.json",
+        "pnpm-lock.yaml",
+    ];
+    let applied = server
+        .mock("PUT", "/v1/projects/com.acme.app/settings")
+        .match_body(mockito::Matcher::Json(serde_json::json!({ "cloud": {
+            "repo": "acme/notes",
+            "branch": "main",
+            "automations": [
+                { "name": "Releases", "branch": "release/*" },
+                { "name": "Every push", "branch": "main", "paths": [] },
+                { "name": "Staging", "branch": "staging", "paths": paths }
+            ]
+        } })))
+        .with_body(r#"{"created":["the automation Staging"],"changed":[],"only_in_cloud":[],"missing_values":[]}"#)
+        .expect(2)
+        .create();
+    link(app.path(), &server)
+        .stderr(predicate::str::contains("Added `paths` to Staging in lairport.toml"))
+        .stderr(predicate::str::contains("Staging builds when a push changes `lairport.toml`, `apps/native/**`"));
+    let quoted = paths.map(|path| format!("\"{path}\"")).join(", ");
+    let written = std::fs::read_to_string(&file).unwrap();
+    assert_eq!(written, format!("{before}{section}paths = [{quoted}]\n"));
+
+    // Linking again sends the same, and leaves the file alone.
+    link(app.path(), &server).stderr(predicate::str::contains("Added `paths`").not());
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), written);
+    applied.assert();
+}
+
+#[test]
+fn link_leaves_paths_out_for_an_older_app() {
+    let (app, server) = linked_app("0.13.1", HELD_AUTOMATIONS);
+    let file = app.path().join("lairport.toml");
+    let before = std::fs::read_to_string(&file).unwrap();
+    link(app.path(), &server)
+        .stderr(predicate::str::contains("The paths of Nightly are only in Lairport Cloud, and builds use them."))
+        .stderr(predicate::str::contains("run `lairport upgrade`, then push"));
+    let written = std::fs::read_to_string(&file).unwrap();
+    assert!(written.contains("name = \"Nightly\""), "{written}");
+    assert!(!written.contains("paths"), "{written}");
+
+    // Nor does a new automation of the file get any.
+    let (app, mut server) = linked_app("0.13.1", r#"{"cloud":null}"#);
+    let file = app.path().join("lairport.toml");
+    let text = format!(
+        "{before}\n[cloud]\nrepo = \"acme/notes\"\nbranch = \"main\"\n\n[[cloud.automations]]\nname = \"Staging\"\nbranch = \"staging\"\n"
+    );
+    std::fs::write(&file, &text).unwrap();
+    let applied = server
+        .mock("PUT", "/v1/projects/com.acme.app/settings")
+        .match_body(mockito::Matcher::Json(serde_json::json!({ "cloud": {
+            "repo": "acme/notes", "branch": "main", "automations": [{ "name": "Staging", "branch": "staging" }]
+        } })))
+        .with_body(r#"{"created":["the automation Staging"],"changed":[],"only_in_cloud":[],"missing_values":[]}"#)
+        .create();
+    link(app.path(), &server);
+    applied.assert();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+}
+
 /// An agent run's changes.tar.gz as the cloud stores it: files/<path> and deleted.txt.
 fn agent_changes(files: &[(&str, &str)], deleted: &str) -> Vec<u8> {
     let mut archive = tar::Builder::new(flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast()));
@@ -8398,6 +8527,71 @@ fn auth_status_shows_the_credits_and_bonus_builds_left() {
         report["credits"],
         serde_json::json!({ "period": "2026-12", "plan": 12, "bonus_builds": 3, "pack": 40 })
     );
+}
+
+#[test]
+fn login_names_the_account() {
+    let home = TempDir::new().unwrap();
+    let mut server = mockito::Server::new();
+    server.mock("POST", "/v1/auth/device/token").with_body(r#"{"token":"lrm_new","account":"Acme"}"#).create();
+    login(home.path(), &mut server).assert().success().stderr(predicate::str::contains("Signed in to Acme."));
+
+    let mut status = |me: &str| {
+        server.mock("GET", "/v1/me").with_body(me).create();
+        crate::home(lairport().args(["auth", "status"]), home.path())
+            .env("LAIRPORT_CLOUD_URL", server.url())
+            .assert()
+            .success()
+    };
+    status(r#"{"user":{"login":"meir"},"account":{"name":"Acme","plan":"pro"},"balance":{}}"#)
+        .stderr(predicate::str::contains("as meir, in the account Acme, on the Pro plan"));
+    // Your own account has your name.
+    status(r#"{"user":{"login":"meir"},"account":{"name":"meir","plan":"pro"},"balance":{}}"#)
+        .stderr(predicate::str::contains("as meir, on the Pro plan"));
+}
+
+#[test]
+fn a_build_in_another_account_shows_the_servers_help() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    std::fs::write(root.join("pnpm-lock.yaml"), "lockfileVersion: '9.0'\n").unwrap();
+    for (status, code, message) in [
+        (
+            409,
+            "app_in_other_account",
+            "com.acme.app is in Acme, and you're signed in to dana. Run `lairport login` and approve it for Acme.",
+        ),
+        (409, "other_account", "This build is in Acme. Switch to it to open the build."),
+        (
+            409,
+            "linked_elsewhere",
+            "Another Lairport Cloud account builds com.acme.app from acme/notes. Ask its owner to invite you on the Members page.",
+        ),
+        (403, "owner_required", "Only an owner of this account can do this. Ask meir."),
+    ] {
+        let mut server = mockito::Server::new();
+        server.mock("GET", "/v1/projects").with_body("[]").create();
+        server
+            .mock("POST", "/v1/builds")
+            .with_status(status)
+            .with_body(serde_json::json!({ "error": code, "message": message }).to_string())
+            .create();
+        let output = cli(root)
+            .args(["build", "android", "--cloud"])
+            .env("LAIRPORT_CLOUD_URL", server.url())
+            .env("LAIRPORT_CLOUD_TOKEN", "lrm_test")
+            .assert()
+            .code(1)
+            .get_output()
+            .stderr
+            .clone();
+        // The terminal's width wraps the message.
+        let shown = String::from_utf8(output).unwrap().replace('│', " ");
+        let shown = shown.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(shown.contains(&format!("cloud::{code}")), "{shown}");
+        assert!(shown.contains(message), "{shown}");
+    }
 }
 
 #[test]
