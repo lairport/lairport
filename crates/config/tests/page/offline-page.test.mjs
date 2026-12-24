@@ -46,6 +46,7 @@ function open({ reason, server = down, stored = {}, random = 0, now = 0 } = {}) 
         fetch: (url, options = {}) => {
             page.requests.push([String(url), options.method ?? 'GET', options.mode]);
             if (String(url).startsWith('reachable')) return Promise.resolve({ status: 204 });
+            if (String(url).startsWith('answers')) return Promise.resolve({ status: page.server.connects ? 204 : 504 });
             if (options.mode !== 'cors') return page.server.head();
             page.checks.push(page.now);
             return page.server.cors(options);
@@ -136,6 +137,20 @@ test('five plain answers in a row return', async () => {
     assert.deepEqual(again.left, []);
     await again.pass(30);
     assert.deepEqual(again.left, [to]);
+});
+
+test('a server that hides its answers from the page counts once it takes a connection', async () => {
+    const hidden = { ...down, connects: true };
+    const page = open({ server: hidden });
+    await page.pass(58);
+    assert.deepEqual(page.left, []);
+    await page.pass(2);
+    assert.deepEqual(page.left, [to]);
+
+    // One with a bad certificate takes a connection too, and would fail again.
+    const secure = open({ reason: 'secure', server: hidden });
+    await secure.pass(300);
+    assert.deepEqual(secure.left, []);
 });
 
 test('an answer that is not 200 is a plain one', async () => {

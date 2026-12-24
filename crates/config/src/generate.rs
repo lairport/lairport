@@ -8192,6 +8192,14 @@ fn offline<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
                 });
                 return;
             }
+            // The WebView can't tell a server that hides its answers from one that is down.
+            if request.uri().path() == "/answers" {
+                std::thread::spawn(move || {
+                    let status = if to.iter().all(reachable) { 204 } else { 504 };
+                    responder.respond(empty(status).expect("a static response"));
+                });
+                return;
+            }
             // With no page to return to, there is nothing to wait for, so the app starts again. When
             // the server can't be reached, that leads back here with the start page in `?to=`.
             let body = if to.is_empty() {

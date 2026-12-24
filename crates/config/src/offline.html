@@ -84,6 +84,12 @@
             up = (await ask(rules, { mode: 'cors' })).status === 200;
         } catch {
             answered = await ask(to, { method: 'HEAD', mode: 'no-cors' }).then(() => true, () => false);
+            // A `Cross-Origin-Resource-Policy` header hides even that answer from this page, so the
+            // app says whether the server takes a connection. A server with a bad certificate does
+            // too, and would only fail again.
+            if (!answered && reason !== 'secure') {
+                answered = await ask('answers?to=' + encodeURIComponent(to)).then(({ status }) => status === 204, () => false);
+            }
         }
         // A proxy answers all through a deploy, so with `busy` only the longest waits count.
         if (!answered) answers = 0;
