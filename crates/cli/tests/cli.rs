@@ -13634,6 +13634,7 @@ fn dev_stops_when_its_reader_has_read_enough() {
         .find(|line| line.ends_with("working") || line.contains("native::desktop_prerequisites"));
     // Linux needs WebKitGTK for the desktop app, which not every machine that runs the tests has.
     if line.as_ref().is_some_and(|line| line.contains("native::desktop_prerequisites")) {
+        child.wait().unwrap();
         return;
     }
     let read = line.is_some();
