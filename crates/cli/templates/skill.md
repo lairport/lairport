@@ -105,7 +105,7 @@ lairport docs --path              # the folder, to read the files yourself
 - Pull to refresh is on for every page. Set `pull_to_refresh = false` in a rule for a page where a reload would lose input.
 - `[header]` adds a native header with the page's `<Head title>`, a back button below a tab's own page, and the links in `[[menu]]`. Hide it on pages with their own branding, such as the login page, with `header = false` in a rule.
 - A native screen draws one page with SwiftUI and Compose from the page's own Inertia props. `lairport install native-screens` adds the files. Register it under the component name the handler renders, in `apps/native/ios/Screens/Screens.swift` and `apps/native/android/screens/Screens.kt`, and add a rule with `presentation = "native"` for its path. Don't write an API for it, and keep the web page, which the browser and older builds still use.
-- A native screen's `navigator` visits, posts forms (errors come back in `props["errors"]`), and goes back through the WebView, so sessions, redirects, and Back need nothing extra.
+- A native screen's `navigator` visits, posts forms, and goes back through the WebView, so sessions, redirects, and Back need nothing extra. Read validation errors from the navigator, not the props: `navigator.error("email")` is the error of one field, and `FormErrors` shows those of fields the screen doesn't draw.
 - When the server cannot be reached, the app shows its offline page and checks the server every two seconds, returning as soon as it answers.
 
 ### Pages and the server
