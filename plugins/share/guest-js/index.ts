@@ -84,10 +84,15 @@ async function write(file: File): Promise<{ id: string; name: string; type: stri
     return { id, name: file.name, type: file.type };
 }
 
+/** Whether the app reads the file by its path. A `File` can have a `path` too, which react-dropzone adds. */
+function isOnPhone(file: File | FileOnPhone): file is FileOnPhone {
+    return 'path' in file && !(file instanceof Blob);
+}
+
 /** Opens the share sheet, resolving `true` once the user shares and `false` when they cancel. */
 export async function share(data: ShareData): Promise<boolean> {
     const given = (data.files ?? []).map((file) => (typeof file === 'string' ? { path: file } : file));
-    const size = given.reduce((total, file) => total + ('path' in file ? 0 : file.size), 0);
+    const size = given.reduce((total, file) => total + (isOnPhone(file) ? 0 : file.size), 0);
 
     if (size > MOST) {
         throw new ShareError(
@@ -100,7 +105,7 @@ export async function share(data: ShareData): Promise<boolean> {
 
     // One after another, so only one piece is in memory at a time.
     for (const file of given) {
-        files.push('path' in file ? { path: file.path, name: file.name, type: file.type } : await write(file));
+        files.push(isOnPhone(file) ? { path: file.path, name: file.name, type: file.type } : await write(file));
     }
 
     const result = await call<{ shared: boolean }>('share', {

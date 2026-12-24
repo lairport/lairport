@@ -122,8 +122,23 @@ describe('the owner of offline requests', () => {
         await answered('/notes/1', user(1), () => router.visit('/notes/1'));
         expect(heard('page').at(-1)).toEqual({ signedOut: false, userChanged: false, owner: 'team-3' });
 
+        // The page is still team-3's, so only the next one has the new owner.
+        const told = heard('page').length;
         native.offline.as(null);
-        expect(heard('page').at(-1)).toEqual({ signedOut: false, userChanged: false, owner: null });
+        expect(heard('page')).toHaveLength(told);
+        await answered('/login', {}, () => router.visit('/login'));
+        expect(heard('page').at(-1)).toMatchObject({ owner: null });
+    });
+
+    // The app keeps each page it hears of, so another report would bring the deleted page back.
+    it('is not told with a page that the app was just asked to forget', async () => {
+        await load('/notes');
+        await native.forgetPages();
+        native.offline.as(null);
+        expect(heard('page')).toHaveLength(1);
+
+        await answered('/login', {}, () => router.visit('/login'));
+        expect(heard('page').at(-1)).toMatchObject({ owner: null });
     });
 
     it('waits for the first page', async () => {

@@ -116,6 +116,21 @@ describe('sharing a file by its path', () => {
 });
 
 describe('sharing a File', () => {
+    it('sends the bytes of one with a `path` of its own, as react-dropzone gives', async () => {
+        const dropped = () => Object.assign(new File(['a'], 'a.txt'), { path: './a.txt' });
+        const invoke = newApp();
+
+        expect(await native.share({ files: [dropped()] })).toBe(true);
+        const [{ id }] = sentTo(invoke, 'plugin:lairport-share|write');
+        expect(shared(invoke)).toEqual([[{ id, name: 'a.txt', type: '' }]]);
+
+        const share = vi.fn();
+        delete globals.window;
+        globals.navigator = { userAgent: '', share };
+        expect(await native.share({ files: [dropped()] })).toBe(true);
+        expect(share).toHaveBeenCalledOnce();
+    });
+
     // It moves 3 MiB, which takes seconds on a busy machine, so it has a longer limit.
     it('writes it in pieces of 1 MiB, one after another, then shares it by its id', async () => {
         let writing = 0;

@@ -631,9 +631,12 @@ async function writeShared(file: File): Promise<Record<string, string>> {
     return { id, name: file.name, type: file.type };
 }
 
-/** Whether the file is on the phone, where the app reads it by its path and the page never does. */
+/**
+ * Whether the file is on the phone, where the app reads it by its path and the page never does. A
+ * `File` can have a `path` too, which react-dropzone adds, and the page has its bytes.
+ */
 function isOnPhone(file: File | MediaFile | string): file is MediaFile | string {
-    return typeof file === 'string' || 'path' in file;
+    return typeof file === 'string' || ('path' in file && !(file instanceof Blob));
 }
 
 /** The files as the share plugin takes them, each as `send` gives a `File`. */
@@ -3849,6 +3852,9 @@ function tellPage(page: InertiaPage, userChanged = false): void {
     });
 }
 
+/** The page object that was open when `native.forgetPages()` deleted the saved ones. */
+let forgottenPage: unknown;
+
 /** Runs `change`, then sends what waits for the user it brings. */
 function changeOwner(change: () => void): void {
     const before = currentOwner();
@@ -6423,17 +6429,18 @@ const offline = {
 
         // Refuses an owner that is too long here, before a request needs it.
         ownedId('', owner);
-        const renamed = owner !== namedOwner;
+        const first = namedOwner === undefined;
         changeOwner(() => {
             // The user is about to leave or has just left, so the cookie may still be theirs.
             awaitingUser = owner === null && currentOwner() !== null;
             namedOwner = owner;
         });
 
-        // The app heard of this page before it had the owner.
+        // The app heard of this page before it had the owner. A page that another owner was named for
+        // stays theirs, and the app would keep one again that `forgetPages()` deleted.
         const page = typeof window === 'undefined' ? undefined : (window as RouterWindow).__lairportPage;
 
-        if (renamed && page) {
+        if (first && page && page !== forgottenPage) {
             tellPage(page as InertiaPage);
         }
     },
@@ -8406,6 +8413,7 @@ export const native = {
      * without it.
      */
     async forgetPages(): Promise<void> {
+        forgottenPage = typeof window === 'undefined' ? undefined : (window as RouterWindow).__lairportPage;
         await callExtra('plugin:lairport|forget_pages');
     },
 
