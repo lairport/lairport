@@ -75,7 +75,7 @@ The [configuration](/configuration/#plugins) documentation describes each of the
 
 Three of these plugins come with every app, so you never add a `[plugins]` line for them: `dialog`, `opener`, and `os`. Use them with `native.dialog.alert()` and `native.dialog.confirm()`, `native.opener.open()`, and `native.os.version()`, `native.os.arch()`, and `native.os.locale()`.
 
-The `browser`, `camera`, `device`, `keyboard`, `media`, `microphone`, `review`, and `share` plugins are free. They are licensed under MIT or Apache-2.0, at your option, like Tauri's own plugins. That license applies from `0.1.0-alpha.2` of each plugin, which ships with 0.6.1. Earlier releases keep the Lairport Source License, as described in [Licensing](/licensing/).
+The `browser`, `camera`, `device`, `keyboard`, `media`, `microphone`, `review`, `share`, and `transfer` plugins are Lairport's own, and they are free. They are licensed under MIT or Apache-2.0, at your option, like Tauri's own plugins. [Licensing](/licensing/) covers their first releases, and the plugins that other authors made.
 
 Any Tauri 2 app may use the `browser`, `camera`, `device`, `keyboard`, `media`, `microphone`, `review`, and `share` plugins without Lairport. Each has its own JavaScript package for that, such as `@lairport/plugin-camera`, and its README on crates.io shows how to add it. In a Lairport app, you need none of them: `@lairport/core` already calls every plugin.
 
