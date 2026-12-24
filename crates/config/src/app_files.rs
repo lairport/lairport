@@ -3,12 +3,11 @@ use std::fs::{self, OpenOptions};
 use std::io::{self, ErrorKind};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::time::UNIX_EPOCH;
 
 type Answer<T> = Result<T, String>;
 
-/// The files this app saved in Downloads, each with its creation time in nanoseconds. A file that
-/// is deleted and made again has another time, so it's no longer the app's.
+/// The files this app saved in Downloads, each with its creation time in nanoseconds, or its file ID
+/// on Windows. A file that is deleted and made again has another, so it's no longer the app's.
 type Saved = BTreeMap<String, u64>;
 
 /// The names in Downloads that this run of the app gave to a file, each with whether the file was
@@ -285,9 +284,45 @@ fn is_unfinished(path: &Path) -> bool {
 }
 
 /// When the file at `path` was made. Some disks don't keep it.
+#[cfg(not(windows))]
 fn created(path: &Path) -> Option<u64> {
     let time = fs::symlink_metadata(path).ok()?.created().ok()?;
-    Some(time.duration_since(UNIX_EPOCH).ok()?.as_nanos() as u64)
+    Some(time.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos() as u64)
+}
+
+/// The file's ID on its disk. Windows gives a file made within 15 seconds under the name of a
+/// deleted one that file's creation time, but NTFS gives it another ID.
+#[cfg(windows)]
+fn created(path: &Path) -> Option<u64> {
+    use std::ffi::c_void;
+    use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
+    // BY_HANDLE_FILE_INFORMATION.
+    #[repr(C)]
+    #[derive(Default)]
+    struct Information {
+        attributes: u32,
+        times: [u32; 6],
+        volume: u32,
+        size: [u32; 2],
+        links: u32,
+        index: [u32; 2],
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetFileInformationByHandle(file: *mut c_void, info: *mut Information) -> i32;
+    }
+    // Only its attributes, of the link itself rather than what it leads to, as for other systems.
+    const OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+    const BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    let mut options = OpenOptions::new();
+    options.access_mode(0);
+    options.custom_flags(OPEN_REPARSE_POINT | BACKUP_SEMANTICS);
+    let file = options.open(path).ok()?;
+    let mut info = Information::default();
+    // SAFETY: the handle stays open while the call fills a struct of the size it expects.
+    let found = unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) };
+    let [high, low] = info.index.map(u64::from);
+    (found != 0).then_some((high << 32) | low)
 }
 
 /// Whether two real paths are one file: a hard link, or names that differ only in case on a disk
