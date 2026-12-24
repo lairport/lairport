@@ -324,7 +324,7 @@ fn each_wrong_type_says_what_to_write() {
         (
             "[desktop.windows]\nsign_command = \"sign %1\"",
             "`desktop.windows.sign_command` must be a list of text",
-            "write a list in square brackets, such as `sign_command = [\"trusted-signing-cli\",\"-e\",\"https://eus.codesigning.azure.net\",\"-a\",\"acme\",\"-c\",\"acme-apps\",\"%1\"]`",
+            "write a list in square brackets, such as `sign_command = [\"artifact-signing-cli\",\"-e\",\"https://eus.codesigning.azure.net\",\"-a\",\"acme\",\"-c\",\"acme-apps\",\"%1\"]`",
         ),
         ("[tabs]\ntitle = \"Home\"", "`tabs` must be a list of tables", "write each one under its own `[[tabs]]`"),
         (
@@ -3115,7 +3115,7 @@ fn the_plugin_reference_lists_every_key() {
         assert!(["Stable", "Beta", "Alpha"].contains(&stage), "{row:?}");
     }
     let row = |key: &str| rows.iter().find(|row| row[0] == format!("{key}`")).unwrap()[2..].join(" | ");
-    assert_eq!(row("biometric"), "Tauri | Stable | MIT OR Apache-2.0 | iOS, Android, macOS");
+    assert_eq!(row("biometric"), "Tauri | Beta | MIT OR Apache-2.0 | iOS, Android, macOS");
     assert_eq!(row("push-notifications"), "Choochmeque (community) | Alpha | MIT | iOS, Android");
     assert_eq!(row("sqlite"), "Lairport | Beta | Proprietary | iOS, Android");
     assert_eq!(row("transfer"), "Tauri and Lairport | Alpha | MIT OR Apache-2.0 | iOS, Android, macOS, Windows, Linux");

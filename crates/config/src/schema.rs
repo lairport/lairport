@@ -262,7 +262,8 @@ pub struct Server {
     pub start_path: String,
     /// Hosts whose pages open inside the app besides `url`'s host, such as `auth.acme.com`, or
     /// `*.acme.com` for every subdomain. Links to every other host open in the system browser,
-    /// and `mailto:` and `tel:` links in the mail and phone apps. For a macOS or Linux app, also
+    /// and `mailto:` and `tel:` links in the mail and phone apps. Pages of these hosts can't call
+    /// the app's plugins or commands. For a macOS or Linux app, also
     /// list hosts that pages embed in iframes, such as `*.stripe.com` or `www.youtube.com`. If a
     /// form posts to another host, such as a payment page, list that host too, because the browser
     /// opens the address without what the form sent. A change needs a new build, so release that
@@ -510,7 +511,7 @@ pub struct WindowsSigning {
     /// A command that signs one file, in place of `certificate_thumbprint`, for a certificate in the
     /// cloud: the program, then each argument. The argument `%1` becomes the file's path.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(length(min = 2), extend("examples" = [["trusted-signing-cli", "-e", "https://eus.codesigning.azure.net", "-a", "acme", "-c", "acme-apps", "%1"]]))]
+    #[schemars(length(min = 2), extend("examples" = [["artifact-signing-cli", "-e", "https://eus.codesigning.azure.net", "-a", "acme", "-c", "acme-apps", "%1"]]))]
     pub sign_command: Option<Vec<String>>,
 }
 
@@ -733,10 +734,9 @@ pub struct Plugins {
     /// `native.offline`. A paid plugin, from the `lairport` Cargo registry.
     #[serde(default)]
     pub offline: bool,
-    /// Sign-in with an OAuth provider, such as Auth0, Cognito, or Entra ID, in the system's
-    /// sign-in sheet, for `native.oauth`. The provider sends people back to
-    /// `<scheme>://lairport/oauth`, so it needs `deep_links.schemes`. A paid plugin, from the
-    /// `lairport` Cargo registry.
+    /// Sign-in with an OAuth provider in the system's sign-in sheet, for `native.oauth`. The provider
+    /// sends people back to `<scheme>://lairport/oauth`, so it needs `deep_links.schemes`. A paid
+    /// plugin, from the `lairport` Cargo registry.
     #[serde(default)]
     pub oauth: bool,
     /// Open links in other apps, for `native.opener`. Every app has it, so you needn't set it.
@@ -1269,7 +1269,7 @@ pub struct Automation {
     /// default) for the desktop.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub format: Option<String>,
-    /// The build profile, such as `staging`: one under `[profiles]`, or `development` or `preview`.
+    /// The build profile: one under `[profiles]`, or the built-in `development` or `staging`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<String>,
     /// The environment whose values the build gets. Defaults to the one named like the profile.

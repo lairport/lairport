@@ -194,7 +194,8 @@ const fn plugin(
         requires: None,
         platforms,
         maintainer: Maintainer::Tauri,
-        stage: Stage::Stable,
+        // Stable on Android. Lairport's iOS builds are beta, so nothing is stable there yet.
+        stage: Stage::Beta,
         license: "MIT OR Apache-2.0",
         registry: None,
         backup_excludes: &[],
@@ -270,6 +271,7 @@ pub const PLUGINS: &[Plugin] = &[
     ),
     Plugin {
         requires: Some("camera"),
+        stage: Stage::Alpha,
         ..plugin(
             "barcode-scanner",
             "tauri-plugin-barcode-scanner",
@@ -335,15 +337,18 @@ pub const PLUGINS: &[Plugin] = &[
     ),
     // Pages use `native.device`.
     free("device", "lairport-device", "=0.2.0-alpha.1", "lairport_device::init()", &["lairport-device:default"]),
-    plugin(
-        "dialog",
-        "tauri-plugin-dialog",
-        "2.9",
-        "tauri_plugin_dialog::init()",
-        &["dialog:default"],
-        "@tauri-apps/plugin-dialog",
-        EVERYWHERE,
-    ),
+    Plugin {
+        stage: Stage::Alpha,
+        ..plugin(
+            "dialog",
+            "tauri-plugin-dialog",
+            "2.9",
+            "tauri_plugin_dialog::init()",
+            &["dialog:default"],
+            "@tauri-apps/plugin-dialog",
+            EVERYWHERE,
+        )
+    },
     // Pages use `native.files`. `fs:default` would open the whole data folder, which on Android has the
     // WebView's cookies.
     Plugin {

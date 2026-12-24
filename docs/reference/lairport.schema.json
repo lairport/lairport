@@ -378,7 +378,7 @@
             "type": "string",
             "pattern": "^(\\*\\.)?([A-Za-z0-9-]+\\.)*[A-Za-z0-9-]+$"
           },
-          "description": "Hosts whose pages open inside the app besides `url`'s host, such as `auth.acme.com`, or\n`*.acme.com` for every subdomain. Links to every other host open in the system browser,\nand `mailto:` and `tel:` links in the mail and phone apps. For a macOS or Linux app, also\nlist hosts that pages embed in iframes, such as `*.stripe.com` or `www.youtube.com`. If a\nform posts to another host, such as a payment page, list that host too, because the browser\nopens the address without what the form sent. A change needs a new build, so release that\nbuild before your site uses a new host.",
+          "description": "Hosts whose pages open inside the app besides `url`'s host, such as `auth.acme.com`, or\n`*.acme.com` for every subdomain. Links to every other host open in the system browser,\nand `mailto:` and `tel:` links in the mail and phone apps. Pages of these hosts can't call\nthe app's plugins or commands. For a macOS or Linux app, also\nlist hosts that pages embed in iframes, such as `*.stripe.com` or `www.youtube.com`. If a\nform posts to another host, such as a payment page, list that host too, because the browser\nopens the address without what the form sent. A change needs a new build, so release that\nbuild before your site uses a new host.",
           "default": [],
           "examples": [
             [
@@ -707,7 +707,7 @@
           "minItems": 2,
           "examples": [
             [
-              "trusted-signing-cli",
+              "artifact-signing-cli",
               "-e",
               "https://eus.codesigning.azure.net",
               "-a",
@@ -1019,7 +1019,7 @@
         },
         "oauth": {
           "type": "boolean",
-          "description": "Sign-in with an OAuth provider, such as Auth0, Cognito, or Entra ID, in the system's\nsign-in sheet, for `native.oauth`. The provider sends people back to\n`<scheme>://lairport/oauth`, so it needs `deep_links.schemes`. A paid plugin, from the\n`lairport` Cargo registry.",
+          "description": "Sign-in with an OAuth provider in the system's sign-in sheet, for `native.oauth`. The provider\nsends people back to `<scheme>://lairport/oauth`, so it needs `deep_links.schemes`. A paid\nplugin, from the `lairport` Cargo registry.",
           "default": false
         },
         "opener": {
@@ -1784,7 +1784,7 @@
             "string",
             "null"
           ],
-          "description": "The build profile, such as `staging`: one under `[profiles]`, or `development` or `preview`."
+          "description": "The build profile: one under `[profiles]`, or the built-in `development` or `staging`."
         },
         "environment": {
           "type": [
@@ -1984,7 +1984,7 @@
                 "type": "string",
                 "pattern": "^(\\*\\.)?([A-Za-z0-9-]+\\.)*[A-Za-z0-9-]+$"
               },
-              "description": "Hosts whose pages open inside the app besides `url`'s host, such as `auth.acme.com`, or\n`*.acme.com` for every subdomain. Links to every other host open in the system browser,\nand `mailto:` and `tel:` links in the mail and phone apps. For a macOS or Linux app, also\nlist hosts that pages embed in iframes, such as `*.stripe.com` or `www.youtube.com`. If a\nform posts to another host, such as a payment page, list that host too, because the browser\nopens the address without what the form sent. A change needs a new build, so release that\nbuild before your site uses a new host.",
+              "description": "Hosts whose pages open inside the app besides `url`'s host, such as `auth.acme.com`, or\n`*.acme.com` for every subdomain. Links to every other host open in the system browser,\nand `mailto:` and `tel:` links in the mail and phone apps. Pages of these hosts can't call\nthe app's plugins or commands. For a macOS or Linux app, also\nlist hosts that pages embed in iframes, such as `*.stripe.com` or `www.youtube.com`. If a\nform posts to another host, such as a payment page, list that host too, because the browser\nopens the address without what the form sent. A change needs a new build, so release that\nbuild before your site uses a new host.",
               "default": [],
               "examples": [
                 [

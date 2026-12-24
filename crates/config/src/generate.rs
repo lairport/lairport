@@ -6997,11 +6997,11 @@ dependencies {{
         let deep_links = self.enabled_plugins().iter().any(|plugin| plugin.key == "deep-link");
         source.push_str("    let builder = builder.plugin(lairport());\n");
         source.push_str("    let builder = builder.plugin(offline());\n");
-        source.push_str("    let builder = builder.plugin(files());\n");
-        if deep_links {
-            source.push_str("    let builder = builder.plugin(deep_links());\n");
-        }
-        source.push_str("    builder\n}\n");
+        // Clippy refuses a last `let` that the function only returns.
+        source.push_str(match deep_links {
+            true => "    let builder = builder.plugin(files());\n    builder.plugin(deep_links())\n}\n",
+            false => "    builder.plugin(files())\n}\n",
+        });
         let guarded: Vec<(&str, &[Os])> = self
             .enabled_plugins()
             .iter()
@@ -7267,7 +7267,8 @@ const WINDOW_STATE_RS: &str = r#"    #[cfg(desktop)]
 /// The desktop window and macOS's Go menu in `src/plugins.rs`.
 const WINDOW_RS: &str = r#"
 /// Opens the desktop window, which tauri.conf.json leaves to this file, because only a window made
-/// in Rust can save downloads. It's there once the app is ready, not yet in your own `setup`.
+/// in Rust can save downloads. It isn't there yet in your own `setup`, nor in `RunEvent::Ready`, so
+/// use a plugin's `on_window_ready`.
 #[cfg(desktop)]
 fn open_window<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
     use tauri::webview::WebviewWindowBuilder;
