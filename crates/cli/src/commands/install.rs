@@ -558,6 +558,11 @@ fn suggested_tabs(project: &Project) -> Vec<SuggestedTab> {
                 })
             })
             .collect();
+        found.extend(
+            source
+                .match_indices("resource!(")
+                .filter_map(|(at, call)| Some((at, resource_index(&source[at + call.len()..])?))),
+        );
         found.sort();
         routes.extend(found.into_iter().map(|(_, path)| path).filter(|path| path.starts_with('/')));
     }
@@ -598,6 +603,27 @@ fn suggested_tabs(project: &Project) -> Vec<SuggestedTab> {
         }
     }
     tabs
+}
+
+/// The list page of a `resource!(notes)`, `/notes`, from the text after its `(`. `None` without an
+/// `index` action, and for a nested resource, whose list belongs to one record.
+fn resource_index(call: &str) -> Option<String> {
+    let statement = &call[..call.find(';').unwrap_or(call.len())];
+    let (module, options) = statement.split_once(')')?;
+    let (module, listed) = match module.split_once("::{") {
+        Some((module, actions)) => {
+            (module, actions.trim_end_matches('}').split(',').any(|name| name.trim() == "index"))
+        }
+        None => (module, true),
+    };
+    let left_out = options
+        .split_once(".except(")
+        .is_some_and(|(_, actions)| actions.split(')').next().is_some_and(|actions| actions.contains("Index")));
+    // laravel-rust names a resource after its path below `handlers`, with dashes.
+    let name = module.rsplit_once("handlers::").map_or(module, |(_, name)| name).trim();
+    let name = ["crate::", "self::", "super::"].iter().fold(name, |name, root| name.trim_start_matches(root));
+    let single = options.contains(".single()");
+    (listed && !left_out && !single && !name.contains("::")).then(|| format!("/{}", name.replace('_', "-")))
 }
 
 fn title_case(segment: &str) -> String {
@@ -679,6 +705,22 @@ mod tests {
         let automatic = |key: &str| key == "deep-link" || lairport_config::ALWAYS_ON.contains(&key);
         for plugin in lairport_config::PLUGINS.iter().filter(|plugin| !automatic(plugin.key)) {
             assert!(Feature::from_str(plugin.key, false).is_ok(), "`lairport install {}` is missing", plugin.key);
+        }
+    }
+
+    #[test]
+    fn a_resource_has_a_tab_for_its_list() {
+        for (call, page) in [
+            ("notes);", Some("/notes")),
+            ("notes).middleware_for([Action::Store, Action::Index], limit);", Some("/notes")),
+            ("crate::http::handlers::blog_posts::{index, show});", Some("/blog-posts")),
+            ("super::notes).except([Action::Show]);", Some("/notes")),
+            ("notes::{show, edit});", None),
+            ("notes).except([Action::Index, Action::Show]);", None),
+            ("photos::comments);", None),
+            ("profile::{show, edit}).single();", None),
+        ] {
+            assert_eq!(resource_index(call).as_deref(), page, "{call}");
         }
     }
 

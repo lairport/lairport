@@ -7,7 +7,7 @@ use clap::ValueEnum;
 use include_dir::{Dir, include_dir};
 use lairport_config::Config;
 use miette::{Result, miette};
-use toml_edit::{Array, ArrayOfTables, Item, Table, value};
+use toml_edit::{Array, ArrayOfTables, Item, Table, Value, value};
 
 use crate::commands::sync;
 use crate::project::{Project, laravel_rust_upgrade, minor_version};
@@ -31,11 +31,17 @@ const KIT_BACKGROUND: (&str, &str) = ("#FFFFFF", "#0A0A0A");
 /// The kit's guest pages, which draw their own branding instead of the native header.
 const GUEST_PAGES: &[&str] = &["^/login", "^/register", "^/forgot-password", "^/reset-password", "^/verify-email"];
 
-/// The pages the native kit draws natively, with whether they keep the native header. Rules
-/// aren't merged, the last match decides everything, so the guest pages' rule turns the header
-/// off again.
-const NATIVE_PAGES: &[(&[&str], bool)] =
-    &[(&["^/dashboard$", "^/settings/(profile|password|appearance)$"], true), (&["^/login$", "^/register$"], false)];
+/// The guest pages the native kit draws natively, without the native header. Exact, so the signed
+/// link in a verification email, `/verify-email/{id}/{hash}`, stays a plain redirect.
+const NATIVE_GUEST_PAGES: &[&str] =
+    &["^/login$", "^/register$", "^/forgot-password$", "^/reset-password/[^/]+$", "^/verify-email$"];
+
+/// The native kit's other native pages. `/notes/create` matches the pattern of one note.
+const NATIVE_PAGES: &[&str] =
+    &["^/dashboard$", "^/notes$", "^/notes/[^/]+$", "^/notes/[^/]+/edit$", "^/settings/(profile|password|appearance)$"];
+
+/// The native pages that open without a connection.
+const OFFLINE_PAGES: &[&str] = &["^/dashboard$"];
 
 /// What the kit adds to the root view's `<html>` tag: `data-app` in the iOS and Android app.
 const APP_ATTRIBUTE: &str =
@@ -100,20 +106,20 @@ impl StarterKit {
             splash.insert("dark_background", value(KIT_BACKGROUND.1));
             document.insert("splash", Item::Table(splash));
         }
-        let mut guest = Table::new();
-        guest.insert("patterns", value(GUEST_PAGES.iter().copied().collect::<Array>()));
-        guest.insert("header", value(false));
-        let mut rules = vec![guest];
-        if self == StarterKit::Native {
-            for &(patterns, header) in NATIVE_PAGES {
-                let mut native = Table::new();
-                native.insert("patterns", value(patterns.iter().copied().collect::<Array>()));
-                native.insert("presentation", value("native"));
-                if !header {
-                    native.insert("header", value(false));
-                }
-                rules.push(native);
+        let rule = |patterns: &[&str], keys: &[(&str, Value)]| {
+            let mut rule = Table::new();
+            rule.insert("patterns", value(patterns.iter().copied().collect::<Array>()));
+            for (key, setting) in keys {
+                rule.insert(key, value(setting.clone()));
             }
+            rule
+        };
+        let mut rules = vec![rule(GUEST_PAGES, &[("header", false.into())])];
+        if self == StarterKit::Native {
+            rules.push(rule(NATIVE_GUEST_PAGES, &[("presentation", "native".into()), ("header", false.into())]));
+            rules.push(rule(NATIVE_PAGES, &[("presentation", "native".into())]));
+            // Every matching rule adds its keys, so the dashboard stays native.
+            rules.push(rule(OFFLINE_PAGES, &[("save_offline", true.into())]));
         }
         if !matches!(document.get("rules"), Some(Item::ArrayOfTables(_))) {
             document.insert("rules", Item::ArrayOfTables(ArrayOfTables::new()));
@@ -372,6 +378,20 @@ mod tests {
             "route.prefix(\"/admin\").group(admin);",
         ] {
             assert!(has_other_routes(own, "/"), "{own}");
+        }
+    }
+
+    #[test]
+    fn the_native_kits_routes_include_the_hybrid_ones() {
+        // The native kit replaces these files whole, so a line added to the hybrid one alone is lost.
+        let mut replaced = BTreeMap::new();
+        collect(&NATIVE, &mut replaced);
+        for path in ["src/routes/web.rs", "src/http/handlers/mod.rs"] {
+            let text = |contents: &'static [u8]| std::str::from_utf8(contents).unwrap().lines();
+            let native: Vec<&str> = text(replaced[path]).collect();
+            for line in text(StarterKit::Hybrid.contents()[path]) {
+                assert!(native.contains(&line), "the native kit's {path} lacks the hybrid kit's line `{line}`");
+            }
         }
     }
 

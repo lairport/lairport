@@ -270,6 +270,26 @@ fn init_dry_run_with_a_starter_kit_writes_nothing() {
 }
 
 #[test]
+fn init_native_kit_lists_each_file_once() {
+    let app = laravel_app();
+    let output = cli(app.path()).args(["init", "--yes", "--dry-run", "--starter-kit=native"]).output().unwrap();
+    assert!(output.status.success());
+    let plan = String::from_utf8(output.stderr).unwrap();
+    let mut files: Vec<&str> = plan
+        .lines()
+        .filter_map(|line| line.trim().split_once(' '))
+        .filter(|(verb, _)| ["create", "replace", "generate"].contains(verb))
+        .map(|(_, path)| path)
+        .collect();
+    // In both kits, and in the native one alone.
+    assert!(files.contains(&"src/routes/web.rs") && files.contains(&"src/models/note.rs"), "{plan}");
+    files.sort();
+    let listed = files.len();
+    files.dedup();
+    assert_eq!(files.len(), listed, "{plan}");
+}
+
+#[test]
 fn init_dry_run_writes_nothing() {
     let app = laravel_app();
     cli(app.path())
@@ -5957,6 +5977,11 @@ route.get("/settings/password", passwords::edit);
     assert_eq!(mobile(), before, "it adds no rule");
     let host = std::fs::read_to_string(root.join("apps/native/ios/LairportScreens.swift")).unwrap();
     assert!(host.contains("final class LairportScreens"), "{host}");
+    for (folder, registry) in [("ios/Screens", "Screens.swift"), ("android/screens", "Screens.kt")] {
+        let files = std::fs::read_dir(root.join("apps/native").join(folder)).unwrap();
+        let files: Vec<_> = files.map(|file| file.unwrap().file_name()).collect();
+        assert_eq!(files, [registry], "only the registry");
+    }
     cli(root).args(["sync", "--check"]).assert().success();
 
     cli(root)
@@ -8987,13 +9012,22 @@ fn init_starter_kit_goes_on_a_new_app_only() {
         assert!(native.path().join(screen).exists(), "{screen} was not added");
     }
     let mobile = std::fs::read_to_string(native.path().join("lairport.toml")).unwrap();
-    // The last matching rule decides everything, so the native rule for the guest pages, after
-    // the guest rule, keeps the header off.
-    let guest = mobile.find("\"^/login\", \"^/register\", ").unwrap();
-    let login = "[[rules]]\npatterns = [\"^/login$\", \"^/register$\"]\npresentation = \"native\"\nheader = false\n";
-    assert!(mobile.find(login).is_some_and(|at| at > guest), "{mobile}");
-    let signed_in = "[[rules]]\npatterns = [\"^/dashboard$\", \"^/settings/(profile|password|appearance)$\"]\npresentation = \"native\"\n\n";
-    assert!(mobile.contains(signed_in), "{mobile}");
+    for rule in [
+        r#"patterns = ["^/login$", "^/register$", "^/forgot-password$", "^/reset-password/[^/]+$", "^/verify-email$"]
+presentation = "native"
+header = false
+"#,
+        r#"patterns = ["^/dashboard$", "^/notes$", "^/notes/[^/]+$", "^/notes/[^/]+/edit$", "^/settings/(profile|password|appearance)$"]
+presentation = "native"
+"#,
+        "patterns = [\"^/dashboard$\"]\nsave_offline = true\n",
+    ] {
+        assert!(mobile.contains(&format!("[[rules]]\n{rule}")), "{rule} is missing in {mobile}");
+    }
+    let tabs: toml_edit::DocumentMut = mobile.parse().unwrap();
+    let tabs = tabs["tabs"].as_array_of_tables().unwrap().iter();
+    let tabs: Vec<_> = tabs.map(|tab| (tab["title"].as_str().unwrap(), tab["path"].as_str().unwrap())).collect();
+    assert_eq!(tabs, [("Home", "/dashboard"), ("Notes", "/notes"), ("Settings", "/settings")]);
     // The iOS app compiles the screens with their host; the hybrid app above has neither.
     let host = std::fs::read_to_string(native.path().join("apps/native/ios/LairportScreens.swift")).unwrap();
     assert!(host.contains("final class LairportScreens: LairportScreenHost"), "{host}");
@@ -9021,7 +9055,8 @@ fn commit_all(root: &Path) {
     for args in [&["init", "-q"][..], &["add", "-A"], &["commit", "-qm", "All"]] {
         let git = std::process::Command::new("git")
             .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"])
-            .args(["-c", "core.autocrlf=false"])
+            // Its background work changes .git while a test reads it.
+            .args(["-c", "core.autocrlf=false", "-c", "maintenance.auto=false"])
             .args(args)
             .current_dir(root)
             .output()
