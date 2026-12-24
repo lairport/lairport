@@ -6,7 +6,7 @@ Releasing to a store takes four steps: create your signing key, build a release,
 
 > **Caution**
 >
-> Uploading with `submit ios` is alpha, so test an upload on an internal track before you release to production. Uploading with `submit android` is stable. Android release builds on Linux are stable.
+> Uploading with `submit ios` is alpha. Its checks and its TestFlight steps are tested against stand-ins, and no upload to Apple is recorded yet. Uploading with `submit android` is stable. Android release builds on Linux are stable.
 
 ## Configuring the Release Section
 
@@ -23,7 +23,7 @@ The `android_targets` key lists the Android CPU architectures in a release bundl
 
 The `play_track` key chooses the Google Play track that `submit android` uploads to. It defaults to `internal`, and the other tracks are `alpha`, `beta`, and `production`. The `--track` option overrides it for one upload.
 
-The `testflight_groups` key names the TestFlight groups that should receive each iOS build. `lairport` checks that no name is empty, but `submit ios` does not send builds to groups yet, so the setting has no effect today. Assign your groups to a build in App Store Connect for now.
+The `testflight_groups` key names the TestFlight groups whose testers get each build that `submit ios` uploads. It's empty by default, so a build goes to no group. [Sending Builds to TestFlight Groups](#sending-builds-to-testflight-groups) explains the wait this adds.
 
 The `[release]` table holds no secrets. Your signing keys stay outside the repository, as the next section explains.
 
@@ -83,24 +83,73 @@ For iOS, `--release` exports an `.ipa` for App Store Connect. You need a Mac wit
 lairport build ios --release
 ```
 
-A release build loads `server.url`, so set it to your production URL before you build. Each upload also needs a new build number, which [Build Numbers](/building/#build-numbers) describes. The `--release` option can't be combined with `--debug`, `--simulator`, or `--apk`.
+A release build loads `server.url`, so set it to your production URL before you build. The `--release` option can't be combined with `--debug`, `--simulator`, or `--apk`.
+
+The command keeps a copy of each finished file in `target/lairport/builds/<profile>/<version>-<build>/`. A record beside it, `lairport-build.json`, names the build's app ID, profile, server, version, build number, and commit. The `submit` command picks your build by that record.
+
+### Choosing a Build Number
+
+Each upload needs a build number the store hasn't seen. You may raise `app.build` in `lairport.toml` yourself, or let the command pick the number with `--build-number auto`:
+
+```sh
+lairport build android --release --build-number auto
+```
+
+It takes one above the highest number in the store, or `app.build` when that is higher. To read the store, it needs the key that `submit` uses: the [service account](#setting-up-the-service-account) for Google Play, or your [App Store Connect key](#checking-the-release) for iOS. When it can't read the store, it stops before the build with `build::number_lookup_failed`. [Build Numbers](/building/#build-numbers) describes the other ways to set the number.
 
 ## Checking the Release
 
-Before you upload, run `doctor` with the `--release` option. It checks what a store release needs, and it prints the fix for each check that fails. Add `--platform` to check one platform:
+Before you upload, run `doctor` with the `--release` option. It checks what a store release needs, and it prints a fix or a next step for each problem. Name a platform to check only that one:
 
 ```sh
-lairport doctor --release --platform android
+lairport doctor android --release
 ```
 
-For Android, the check confirms that `server.url` is a production URL, that your upload key is in place, that a Google Play service account is set up, and that the app targets API level 36 or higher. Google Play requires that level for new uploads. To target it, set `target_sdk` under `[android]` in `lairport.toml`, then run `lairport sync`:
+The option also builds your server to list its routes, so the first run can take minutes. These checks are the same for both stores:
+
+| Check | What it looks at |
+| --- | --- |
+| `server.url` | It is a production URL. |
+| `Live server` | The first page your app opens answers, from a host the app trusts. |
+| `Content-Security-Policy` | That page limits which scripts may run. |
+| `App paths` | Each tab, menu, and start path has a route. |
+| `Released paths` | Each path that installed apps open still has a route that renders a page. |
+| `Build number` | The store takes `app.build`. If it doesn't, the check names the next free number. It needs the store's key on this machine. |
+
+For Android, `doctor` also checks these:
+
+| Check | What it looks at |
+| --- | --- |
+| `Android upload key` | Your upload key is in place. |
+| `Google Play service account` | The key that `submit android` signs in with is in place. |
+| `Android targetSdk` | The app targets API level 36 or higher, which Google Play requires. |
+| `<host> assetlinks.json` | Each `[deep_links]` host lists the keys your app is signed with. |
+| `android.photo_library` | With that key on, it reminds you of Google Play's photo and video permissions form. |
+| `Foreground service declaration` | With the `media` plugin, it reminds you of Google Play's foreground service form. |
+
+If `Android targetSdk` fails, set `target_sdk` under `[android]` in `lairport.toml`, then run `lairport sync`:
 
 ```toml title="lairport.toml"
 [android]
 target_sdk = 36
 ```
 
-For iOS, the check confirms that `ios.team_id` is set and that your App Store Connect key is in place. Create the key in App Store Connect under Users and Access, then Integrations, with the App Manager role. Then give the CLI its three values as environment variables. The values below are placeholders:
+For iOS, `doctor` also checks these:
+
+| Check | What it looks at |
+| --- | --- |
+| `Apple team` | `ios.team_id` is set. |
+| `App Store Connect key` | The key that `submit ios` signs in with is in place. |
+| `<host> apple-app-site-association` | Each `[deep_links]` host lists your app, without a redirect. |
+| `Privacy manifest` | `apps/native/PrivacyInfo.xcprivacy` exists. |
+| `Export compliance` | You answered Apple's [encryption question](#answering-the-export-compliance-question). |
+| `App ID capabilities` | It lists the capabilities to turn on for your app ID. |
+| `Sign in options` | With the `oauth` plugin, it reminds you to offer a private way to sign in. |
+| `Account deletion` | A route deletes the user. |
+
+The last few cover rules that a person at Apple or Google decides on. [App Store Readiness](/app-store-readiness/) explains each one.
+
+To create the App Store Connect key, open Users and Access in App Store Connect, then Integrations, and add a key with the App Manager role. Then give the CLI its three values as environment variables. The values below are placeholders:
 
 ```sh
 export APPLE_API_KEY=ABC123DEF4
@@ -118,17 +167,68 @@ App Store Connect's API can't create an app record, so create it once by hand at
 
 ## Uploading to Google Play
 
-The `submit android` command uploads the newest `.aab` that `build android --release` wrote, to the track in `release.play_track`:
+The `submit android` command uploads your newest production store build to the track in `release.play_track`. To see which build that is, add the `--dry-run` option, which sends nothing:
+
+```sh
+lairport submit android --dry-run
+```
+
+The command shows the build's record, as it also does before each upload:
+
+```text
+lairport submit android would:
+  upload target/lairport/builds/production/1.4.0-12/app-universal-release.aab to the internal track of com.acme.app on Google Play
+  app ID com.acme.app
+  profile production
+  server https://acme.com
+  version 1.4.0 (build 12)
+  commit 91cfd93d091e734b5738238d69db64503cb6a58d
+  signed in as lairport-submit@acme.iam.gserviceaccount.com from /home/you/.lairport/google-play.json
+```
+
+When it's the build you want, upload it:
 
 ```sh
 lairport submit android
 ```
 
-To upload a file you built yourself, pass its path with the `--path` option. To send this upload to a different track, pass `--track` with `internal`, `alpha`, `beta`, or `production`. The `--dry-run` option prints what would be uploaded, without uploading it:
+The command warns you when the build is from another commit than the one you have checked out, or when files have uncommitted changes. To send the upload to a different track, pass `--track` with `internal`, `alpha`, `beta`, or `production`.
+
+### Fixing a Refused Build
+
+The `submit` command stops before the upload when the build isn't one for the store:
+
+| Code | What it means | What to do |
+| --- | --- | --- |
+| `submit::no_build` | The profile has no build in `target/lairport/builds`. | Build with `--release`, or pass the file with `--path`. |
+| `submit::not_a_store_build` | It's a debug, development, or unsigned build, or it loads a local server or a quick tunnel. | Build with `--release`. |
+| `submit::bundle_mismatch` | The file is another app's or another profile's, or it changed after it was built. | Pass the `--profile` it was built with, or build again. |
+
+Files that Lairport 0.13 built have no record, so `submit` doesn't find them. Build again, or name the file with the `--path` option:
 
 ```sh
-lairport submit android --track alpha --dry-run
+lairport submit android --path app-release.aab
 ```
+
+A file without a record is sent with a warning, because Lairport can't tell which server it loads. If the file has a record beside it, its app ID, profile, and contents are still checked. A build that isn't for the stores is only a warning then, because you named it yourself.
+
+### Releasing to Production
+
+A release to the production track reaches the people who use your app, so the command asks first, and No is the default answer. It asks however production was chosen: with `--track`, in `release.play_track`, or through a [destination](#sending-builds-to-google-play) on Lairport Cloud. Consider starting with some of your users:
+
+```sh
+lairport submit android --track production --rollout 10%
+```
+
+Where nobody can answer, such as in CI, the command stops with `submit::needs_force`. Pass the `--force` option there to release without the question:
+
+```sh
+lairport submit android --track production --rollout 10% --force
+```
+
+The `build --cloud --submit`, `promote`, and `rollout` commands ask in the same way. Only `rollout --halt` never asks, so you can stop a bad release at once.
+
+### Setting Up the Service Account
 
 The command signs in with a Google Play service account. Its key is read from the file named by `GOOGLE_APPLICATION_CREDENTIALS`. When that isn't set, it's read from the app's own key at `~/.lairport/google-play/<app.id>.json`, if there is one, and otherwise from `~/.lairport/google-play.json`, which every app on your machine shares.
 
@@ -138,7 +238,9 @@ Thankfully, you don't need to click through the Google Cloud Console to make one
 lairport credentials android setup
 ```
 
-Google lets only you invite the service account into your Play Console, so the command then shows you how: under Users and permissions, invite its email address and give it Release to testing tracks for your app. It waits while you do, checks that the account can reach your app, and sends the key to Lairport Cloud when you're signed in with `lairport login`. If you would like to use a Google Cloud project you already have, you may provide the `--project` option. Another app on the same Play account can use the same service account: invite it for that app too. For an app on a different Play developer account, the `--separate` option keeps that app's key in its own file, so the two keys never replace each other. The `--dry-run` option prints the `gcloud` commands without running them.
+Google lets only you invite the service account into your Play Console, so the command then shows you how: under Users and permissions, invite its email address, and tick `Release to testing tracks` for your app. To release to production with the CLI, also tick `Release to production, exclude devices, and use Play App Signing`. Without it, you can still release to production in the Play Console. The command waits while you do, checks that the account can reach your app, and sends the key to Lairport Cloud when you're signed in with `lairport login`. If you would like to use a Google Cloud project you already have, you may provide the `--project` option. Another app on the same Play account can use the same service account: invite it for that app too. For an app on a different Play developer account, the `--separate` option keeps that app's key in its own file, so the two keys never replace each other. The `--dry-run` option prints the `gcloud` commands without running them.
+
+### Uploading for the First Time
 
 Create your app in the Play Console with `app.id` as its package name before the first upload; after that, its first bundle can go up from `submit android` or `build android --cloud --submit`, with no upload by hand. Some apps created before Play asked for the package name keep their releases as drafts until you roll one out in the Play Console; later uploads go out on their own. If Google Play doesn't send a change for review on its own, the command tells you to send it from the Play Console, under Publishing overview.
 
@@ -146,17 +248,82 @@ New personal Google Play accounts must also run a closed test with 12 testers fo
 
 ## Uploading to TestFlight
 
-The `submit ios` command uploads the newest `.ipa` to App Store Connect, from a Mac with Xcode:
+The `submit ios` command uploads your newest production store build to App Store Connect, from a Mac with Xcode:
 
 ```sh
 lairport submit ios
 ```
 
-The command uses Xcode's `altool` with your App Store Connect key, which the three `APPLE_API_*` variables from the previous section provide. `altool` can exit successfully even when Apple rejects an upload, so the CLI reads its output and stops with Apple's message when an upload fails. An accepted build reaches TestFlight once Apple finishes processing it, usually within 30 minutes. As with Google Play, `--path` uploads a file you built yourself, and `--dry-run` prints the upload without sending it.
+The command uses Xcode's `altool` with your App Store Connect key, which the three `APPLE_API_*` variables from [Checking the Release](#checking-the-release) provide. `altool` can exit successfully even when Apple rejects an upload, so the CLI reads its output and stops with Apple's message when an upload fails. An accepted build reaches TestFlight once Apple finishes processing it, usually within 30 minutes.
+
+As with Google Play, the command picks the build by its record, `--path` names a file yourself, and `--dry-run` prints the upload without sending it.
+
+### Checking the Build
+
+Before the upload, the command reads the `.ipa` itself, and stops when it isn't your app or Apple would refuse it. A dry run does the same checks on any system, so you may run it on Linux too. These are the codes:
+
+| Code | What it means | What to do |
+| --- | --- | --- |
+| `submit::bundle_mismatch` | The `.ipa` is another app's or another profile's, or it changed after it was built. | Pass the `--profile` it was built with, or build again. |
+| `submit::not_a_store_build` | It isn't signed for the App Store. | Build with `lairport build ios --release`. |
+| `submit::old_sdk` | It was built with an SDK older than iOS 26. | Update Xcode, then build again. |
+| `submit::no_privacy_manifest` | It has no privacy manifest. | Build again with this version of Lairport. |
+| `submit::insecure_connections` | It allows plain http to any server, and your `lairport.toml` doesn't ask for that. | Build with your production profile. |
+| `submit::unreadable_ipa` | Its ID, version, build number, SDK, or provisioning profile can't be read. | Build again. |
+
+The command also shows the version and build number it read. It warns, and goes on, when your app uses push notifications but the build is signed without them, and when the export compliance answer is missing.
+
+### Answering the Export Compliance Question
+
+Apple asks about encryption for every build, and TestFlight holds the build until you answer. You may answer in App Store Connect each time, or once in `lairport.toml`:
+
+```toml title="lairport.toml"
+[ios.info_plist]
+ITSAppUsesNonExemptEncryption = false
+```
+
+The value `false` is right only when your app uses no encryption, or only exempt encryption, such as the HTTPS built into iOS. Lairport never sets it for you, because it's a legal answer about your app. [Export Compliance](/app-store-readiness/#export-compliance) lists the plugins that bring encryption of their own. The answer is part of the app, so build again after you add it.
+
+### Sending Builds to TestFlight Groups
+
+If `release.testflight_groups` is empty, `submit ios` finishes right after the upload. When it names groups, their testers get the build too:
+
+```toml title="lairport.toml"
+[release]
+testflight_groups = ["QA testers"]
+```
+
+After the upload, the command checks that each group exists, waits for Apple to process the build, and adds the build to each group. The wait usually takes 5 to 30 minutes, and one hour at most. If your CI limits how long a job may run, leave room for that hour, or skip the groups with the `--no-wait` option:
+
+```sh
+lairport submit ios --no-wait
+```
+
+You then add the build to its groups in App Store Connect, under TestFlight. If one of these errors stops the command, the build is already uploaded, so don't upload it again:
+
+| Code | What to do |
+| --- | --- |
+| `submit::still_processing` | Apple needed more than an hour. Add the build to its groups in App Store Connect, under TestFlight, once it's ready. |
+| `submit::missing_compliance` | Answer the export compliance question in App Store Connect, then add the build to its groups there. |
+| `submit::groups_failed` | A group's name is wrong, or App Store Connect refused a request. The message says which. Add the build under TestFlight. |
+| `submit::build_rejected` | Apple couldn't process the build. Apple's email says why. Fix that, then upload a new build. |
+
+## Releasing Another Profile
+
+A [build profile](/building/#build-profiles) with its own `app.id`, such as `staging`, is another app to the stores, with its own upload key and its own app record. Without a profile, each command on this page uses `production`. To release the staging app, add the `--profile` option to each of them:
+
+```sh
+lairport credentials android create --profile staging
+lairport doctor android --release --profile staging
+lairport build android --release --profile staging
+lairport submit android --profile staging
+```
+
+The other `credentials` commands and `submit ios` take the option too. Before the upload, `submit` shows the app ID it sends to.
 
 ## Releasing from Lairport Cloud
 
-Lairport Cloud can build your Android app and sign it, so you don't need the Android SDK on your machine. Cloud builds are paid with credits, and a build that fails is refunded.
+Lairport Cloud can build your Android app and sign it, so you don't need the Android SDK on your machine. Cloud builds are paid with credits. When a build fails, the command says how many credits you got back.
 
 ### Android Builds
 
@@ -166,7 +333,15 @@ Android cloud builds are Stable. Add `--release` to a cloud build to produce an 
 lairport build android --cloud --release
 ```
 
-The command downloads the AAB to `target/mobile-cloud` and prints the `lairport submit android --path` line to run next. A cloud build is signed only when Lairport Cloud holds an upload key for your app. Without one, the command asks before it builds. If you build anyway, the file is named with `-unsigned`, and Google Play won't accept it. Create the key in the cloud, or send yours with `lairport credentials android push`, as [Creating Your Upload Key](#keeping-your-key-in-lairport-cloud) describes. The [Building on Lairport Cloud](/building/#building-on-lairport-cloud) guide lists the other options.
+The command downloads the AAB to `target/mobile-cloud` and prints the `lairport submit android --path` line to run next. A cloud build is signed only when Lairport Cloud holds an upload key for your app. Without one, the command asks before it builds, and in CI it stops with `cloud::no_upload_key`. If you build anyway, the file is named with `-unsigned`, and Google Play won't accept it. Create the key in the cloud, or send yours with `lairport credentials android push`, as [Creating Your Upload Key](#keeping-your-key-in-lairport-cloud) describes. The [Building on Lairport Cloud](/building/#building-on-lairport-cloud) guide lists the other options.
+
+If you lose the connection, or want a file again, you don't need another build. The `builds` command lists your cloud builds, `builds follow` shows one's log and waits for it, and `builds download` downloads a finished one:
+
+```sh
+lairport builds
+lairport builds follow 12
+lairport builds download 12
+```
 
 ### Sending Builds to Google Play
 
@@ -190,6 +365,8 @@ To send a cloud build you already made, pass its number with the `--build` optio
 lairport submit android --build 9 --to "QA testers"
 ```
 
+If that build was made with another profile than `production`, a release to the production track also needs its name, such as `--profile staging`. The same goes for `promote`.
+
 The `destinations` command lists your app's destinations with what was last sent to each. Its `create` subcommand saves another, and `delete` removes one while keeping its history:
 
 ```sh
@@ -199,6 +376,35 @@ lairport destinations create "QA testers" --track alpha
 The dashboard's Destinations page does the same, its Submissions page lists every build sent and what Google Play said, and each signed bundle's build page has a Send to Google Play button.
 
 Lairport Cloud numbers each bundle above the highest version code Google Play already has for your app, including bundles you uploaded by hand, so Google Play never refuses one as used. If you pass `--build-number` with a number Google Play already has, the build stops before it uploads or charges anything, and names the next free number.
+
+### Submitting from CI
+
+In CI, set `LAIRPORT_CLOUD_TOKEN` to an API token from the Account page of your dashboard. A token with the Builds scope sends to internal testing only. To send to another track, promote a version, or change a rollout, the job needs a token with the Releases scope; without it, the command stops with `cloud::token_scope`. Tokens with the Builds scope from before Lairport 0.14 can still release to production. Your dashboard marks them as older tokens, so replace each one with a new token.
+
+Nobody can answer a question in CI, so the command stops where it would ask you:
+
+- When files have uncommitted changes, it stops with `cloud::uncommitted_changes`. If your job changes files before the build, commit them, or pass the `--allow-dirty` option.
+- When Lairport Cloud has no upload key for your app, it stops with `cloud::no_upload_key`. If you want an unsigned AAB, pass the `--allow-unsigned` option. It can't be combined with `--submit`, because Google Play never takes one.
+- When the build goes to the production track, it stops with `submit::needs_force`, as [Releasing to Production](#releasing-to-production) describes.
+
+A job that builds and releases to a tenth of your users looks like this:
+
+```sh
+lairport build android --cloud --submit=production --rollout 10% --force --json
+```
+
+The exit code tells your job how it went:
+
+| Exit code | Meaning |
+| --- | --- |
+| `0` | It worked. |
+| `1` | It failed, or you answered No to its question. |
+| `2` | The command has a wrong option or argument, so nothing ran. |
+| `3` | Google Play hasn't answered after 20 minutes. The submission goes on without the job. |
+
+After a `3`, run `lairport builds follow` with the build's number to wait for the answer again. Don't submit the build a second time.
+
+With `--json`, `build.refunded` is the number of credits you got back, and `submission` is what Lairport Cloud knows about the upload. Its `state` is `succeeded` once Google Play has the build. With exit code `3`, it's still `queued` or `uploading`.
 
 ### Release Notes and Staged Rollouts
 
@@ -214,7 +420,7 @@ To release to some of your users first, pass `--rollout` with a percent. Both op
 lairport build android --cloud --submit=production --rollout 10%
 ```
 
-The `rollout` command then widens the rollout, halts it for new users, resumes it, or releases it to everyone:
+The `rollout` command then widens the rollout, halts it for new users, resumes it, or releases it to everyone. On the production track, each of these but `--halt` asks first:
 
 ```sh
 lairport rollout production 50%
@@ -225,7 +431,7 @@ lairport rollout production --complete
 
 ### Promoting a Release
 
-Once your testers are happy with a build on internal testing, the `promote` command releases that same version code to another destination, without building or uploading again. It takes `--rollout` and `--notes` too:
+Once your testers are happy with a build on internal testing, the `promote` command releases that same version code to another destination, without building or uploading again. It takes `--rollout`, `--notes`, and `--dry-run` too:
 
 ```sh
 lairport promote 42 --to production --rollout 10%
