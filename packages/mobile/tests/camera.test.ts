@@ -3,6 +3,7 @@ import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
 
 import browserPlugin from '../../../plugins/browser/guest-js/index.ts?raw';
 import cameraPlugin from '../../../plugins/camera/guest-js/index.ts?raw';
+import sharePlugin from '../../../plugins/share/guest-js/index.ts?raw';
 import { BrowserError, CameraError, type MediaFile, native, NativeError, UnsupportedError } from '../src/index';
 import core from '../src/index.ts?raw';
 import { globals, inApp, notInApp } from './helpers';
@@ -390,6 +391,36 @@ describe('native.camera.restored', () => {
     });
 });
 
+describe('the in-app browser', () => {
+    it('opens a page in the colors the app gives', async () => {
+        const invoke = appOf('0.14.0', () => undefined);
+        const options = { toolbarColor: '#0f172a', colorScheme: 'dark' } as const;
+
+        await native.browser.open('https://acme.com/terms', options);
+        expect(invoke.mock.calls).toEqual([['plugin:lairport-browser|open', { url: 'https://acme.com/terms', options }]]);
+    });
+
+    it('answers whether close() closed the page', async () => {
+        const answers = [true, false];
+        const invoke = appOf('0.14.0', () => answers.shift());
+
+        expect([await native.browser.close(), await native.browser.close()]).toEqual([true, false]);
+        expect(invoke).toHaveBeenLastCalledWith('plugin:lairport-browser|close', undefined);
+    });
+
+    it('closes nothing in an older app, a browser, and the desktop app', async () => {
+        appOf(undefined, notInApp);
+        expect(await native.browser.close()).toBe(false);
+
+        const desktop = inApp('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)');
+        expect(await native.browser.close()).toBe(false);
+        expect(desktop).not.toHaveBeenCalled();
+
+        delete globals.window;
+        expect(await native.browser.close()).toBe(false);
+    });
+});
+
 describe('the in-app browser that refuses', () => {
     it('throws a BrowserError with the reason', async () => {
         const refusal = { message: 'A page is already open.', code: 'busy' };
@@ -418,6 +449,7 @@ describe('the in-app browser that refuses', () => {
 it.each([
     ['CameraErrorCode', cameraPlugin],
     ['BrowserErrorCode', browserPlugin],
+    ['ShareErrorCode', sharePlugin],
 ])('lists in %s every code of the plugin', (type, plugin) => {
     const codes = (source: string) => {
         const listed = source.match(new RegExp(`export type ${type} =([^;]+);`))?.[1] ?? '';

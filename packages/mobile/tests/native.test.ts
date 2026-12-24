@@ -173,12 +173,17 @@ describe('inside the app', () => {
         const receipt = new File([new Uint8Array([0, 255, 37, 80])], 'Receipt 42.pdf', { type: 'application/pdf' });
 
         expect(await native.share({ title: 'Receipt', url: 'https://acme.com/receipts/42', files: [receipt] })).toBe(true);
+        expect(invoke).toHaveBeenCalledWith('plugin:lairport-share|write', {
+            id: expect.any(String),
+            name: 'Receipt 42.pdf',
+            data: 'AP8lUA==',
+        });
         expect(invoke).toHaveBeenCalledWith('plugin:lairport-share|share', {
             share: {
                 title: 'Receipt',
                 text: undefined,
                 url: 'https://acme.com/receipts/42',
-                files: [{ name: 'Receipt 42.pdf', type: 'application/pdf', data: 'AP8lUA==' }],
+                files: [{ id: expect.any(String), name: 'Receipt 42.pdf', type: 'application/pdf' }],
             },
         });
         expect(invoke).not.toHaveBeenCalledWith('plugin:lairport|share', expect.anything());

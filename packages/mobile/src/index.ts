@@ -128,8 +128,14 @@ export interface ShareData {
     title?: string;
     text?: string;
     url?: string;
-    /** Files to share, such as a photo from `native.camera` or a PDF. On a phone, needs `share = true` under [plugins]. */
-    files?: File[];
+    /**
+     * Files to share: a `File`, such as a photo from `native.camera`, or a file on the phone, by its
+     * path or its bare name from `native.files.download`. The page never reads a file it shares by
+     * path, so its size doesn't matter, while the `File`s of one call may hold 100 MB together. On a
+     * phone, needs `share = true` under [plugins]. A path throws an `UnsupportedError` in a browser,
+     * in the desktop app, and in an app from before 0.14.
+     */
+    files?: (File | string)[];
 }
 
 /**
@@ -235,6 +241,7 @@ const METHODS: Record<string, Method> = {
     'biometrics.authenticate': { plugin: 'biometric' },
     'biometrics.verify': { plugin: 'biometric' },
     'browser.open': { plugin: 'browser' },
+    'browser.close': { plugin: 'browser' },
     'deepLink.onOpen': { plugin: 'deep-link' },
     'device.installId': { plugin: 'device' },
     'device.model': { plugin: 'device' },
@@ -267,6 +274,8 @@ const METHODS: Record<string, Method> = {
     'microphone.pause': { plugin: 'microphone' },
     'microphone.resume': { plugin: 'microphone' },
     'microphone.stop': { plugin: 'microphone' },
+    'microphone.recordings': { plugin: 'microphone' },
+    'microphone.delete': { plugin: 'microphone' },
     'microphone.onLevel': { plugin: 'microphone' },
     'microphone.onInterrupt': { plugin: 'microphone' },
     'notifications.granted': { plugin: ['notification', 'push-notifications'] },
@@ -568,17 +577,101 @@ async function base64(file: Blob): Promise<string> {
     return btoa(binary);
 }
 
+/** Why the share sheet refused, as `ShareError`'s `code` says it. */
+export type ShareErrorCode = 'busy' | 'closed' | 'nothingToShare' | 'notAllowed' | 'unavailable';
+
+/**
+ * The share sheet refused. `code` says why: `busy` while the sheet, or another plugin's screen, is
+ * already open, `closed` when the app's screen closed behind it, `nothingToShare` without text, a
+ * url, or files, `notAllowed` for files that are too large or that the app may not share, and
+ * `unavailable` when the sheet can't open or a file can't be copied.
+ */
+export class ShareError extends NativeError {
+    declare readonly code: ShareErrorCode;
+
+    constructor(message: string, code: ShareErrorCode, cause?: unknown) {
+        super(message, code, 'share', cause);
+        this.name = 'ShareError';
+    }
+}
+
+/** Calls the share plugin, turning its refusals into a `ShareError`. */
+async function callShare<T>(command: string, args: Record<string, unknown>): Promise<T | undefined> {
+    try {
+        return await call<T>(command, args);
+    } catch (error) {
+        if (error instanceof NativeError && !unreachable(error) && pluginCode(error.cause)) {
+            throw new ShareError(error.message, error.code as ShareErrorCode, error.cause);
+        }
+
+        throw error;
+    }
+}
+
+/** The most the `File`s of one share may hold together, and how much of one the page reads at a time. */
+const MOST_SHARED = 100 * 1024 * 1024;
+const SHARED_PIECE = 1024 * 1024;
+
+/** Copies `file` to the app piece by piece, so the page never holds all of it in base64. */
+async function writeShared(file: File): Promise<Record<string, string>> {
+    // Not crypto.randomUUID(), which a page served over plain http doesn't have.
+    const id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+    let at = 0;
+
+    // An empty file is one empty piece.
+    do {
+        await callShare('plugin:share|write', { id, name: file.name, data: await base64(file.slice(at, at + SHARED_PIECE)) });
+        at += SHARED_PIECE;
+    } while (at < file.size);
+
+    return { id, name: file.name, type: file.type };
+}
+
+/** The files as the share plugin takes them, each as `send` gives a `File`. */
+async function sharedFiles(files: (File | string)[], send: (file: File) => Promise<Record<string, string>>) {
+    const shared = [];
+
+    // One after another, so only one piece is in memory at a time.
+    for (const file of files) {
+        shared.push(typeof file === 'string' ? { path: file } : await send(file));
+    }
+
+    return shared;
+}
+
 /**
  * Shares through the share plugin, resolving whether the user shared, or `undefined` when the
  * app doesn't have the plugin.
  */
 async function shareOnPhone(data: ShareData): Promise<boolean | undefined> {
-    const files = await Promise.all(
-        (data.files ?? []).map(async (file) => ({ name: file.name, type: file.type, data: await base64(file) })),
-    );
+    const given = data.files ?? [];
+    const size = given.reduce((total, file) => total + (typeof file === 'string' ? 0 : file.size), 0);
+
+    if (size > MOST_SHARED) {
+        throw new ShareError(
+            'The files are over 100 MB together. Save a large file with `native.files.download()`, then share its `name`.',
+            'notAllowed',
+        );
+    }
+
+    if (given.some((file) => typeof file === 'string') && !appDetails()?.lairport) {
+        throw new UnsupportedError(
+            'This app is too old to share a file by its path. Pass a `File`, or run `lairport upgrade`, and release a new build.',
+            'share',
+            'share',
+        );
+    }
 
     try {
-        const result = await call<{ shared: boolean }>('plugin:share|share', {
+        const files = await sharedFiles(given, writeShared).catch((error) => {
+            if (!(error instanceof UnsupportedError)) {
+                throw error;
+            }
+
+            // An app from before 0.14 can't write pieces, and takes each file whole.
+            return sharedFiles(given, async (file) => ({ name: file.name, type: file.type, data: await base64(file) }));
+        });
+        const result = await callShare<{ shared: boolean }>('plugin:share|share', {
             share: { title: data.title, text: data.text, url: data.url, files },
         });
 
@@ -586,7 +679,7 @@ async function shareOnPhone(data: ShareData): Promise<boolean | undefined> {
         return typeof result?.shared === 'boolean' ? result.shared : undefined;
     } catch (error) {
         // Text and links have another way out, but files need the plugin.
-        if (error instanceof UnsupportedError && !files.length) {
+        if (error instanceof UnsupportedError && !given.length) {
             return undefined;
         }
 
@@ -1088,7 +1181,7 @@ export type BrowserErrorCode = 'busy' | 'closed' | 'notAllowed' | 'unavailable';
 /**
  * The in-app browser refused. `code` says why: `busy` while a page, or another plugin's screen, is
  * already open, `closed` when the app's screen closed behind the page, `notAllowed` for an address
- * that isn't an http or https page, and `unavailable` when it can't open.
+ * that isn't an http or https page or an option it can't use, and `unavailable` when it can't open.
  */
 export class BrowserError extends NativeError {
     declare readonly code: BrowserErrorCode;
@@ -1130,6 +1223,14 @@ function webPage(url: string): string {
     );
 }
 
+/** How the in-app browser looks around the page. An app from before 0.14 ignores it. */
+export interface BrowserOptions {
+    /** The toolbar's color, as `#rgb` or `#rrggbb`. The phone's own by default. */
+    toolbarColor?: string;
+    /** `light` or `dark` whatever the phone uses, or `system` to follow the phone. */
+    colorScheme?: 'light' | 'dark' | 'system';
+}
+
 /**
  * An in-app browser: a web page over the app, such as your terms or a help article, in a Custom
  * Tab on Android and a Safari view on iOS. Needs `browser = true` under [plugins]. Alpha.
@@ -1137,14 +1238,15 @@ function webPage(url: string): string {
 const browser = {
     /**
      * Opens `url`, an http or https page or a path on your server such as `/terms`, resolving once
-     * the user closes it. The desktop app opens it in the default browser and a browser in a new
-     * tab, resolving straight away. A refusal throws a `BrowserError`.
+     * the user or `close` closes it. `options` sets the colors around the page. The desktop app
+     * opens it in the default browser and a browser in a new tab, resolving straight away. A
+     * refusal throws a `BrowserError`.
      */
-    async open(url: string): Promise<void> {
+    async open(url: string, options?: BrowserOptions): Promise<void> {
         const page = webPage(url);
 
         if (phone()) {
-            await callBrowser('plugin:browser|open', { url: page });
+            await callBrowser('plugin:browser|open', { url: page, options });
 
             return;
         }
@@ -1156,6 +1258,15 @@ const browser = {
         }
 
         window.open(page, '_blank', 'noopener');
+    },
+
+    /**
+     * Closes the open page on iOS, such as after a payment, and resolves `true`. Resolves `false`
+     * when no page is open, and always on Android, where only the user can close a Custom Tab, in
+     * the desktop app, in a browser, and in an app from before 0.14.
+     */
+    async close(): Promise<boolean> {
+        return phone() ? orElse(callBrowser<boolean>('plugin:browser|close').then((closed) => closed ?? false), () => false) : false;
     },
 };
 
@@ -5265,9 +5376,13 @@ const files = {
     },
 };
 
-/** A recording `native.microphone.stop()` saved. */
+/** A recording from `native.microphone.stop()` or `native.microphone.recordings()`. */
 export interface Recording {
-    /** Where the app saved it, to pass to `native.files.upload`. `null` in a browser, which keeps it in memory. */
+    /**
+     * Where the app keeps it, to pass to `native.files.upload`, until you `delete` it. Ask for
+     * `recordings()` again at each start rather than store it, as iOS may move the app's files in an
+     * update. `null` in a browser, which keeps the recording in memory.
+     */
     path: string | null;
     /** Its name, such as `recording-20261216-142501.m4a`. */
     name: string;
@@ -5289,12 +5404,17 @@ export type MicrophoneErrorCode =
     | 'notRecording'
     | 'unavailable'
     | 'tooShort'
+    | 'notSaved'
+    | 'notFound'
     | 'unsupported';
 
 /**
  * The microphone refused. `code` says why: `permissionDenied` when the user doesn't allow it,
  * `unavailable` while a phone call or another app has it, `busy` when a recording is already
- * running, and `noReason` when `[permissions] microphone` is missing.
+ * running, `notRecording` when there is none, `tooShort` when it stopped before any sound,
+ * `notSaved` when the recording could not be written, such as on a full phone, and the next
+ * `recordings()` tries again, `notFound` when no recording has the path, `noReason` when
+ * `[permissions] microphone` is missing, and `unsupported` in a browser that can't record.
  */
 export class MicrophoneError extends NativeError {
     declare readonly code: MicrophoneErrorCode;
@@ -5308,7 +5428,7 @@ export class MicrophoneError extends NativeError {
 /** Calls the microphone plugin, turning its refusals into a `MicrophoneError`. */
 async function callMicrophone<T>(command: string, args?: Record<string, unknown>): Promise<T | undefined> {
     try {
-        return await call<T>(`plugin:microphone|${command}`, args);
+        return await call<T>(command, args);
     } catch (error) {
         if (error instanceof NativeError && !unreachable(error) && pluginCode(error.cause)) {
             throw new MicrophoneError(error.message, error.code as MicrophoneErrorCode, error.cause);
@@ -5316,6 +5436,22 @@ async function callMicrophone<T>(command: string, args?: Record<string, unknown>
 
         throw error;
     }
+}
+
+/** A recording as the plugin gives it. */
+type SavedRecording = Omit<Recording, 'file'> & { path: string };
+
+/** The recording with `file()`, which reads it from the phone. */
+function onPhone(saved: SavedRecording): Recording {
+    return {
+        ...saved,
+        async file() {
+            // An ArrayBuffer, or a list of numbers where the WebView can't send raw bytes.
+            const bytes = await callMicrophone<ArrayBuffer | number[]>('plugin:microphone|read', { path: saved.path });
+
+            return new File([new Uint8Array(bytes ?? [])], saved.name, { type: saved.type });
+        },
+    };
 }
 
 /** What the browser is recording, when the page isn't in the phone app. */
@@ -5461,7 +5597,9 @@ function noBrowserRecording(): never {
  * // ...
  * const recording = await native.microphone.stop();
  * stop();
- * router.post('/notes', { audio: await recording.file() });
+ * router.post('/notes', { audio: await recording.file() }, {
+ *     onSuccess: () => native.microphone.delete(recording.path),
+ * });
  * ```
  *
  * In the app it records AAC in an `.m4a` file. In a browser and the desktop app it records with
@@ -5472,7 +5610,7 @@ const microphone = {
     /** Asks for the microphone the first time, then starts recording. */
     async start(): Promise<void> {
         if (phone()) {
-            await callMicrophone('start');
+            await callMicrophone('plugin:microphone|start');
 
             return;
         }
@@ -5483,7 +5621,7 @@ const microphone = {
     /** Pauses the recording, which `resume` carries on in the same file. */
     async pause(): Promise<void> {
         if (phone()) {
-            await callMicrophone('pause');
+            await callMicrophone('plugin:microphone|pause');
 
             return;
         }
@@ -5497,7 +5635,7 @@ const microphone = {
      */
     async resume(): Promise<void> {
         if (phone()) {
-            await callMicrophone('resume');
+            await callMicrophone('plugin:microphone|resume');
 
             return;
         }
@@ -5510,23 +5648,42 @@ const microphone = {
         }
     },
 
-    /** Stops recording, resolving the saved recording, to upload with `native.files.upload` or a form. */
+    /**
+     * Stops recording, resolving the saved recording, to upload with `native.files.upload` or a
+     * form. The phone keeps it until you `delete` it, so do that once it is uploaded.
+     */
     async stop(): Promise<Recording> {
         if (!phone()) {
             return stopInBrowser(browserRecording ?? noBrowserRecording());
         }
 
-        const saved = (await callMicrophone<Omit<Recording, 'file'> & { path: string }>('stop'))!;
+        return onPhone((await callMicrophone<SavedRecording>('plugin:microphone|stop'))!);
+    },
 
-        return {
-            ...saved,
-            async file() {
-                // An ArrayBuffer, or a list of numbers where the WebView can't send raw bytes.
-                const bytes = await callMicrophone<ArrayBuffer | number[]>('read', { path: saved.path });
+    /**
+     * The recordings the phone still has, newest first. One that was running or paused when the
+     * app closed is among them, so call this when your app starts and offer it to your user.
+     * `[]` in a browser, in the desktop app, and in an app from before 0.14.
+     */
+    async recordings(): Promise<Recording[]> {
+        if (!phone()) {
+            return [];
+        }
 
-                return new File([new Uint8Array(bytes ?? [])], saved.name, { type: saved.type });
-            },
-        };
+        const saved = await orElse(callMicrophone<SavedRecording[]>('plugin:microphone|recordings'), () => []);
+
+        return (saved ?? []).map(onPhone);
+    },
+
+    /**
+     * Deletes a recording from the phone, by its `path`. Call it once your app has uploaded the
+     * recording, because the phone doesn't clear recordings itself. Does nothing for the `null` path
+     * of a browser's recording, and in an app from before 0.14, whose recordings the phone may clear.
+     */
+    async delete(path: string | null): Promise<void> {
+        if (phone() && path !== null) {
+            await orElse(callMicrophone('plugin:microphone|delete', { path }), () => undefined);
+        }
     },
 
     /**
@@ -7869,8 +8026,8 @@ export const native = {
      * Opens the system share sheet. Resolves `true` once the user shares, and `false` when they
      * cancel or there is no share sheet, as in most desktop browsers and the desktop app on Linux,
      * so you can fall back to copying a link. With `share = true` under [plugins], it shares
-     * files too; without it, on Android it resolves `true` once the sheet opens. On a phone it
-     * throws without any text, link, or files.
+     * files too; without it, on Android it resolves `true` once the sheet opens. On a phone a
+     * refusal throws a `ShareError`, such as `nothingToShare` without any text, link, or files.
      */
     async share(data: ShareData): Promise<boolean> {
         if (phone()) {
@@ -7878,7 +8035,7 @@ export const native = {
             data = Object.fromEntries(Object.entries(data).filter(([, value]) => value !== ''));
 
             if (!data.text && !data.url && !data.files?.length) {
-                throw new Error('Pass text, a url, or files to share.');
+                throw new ShareError('Pass text, a url, or files to share.', 'nothingToShare');
             }
 
             const shared = await shareOnPhone(data);
@@ -7886,6 +8043,8 @@ export const native = {
             if (shared !== undefined) {
                 return shared;
             }
+        } else if (data.files?.some((file) => typeof file === 'string')) {
+            throw new UnsupportedError('Sharing a file by its path needs the app on a phone. Pass a `File` here.', 'share', 'share');
         }
 
         // Without the share plugin, Android's WebView has no Web Share API, so the app's own
@@ -7904,13 +8063,15 @@ export const native = {
             return false;
         }
 
+        const web = data as ShareData & { files?: File[] };
+
         // A browser that can't share these files would refuse the whole share.
-        if (data.files?.length && navigator.canShare?.({ files: data.files }) === false) {
+        if (web.files?.length && navigator.canShare?.({ files: web.files }) === false) {
             return false;
         }
 
         try {
-            await navigator.share(data);
+            await navigator.share(web);
 
             return true;
         } catch {
