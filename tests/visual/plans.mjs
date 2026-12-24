@@ -307,7 +307,8 @@ export const plans = {
             nativeFill: { email: user.email, password: 'wrong-password' }, nativeTap: 'submit',
             nativeText: 'These credentials do not match our records.', label: 'A wrong password on the native login screen shows the error',
         },
-        { nativeFill: { password: user.password }, nativeTap: 'submit', nativeText: user.name, label: 'The right password on the native login screen opens the dashboard' },
+        // Both fields again: if the app closed and the step runs once more, the form is empty.
+        { nativeFill: { email: user.email, password: user.password }, nativeTap: 'submit', nativeText: user.name, label: 'The right password on the native login screen opens the dashboard' },
         { visit: '/settings/profile', screen: 'settings', label: "Profile settings, a native screen with the user's email", expect: '^/settings/profile$', nativeText: user.email },
         { visit: '/settings/password', screen: 'password', label: 'Password settings, a native screen', expect: '^/settings/password$' },
         { visit: '/settings/appearance', screen: 'appearance', label: 'Appearance settings, a native screen', expect: '^/settings/appearance$', nativeText: 'System' },

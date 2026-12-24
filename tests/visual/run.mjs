@@ -108,7 +108,11 @@ const stopTree = (child) => {
         }
     }
 };
-process.on('exit', () => stopTree(server));
+let desktopApp;
+process.on('exit', () => {
+    stopTree(desktopApp);
+    stopTree(server);
+});
 // Ctrl+C and a stopped job end the check through `exit` too, so what it started and changed is
 // put back.
 for (const [signal, code] of [['SIGINT', 130], ['SIGTERM', 143], ['SIGHUP', 129]]) process.on(signal, () => process.exit(code));
@@ -165,7 +169,6 @@ const axe = (...list) => {
 };
 const appId = /\nid = "([^"]+)"/.exec(readFileSync(join(app, 'lairport.toml'), 'utf8'))?.[1];
 const android = androidDriver({ adb, sleep });
-let desktopApp;
 let iosRtl = false;
 let androidLog = '';
 // Demo mode: a fixed clock, full battery and signal, and no notification icons. The status bar

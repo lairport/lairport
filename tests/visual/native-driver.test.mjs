@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { androidDriver, CUTOUT_OVERLAY, findNode, inputTexts, iosDriver, parseDump, saveAndroidSettings } from './native-driver.mjs';
 import { plans } from './plans.mjs';
 import { startProxy } from './proxy.mjs';
@@ -354,4 +359,70 @@ test('each check on a native screen has a label for the report', () => {
         if (step.scrolled || step.loads !== undefined || step.nativeSelected !== undefined || step.nativeHidden || step.typed || step.pageText) assert.ok(step.at !== undefined, JSON.stringify(step));
         assert.ok(!('native' in step), `${step.label} uses \`native\`, which is now \`nativeText\``);
     }
+});
+
+test('a step that logs in fills the whole form, since a step taken again finds it empty', () => {
+    const logins = plans.native.filter((step) => step.nativeTap === 'submit');
+    assert.equal(logins.length, 2);
+    for (const step of logins) assert.deepEqual(Object.keys(step.nativeFill), ['email', 'password'], step.label);
+});
+
+test('a stopped check closes the desktop app and the server', { skip: process.platform !== 'linux' }, async (t) => {
+    const dir = mkdtempSync(join(tmpdir(), 'lairport-visual-'));
+    const file = (name, text, mode) => {
+        writeFileSync(join(dir, name), text, { mode });
+        return join(dir, name);
+    };
+    // The check needs two free ports in a row.
+    const free = () => new Promise((done) => {
+        const first = http.createServer().listen(0, '127.0.0.1', () => {
+            const { port } = first.address();
+            const second = http.createServer();
+            const close = (found) => first.close(() => done(found));
+            second.on('error', () => close(null)).listen(port + 1, '127.0.0.1', () => second.close(() => close(port)));
+        });
+    });
+    let port = null;
+    while (!port) port = await free();
+
+    file('package.json', JSON.stringify({ scripts: { 'dev:server': 'node server.cjs' } }));
+    file('server.cjs', `require('node:fs').writeFileSync('server.pid', String(process.pid));
+require('node:http').createServer((request, response) => response.end('ok')).listen(process.env.SERVER_PORT, '127.0.0.1');`);
+    file('lairport.toml', '[app]\nid = "com.acme.app"\n');
+    const bundle = file('acme', '#!/bin/sh\necho $$ > app.pid\nexec sleep 120\n', 0o755);
+    // Only comparing images needs these packages, and this check never gets that far.
+    const hooks = file('hooks.mjs', `import { registerHooks } from 'node:module';
+registerHooks({ resolve: (name, context, next) => ['pixelmatch', 'pngjs', 'sharp'].includes(name)
+    ? { url: 'data:text/javascript,export default null; export const PNG = null', shortCircuit: true } : next(name, context) });`);
+
+    const pid = (name) => Number(existsSync(join(dir, name)) && readFileSync(join(dir, name), 'utf8'));
+    const runs = (id) => {
+        try {
+            return process.kill(id, 0);
+        } catch {
+            return false;
+        }
+    };
+    const until = async (test) => {
+        for (let tries = 0; tries < 300 && !test(); tries++) await new Promise((done) => setTimeout(done, 100));
+        return test();
+    };
+    const check = spawn(process.execPath, ['--import', hooks, fileURLToPath(new URL('run.mjs', import.meta.url)),
+        '--platform', 'desktop-linux', '--kit', 'hybrid', '--app', dir, '--bundle', bundle, '--out', join(dir, 'out'), '--port', String(port)],
+    { stdio: ['ignore', 'pipe', 'pipe'] });
+    let output = '';
+    check.stdout.on('data', (text) => (output += text));
+    check.stderr.on('data', (text) => (output += text));
+    t.after(() => {
+        check.kill('SIGKILL');
+        for (const id of [pid('app.pid'), pid('server.pid')]) if (id && runs(id)) process.kill(id);
+        rmSync(dir, { recursive: true, force: true });
+    });
+
+    assert.ok(await until(() => pid('app.pid') && pid('server.pid')), output);
+    const exited = new Promise((done) => check.on('exit', done));
+    check.kill('SIGINT');
+    assert.equal(await exited, 130, output);
+    assert.ok(await until(() => !runs(pid('server.pid'))), 'the server still runs');
+    assert.ok(await until(() => !runs(pid('app.pid'))), 'the app still runs');
 });
