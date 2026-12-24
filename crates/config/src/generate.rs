@@ -7588,7 +7588,7 @@ APP_FILES
     /// One file or folder, for `native.files.list`.
     fn entry(path: &Path) -> Option<Value> {
         let meta = fs::symlink_metadata(path).ok()?;
-        let since = meta.modified().ok()?.duration_since(UNIX_EPOCH);
+        let since = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH);
         Some(json!({
             "name": path.file_name()?.to_string_lossy(),
             "path": shown(path),
