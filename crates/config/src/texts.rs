@@ -8,7 +8,7 @@ use crate::Config;
 
 /// Every text the app shows on its own, which is also its key in `lang/<locale>.json`. `:app` is
 /// the app's name. The titles of `[[tabs]]` and `[[menu]]` are keys too.
-const TEXTS: [&str; 30] = [
+const TEXTS: [&str; 31] = [
     "Back",
     "Close",
     "Cancel",
@@ -34,6 +34,7 @@ const TEXTS: [&str; 30] = [
     "This page had expired. Try again.",
     "Too many attempts. Wait a moment, then try again.",
     "You're offline. Connect to the internet, then try again.",
+    "Saved. It will send when you're back online.",
     "Offline. This is the page as you last saw it.",
     "That page stopped working, so the app opened its first page.",
     "Update Android System WebView to use this app's features.",

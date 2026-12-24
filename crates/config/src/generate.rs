@@ -238,6 +238,7 @@ const COMMANDS: &[&str] = &[
     "page",
     "visit_progress",
     "visit_failed",
+    "form_queued",
     "forget_pages",
     "reset_navigation",
     "toast",
@@ -515,6 +516,10 @@ class LairportVisitFailedArgs: Decodable {
     let status: Int
     /// `expired` when the server refused the form's CSRF token.
     let reason: String?
+}
+
+class LairportFormQueuedArgs: Decodable {
+    let saved: Bool
 }
 
 /// What a native screen asks of the app: open a page, send a form, or go back. Each goes through
@@ -861,6 +866,8 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     private var loadingWait: DispatchWorkItem?
     // The page a screen asked to show as a web page, until the user leaves it, as `decoded` gives it.
     private var webPage: String?
+    // The ID of the user the saved page on screen was for, who owns a form sent from it.
+    private var savedUser: Any?
     // The last page and its place in the WebView's history, which tell a screen how the user came to it.
     private var arrived: (index: Int, url: URL)?
     // The page that Back opens with a visit, when the history has another one behind this.
@@ -1921,6 +1928,9 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
                 let rule = rule(for: to.path), rule.native, rule.saveOffline ?? false, let saved = savedPage(to),
                 screens.show(over: webview, page: saved, saved: true, refreshable: true, actions: screenActions) {
                 coverPage(webview)
+                let page = try? JSONSerialization.jsonObject(with: saved) as? [String: Any]
+                let auth = (page?["props"] as? [String: Any])?["auth"] as? [String: Any]
+                savedUser = (auth?["user"] as? [String: Any])?["id"]
             } else {
                 hideScreen()
             }
@@ -2112,11 +2122,7 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
         post: { [weak self] url, data, files in
             guard let self = self else { return }
             self.keepsState = false
-            // A saved screen on the offline page has no server to send its form to.
-            if self.offlinePage() != nil {
-                self.endVisit()
-                return self.showBanner(lairportText("You're offline. Connect to the internet, then try again."), for: 3.5)
-            }
+            if self.offlinePage() != nil { return self.queueForm(url, data, files) }
             guard let page = self.webview?.url, let server = self.appOrigin, self.onServer(page) else { return self.hideScreen() }
             guard self.onServer(self.resolve(url, on: page)) else {
                 self.endVisit()
@@ -2164,6 +2170,30 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
             self?.webview?.evaluateJavaScript("window.dispatchEvent(new CustomEvent('lairport:theme', { detail: \(quoted)[0] }))")
         }
     )
+
+    // A saved screen on the offline page has no server to send its form to. With the `offline` plugin,
+    // the page keeps the form on the phone, but not its files, and `formQueued` says if it did.
+    private func queueForm(_ url: String, _ data: String, _ files: String) {
+        guard files == "[]" else { return showQueued(false) }
+        let quoted = String(data: try! JSONSerialization.data(withJSONObject: [url, savedUser ?? NSNull()] as [Any]), encoding: .utf8)!
+        webview?.evaluateJavaScript(
+            "!!window.__lairportQueue && window.__lairportQueue(\(quoted)[0], \(data), \(quoted)[1])"
+        ) { [weak self] taken, _ in
+            if taken as? Bool != true { self?.showQueued(false) }
+        }
+    }
+
+    @objc public func formQueued(_ invoke: Invoke) throws {
+        let args = try invoke.parseArgs(LairportFormQueuedArgs.self)
+        invoke.resolve()
+        DispatchQueue.main.async { self.showQueued(args.saved) }
+    }
+
+    private func showQueued(_ saved: Bool) {
+        endVisit()
+        let offline = lairportText("You're offline. Connect to the internet, then try again.")
+        showBanner(saved ? lairportText("Saved. It will send when you're back online.") : offline, for: 3.5)
+    }
 
     // The page the offline page stands in for, while it shows.
     private func offlinePage() -> URL? {
@@ -2872,6 +2902,11 @@ class VisitFailedArgs {
 }
 
 @InvokeArg
+class FormQueuedArgs {
+    var saved: Boolean = false
+}
+
+@InvokeArg
 class ThemeArgs {
     var theme: String = "system"
 }
@@ -3099,6 +3134,8 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
     private var loadingSign: View? = null
     // The page a screen asked to show as a web page, until the user leaves it, as `decoded` gives it.
     private var webPage: String? = null
+    // The ID of the user the saved page on screen was for, who owns a form sent from it.
+    private var savedUser: Any? = null
     // The last page and its place in the WebView's history, which tell a screen how the user came to it.
     private var arrived: Pair<Int, String>? = null
     // The page that Back opens with a visit, when the history has another one behind this.
@@ -4115,6 +4152,8 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
             val saved = to?.takeIf { (appOrigin == null || onServer(it)) && rule.native && rule.saveOffline }?.let { savedPage(it) }
             if (saved != null && screens.show(frame, saved, true, true, night(activity.resources.configuration), screenActions)) {
                 coverPage(webView)
+                val auth = org.json.JSONObject(saved).optJSONObject("props")?.optJSONObject("auth")
+                savedUser = auth?.optJSONObject("user")?.opt("id")
             } else {
                 hideScreen()
             }
@@ -4298,12 +4337,7 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
     private fun sendForm(url: String, data: String, files: String) {
         val webView = webView ?: return
         keepsState = false
-        // A saved screen on the offline page has no server to send its form to.
-        if (offlinePage(webView) != null) {
-            endVisit()
-            showSnackbar(webView, lairportText("You're offline. Connect to the internet, then try again."), Snackbar.LENGTH_LONG)
-            return
-        }
+        if (offlinePage(webView) != null) return queueForm(webView, url, data, files)
         val server = appOrigin
         if (server == null || !onServer(webView.url)) return hideScreen()
         if (!onServer(resolve(webView.url, url))) {
@@ -4321,6 +4355,32 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
             // Without the page's hook, or when it refuses the form, nothing says that it ended.
             if (started != "true") endVisit()
         }
+    }
+
+    // A saved screen on the offline page has no server to send its form to. With the `offline` plugin,
+    // the page keeps the form on the phone, but not its files, and `formQueued` says if it did.
+    private fun queueForm(webView: WebView, url: String, data: String, files: String) {
+        if (files != "[]") return showQueued(false)
+        val quoted = org.json.JSONArray(listOf(url, savedUser))
+        webView.evaluateJavascript(
+            "!!window.__lairportQueue && window.__lairportQueue($quoted[0], $data, $quoted[1])"
+        ) { taken ->
+            if (taken != "true") showQueued(false)
+        }
+    }
+
+    @Command
+    fun formQueued(invoke: Invoke) {
+        val args = invoke.parseArgs(FormQueuedArgs::class.java)
+        invoke.resolve()
+        activity.runOnUiThread { showQueued(args.saved) }
+    }
+
+    private fun showQueued(saved: Boolean) {
+        endVisit()
+        val offline = lairportText("You're offline. Connect to the internet, then try again.")
+        val text = if (saved) lairportText("Saved. It will send when you're back online.") else offline
+        webView?.let { showSnackbar(it, text, Snackbar.LENGTH_LONG) }
     }
 
     // On the offline page, a pull tries the server again, as Try again does.
@@ -6604,22 +6664,33 @@ dependencies {{
             .replace("DARK_TEXT", text_on(dark))
             .replace("APP_NAME", &xml_escape(&self.app.name))
             .replace("OFFLINE_STRINGS", &texts.replace('\n', "\n    "))
+            .replace("</body>", &format!("{}</body>", self.queue_script()))
+    }
+
+    /// What the offline page needs to keep a saved native screen's form, with the `offline` plugin.
+    fn queue_script(&self) -> String {
+        if !self.plugins.offline {
+            return String::new();
+        }
+        format!("<script id=\"lairport-queue\">\n{}</script>\n", include_str!("queue.js"))
     }
 
     /// Your own `offline.html`, with the `[splash]` colors as CSS variables at the start of its
     /// `<head>`, so it sets its colors once in lairport.toml: `--lairport-background`,
     /// `--lairport-text`, `--lairport-dark-background`, and `--lairport-dark-text`. The generated
-    /// page's texts come with them, as `window.lairportStrings`. Your page's own styles and scripts
-    /// come after, so they can still override both.
+    /// page's texts come with them, as `window.lairportStrings`, and with the `offline` plugin the
+    /// script that keeps a saved native screen's form. Your page's own styles and scripts come after,
+    /// so they can still override them.
     pub fn own_offline_page(&self, page: &str) -> String {
         let light = &self.splash.background;
         let dark = self.splash.dark_background.as_ref().unwrap_or(light);
         let added = format!(
             "<style id=\"lairport-colors\">:root {{ --lairport-background: {light}; --lairport-text: {}; --lairport-dark-background: {dark}; --lairport-dark-text: {}; }}</style>\n\
-             <script id=\"lairport-strings\">window.lairportStrings = {};</script>",
+             <script id=\"lairport-strings\">window.lairportStrings = {};</script>\n{}",
             text_on(light),
             text_on(dark),
-            self.offline_strings(Value::to_string)
+            self.offline_strings(Value::to_string),
+            self.queue_script()
         );
         let head = page
             .to_ascii_lowercase()

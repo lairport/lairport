@@ -4798,6 +4798,7 @@ fn the_apps_own_plugin_has_each_command_on_both_phones() {
         ("header_actions", "headerActions"),
         ("visit_progress", "visitProgress"),
         ("visit_failed", "visitFailed"),
+        ("form_queued", "formQueued"),
         ("forget_pages", "forgetPages"),
     ] {
         assert!(own.contains(&format!("{command:?}")), "{command}");
@@ -6065,6 +6066,44 @@ fn native_screens_and_their_forms_stay_on_the_apps_server() {
     assert!(form.contains(&format!("{checks} && window.__lairportPost")), "{form}");
 }
 
+/// What the script does runs in `tests/page`. This is how it reaches the app.
+#[test]
+fn a_saved_screens_form_waits_on_the_phone_with_the_offline_plugin() {
+    let without = Config::parse(MINIMAL, "lairport.toml").unwrap();
+    let with = Config::parse(&format!("{MINIMAL}\n[plugins]\noffline = true\n"), "lairport.toml").unwrap();
+    let own = "<head></head><body></body>";
+    for page in [without.offline_page(), without.own_offline_page(own)] {
+        assert!(!page.contains("__lairportQueue"), "{page}");
+    }
+    for page in [with.offline_page(), with.own_offline_page(own)] {
+        assert_eq!(page.matches(include_str!("../src/queue.js")).count(), 1, "{page}");
+    }
+    // Tauri counts the offline page as local, so the capability of the server's pages is its own too.
+    let capability = with.capability("mobile", &[with.origin_pattern()]);
+    assert!(capability["permissions"].as_array().unwrap().contains(&json!("lairport-offline:default")));
+    assert!(capability.get("local").is_none(), "{capability}");
+
+    let android = with.android_plugin();
+    let show = between(&android, "    private fun showScreen(", "\n    }\n");
+    assert!(show.contains(r#"savedUser = auth?.optJSONObject("user")?.opt("id")"#), "{show}");
+    let form = between(&android, "    private fun sendForm(", "\n    }\n");
+    assert!(form.contains("if (offlinePage(webView) != null) return queueForm(webView, url, data, files)"), "{form}");
+    let queue = between(&android, "    private fun queueForm(", "\n    }\n");
+    assert!(queue.contains(r#"if (files != "[]") return showQueued(false)"#), "{queue}");
+    assert!(queue.contains("window.__lairportQueue($quoted[0], $data, $quoted[1])"), "{queue}");
+    assert!(queue.contains(r#"if (taken != "true") showQueued(false)"#), "{queue}");
+
+    let ios = with.ios_plugin();
+    let show = between(&ios, "    private func showScreen() {", "\n    }\n");
+    assert!(show.contains(r#"savedUser = (auth?["user"] as? [String: Any])?["id"]"#), "{show}");
+    let form = between(&ios, "        post: { [weak self]", "\n        },\n");
+    assert!(form.contains("if self.offlinePage() != nil { return self.queueForm(url, data, files) }"), "{form}");
+    let queue = between(&ios, "    private func queueForm(", "\n    }\n");
+    assert!(queue.contains(r#"guard files == "[]" else { return showQueued(false) }"#), "{queue}");
+    assert!(queue.contains(r"window.__lairportQueue(\(quoted)[0], \(data), \(quoted)[1])"), "{queue}");
+    assert!(queue.contains("if taken as? Bool != true { self?.showQueued(false) }"), "{queue}");
+}
+
 /// Every native page's props stayed on the phone, with no limit.
 #[test]
 fn only_save_offline_pages_are_kept() {
@@ -6140,11 +6179,14 @@ fn a_native_form_is_sent_once_at_a_time() {
     // It ends when the app doesn't send the form, or the page doesn't take it.
     let (android, ios) = (config.android_plugin(), config.ios_plugin());
     let form = between(&android, "    private fun sendForm(", "\n    }\n");
-    assert_eq!(form.matches("endVisit()").count(), 3, "{form}");
+    assert_eq!(form.matches("endVisit()").count(), 2, "{form}");
     assert!(form.contains(r#"if (started != "true") endVisit()"#), "{form}");
     let form = between(&ios, "        post: { [weak self]", "\n        },\n");
-    assert_eq!(form.matches("endVisit()").count(), 3, "{form}");
+    assert_eq!(form.matches("endVisit()").count(), 2, "{form}");
     assert!(form.contains("if started as? Bool != true { self?.endVisit() }"), "{form}");
+    for (shell, start) in [(&android, "    private fun showQueued("), (&ios, "    private func showQueued(")] {
+        assert!(between(shell, start, "\n    }\n").contains("endVisit()"), "{start}");
+    }
 
     // It ends when the screen hides, and when a full load replaces the page.
     let host = config.android_screens();
