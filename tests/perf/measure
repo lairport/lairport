@@ -5,7 +5,7 @@
 //
 //   tests/perf/measure android app.aab --app com.acme.app
 //   tests/perf/measure ios Acme.app --app com.acme.app --only launch
-//   tests/perf/measure desktop Acme.app
+//   tests/perf/measure desktop Acme_1.0.0_amd64.deb
 //
 // Android, on the emulator or phone that `adb` finds:
 // - launch: the median of five cold starts, from the tap to the first frame, in ms.
@@ -20,7 +20,7 @@
 //   --port. A release build refuses that address, so measure a debug one.
 // - size: the .app. Measure a release build.
 //
-// Desktop: size only.
+// Desktop: size only, with a limit for each kind of installer. tests/desktop-installers measures them.
 //
 // The limits are for CI. A real phone is slower or faster than CI's emulator, so its launch and
 // memory are only reported. Set a new launch or memory limit from a green CI run plus 20 percent,
@@ -29,7 +29,7 @@ import { execFile, spawnSync } from 'node:child_process';
 import { appendFileSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, extname, join } from 'node:path';
 import { parseArgs, promisify } from 'node:util';
 import { androidDriver } from '../visual/native-driver.mjs';
 
@@ -213,7 +213,10 @@ try {
 }
 
 const key = (name) => `${name}_${UNITS[name].toLowerCase()}`;
-const budgets = JSON.parse(readFileSync(args.budgets, 'utf8'))[platform];
+const all = JSON.parse(readFileSync(args.budgets, 'utf8'))[platform];
+// An .AppImage brings the WebView along, and so is many times a .deb.
+const installer = platform === 'desktop' ? extname(bundle).slice(1) : null;
+const budgets = installer === null ? all : (all[installer] ?? { size_mb: null });
 const rows = only.map((name) => {
     const limit = budgets[key(name)];
     const applies = limit !== null && !(phone && name !== 'size');
@@ -231,7 +234,7 @@ if (args.json) {
 }
 if (process.env.GITHUB_STEP_SUMMARY) {
     appendFileSync(process.env.GITHUB_STEP_SUMMARY, [
-        `### ${{ android: 'Android', ios: 'iOS', desktop: 'Desktop' }[platform]} performance`,
+        `### ${{ android: 'Android', ios: 'iOS', desktop: 'Desktop' }[platform]} performance${installer === null ? '' : `, ${basename(bundle)}`}`,
         '',
         '| Figure | Measured | Limit | |',
         '| --- | --- | --- | --- |',
@@ -242,6 +245,6 @@ if (process.env.GITHUB_STEP_SUMMARY) {
 }
 const over = rows.filter((row) => row.over);
 for (const { name, figure, limit } of over) {
-    console.error(`The ${name} of the ${platform} app is ${figure}, over its limit of ${limit}. Find what added to it, or raise ${key(name)} in tests/perf/budgets.json and say why in the commit.`);
+    console.error(`The ${name} of the ${platform} app is ${figure}, over its limit of ${limit}. Find what added to it, or raise ${key(name)}${installer === null ? '' : ` of ${installer}`} in tests/perf/budgets.json and say why in the commit.`);
 }
 process.exit(over.length ? 1 : 0);

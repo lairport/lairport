@@ -1,0 +1,56 @@
+# Installs an app from each desktop installer, opens a link in it, installs the next version over it,
+# and removes it (tests/desktop-installers): .deb and .AppImage on Linux, .dmg on macOS, -setup.exe
+# and .msi on Windows. It runs nightly, and no release waits for it: it takes a macOS runner, and
+# catches changes in Tauri's installers and in the systems.
+#
+#   gh workflow run desktop-installers.yml -R lairport/lairport --ref dev
+name: Desktop installers
+
+on:
+  schedule:
+    - cron: "0 8 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+# Forks and copies run it only when started by hand.
+jobs:
+  installers:
+    name: ${{ matrix.name }}
+    if: github.repository == 'lairport/lairport' || github.event_name == 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Older than ubuntu-26.04, since an app built there needs a system as new.
+          - { os: ubuntu-24.04, name: Linux, platform: linux }
+          - { os: macos-26, name: macOS, platform: macos }
+          - { os: windows-2025, name: Windows, platform: windows }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install Tauri's Linux libraries, a display and what opens links
+        if: matrix.platform == 'linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev xvfb dbus-x11 xdg-utils desktop-file-utils
+
+      - run: cargo build -p lairport
+
+      - name: Install, upgrade and remove
+        if: matrix.platform != 'linux'
+        run: node tests/desktop-installers/run.mjs --platform ${{ matrix.platform }}
+      - name: Install, upgrade and remove
+        if: matrix.platform == 'linux'
+        run: xvfb-run -a -s "-screen 0 1600x1000x24" dbus-run-session -- node tests/desktop-installers/run.mjs --platform linux

@@ -44,11 +44,11 @@ function machine(t, limits = {}) {
         writeFileSync(join(dir, 'bin', name), `#!${process.execPath}\n${script}`, { mode: 0o755 });
     }
     const none = { launch_ms: null, memory_mb: null, size_mb: null };
-    writeFileSync(join(dir, 'budgets.json'), JSON.stringify({ android: { ...none, ...limits }, ios: { ...none, ...limits }, desktop: { ...none, ...limits } }));
+    writeFileSync(join(dir, 'budgets.json'), JSON.stringify({ android: { ...none, ...limits }, ios: { ...none, ...limits }, desktop: { deb: { size_mb: 2 }, AppImage: { size_mb: 4 } } }));
     mkdirSync(join(dir, 'Acme.app', 'Contents'), { recursive: true });
     writeFileSync(join(dir, 'Acme.app', 'Contents', 'binary'), Buffer.alloc(1_500_000));
     writeFileSync(join(dir, 'Acme.app', 'Info.plist'), Buffer.alloc(500_000));
-    writeFileSync(join(dir, 'app.apk'), Buffer.alloc(3_000_000));
+    for (const name of ['app.apk', 'app.deb', 'app.AppImage']) writeFileSync(join(dir, name), Buffer.alloc(3_000_000));
     writeFileSync(join(dir, 'app.aab'), '');
     writeFileSync(join(dir, 'calls'), '');
     const file = (name) => join(dir, name);
@@ -141,6 +141,17 @@ test('a desktop app has a size, and nothing else', async (t) => {
     assert.match(launch.stderr, /There is no figure "launch" for desktop\. Usage:/);
 });
 
+test('each kind of installer has a limit of its own', async (t) => {
+    const { file, measure } = machine(t);
+    const appImage = await measure(['desktop', file('app.AppImage')], { GITHUB_STEP_SUMMARY: file('summary.md') });
+    assert.equal(appImage.status, 0, appImage.stderr);
+    assert.equal(appImage.stdout, 'size: 3 MB (limit: 4 MB)\n');
+    assert.match(readFileSync(file('summary.md'), 'utf8'), /### Desktop performance, app\.AppImage/);
+    const deb = await measure(['desktop', file('app.deb')]);
+    assert.equal(deb.status, 1);
+    assert.match(deb.stderr, /The size of the desktop app is 3 MB, over its limit of 2 MB\..*raise size_mb of deb in tests\/perf\/budgets\.json/);
+});
+
 test('a missing app ID, and a tool that is not installed, say what to do', async (t) => {
     const { file, measure } = machine(t);
     const noApp = await measure(['android', file('app.apk')]);
@@ -155,10 +166,10 @@ test('a missing app ID, and a tool that is not installed, say what to do', async
 
 test('budgets.json has a limit or null for every figure', () => {
     const budgets = JSON.parse(readFileSync(join(import.meta.dirname, 'budgets.json'), 'utf8'));
-    assert.deepEqual(Object.fromEntries(Object.entries(budgets).map(([platform, limits]) => [platform, Object.keys(limits)])), {
-        android: ['launch_ms', 'memory_mb', 'size_mb'],
-        ios: ['launch_ms', 'size_mb'],
-        desktop: ['size_mb'],
-    });
-    for (const limit of Object.values(budgets).flatMap(Object.values)) assert.ok(limit === null || limit > 0);
+    const { desktop, ...phones } = budgets;
+    const keys = (tables) => Object.fromEntries(Object.entries(tables).map(([name, limits]) => [name, Object.keys(limits)]));
+    assert.deepEqual(keys(phones), { android: ['launch_ms', 'memory_mb', 'size_mb'], ios: ['launch_ms', 'size_mb'] });
+    const size = ['size_mb'];
+    assert.deepEqual(keys(desktop), { deb: size, AppImage: size, dmg: size, exe: size, msi: size });
+    for (const limit of [...Object.values(phones), ...Object.values(desktop)].flatMap(Object.values)) assert.ok(limit === null || limit > 0);
 });
