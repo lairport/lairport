@@ -486,6 +486,11 @@ fn server_build_check(project: &Project, config: &Config) -> Option<Check> {
     if named.is_empty() {
         return Some(Check::ok(G, NAME, "needs no token for the Lairport registry"));
     }
+    if let Some(folder) = crate::paid::vendored(&project.root)
+        && named.iter().all(|name| project.root.join(&folder).join(name).is_dir())
+    {
+        return Some(Check::ok(G, NAME, format!("takes the paid plugins from {folder}, so it needs no token")));
+    }
     let check =
         Check::warn(G, NAME, format!("needs a token for the Lairport registry, because of {}", named.join(", ")));
     if own {
@@ -1848,7 +1853,7 @@ fn app_review_checks(project: &Project, config: &Config, routes: Option<&[Route]
             "TestFlight holds each build until you answer Apple's encryption question in App Store Connect",
         )
         .hint(format!(
-            "to answer it once, set `{ENCRYPTION} = false` under [ios.info_plist] in {file}. That is right only when the app uses no encryption, or only exempt encryption such as HTTPS"
+            "to answer it once, set `{ENCRYPTION} = false` under [ios.info_plist] in {file}. That is right only when the app uses no encryption, or only exempt encryption. HTTPS through iOS is typically exempt. The `http`, `websocket`, `transfer`, and `stronghold` plugins bring their own encryption code, so check Apple's rules before you answer for them"
         )),
     });
     let entitlements = config.ios_entitlements();

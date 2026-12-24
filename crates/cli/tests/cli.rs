@@ -11391,7 +11391,14 @@ fn init_starter_kit_goes_on_a_new_app_only() {
 presentation = "native"
 header = false
 "#,
-        r#"patterns = ["^/dashboard$", "^/notes$", "^/notes/[^/]+$", "^/notes/[^/]+/edit$", "^/settings/(profile|password|appearance)$"]
+        // One pattern on each line, or the app's own `npm run check` fails.
+        r#"patterns = [
+    "^/dashboard$",
+    "^/notes$",
+    "^/notes/[^/]+$",
+    "^/notes/[^/]+/edit$",
+    "^/settings/(profile|password|appearance)$",
+]
 presentation = "native"
 "#,
         "patterns = [\"^/dashboard$\"]\nsave_offline = true\n",
@@ -12461,6 +12468,19 @@ fn a_native_app_with_its_own_cargo_workspace_works_the_same() {
     let checks = project_checks(root);
     assert_eq!(check(&checks, "Server build")["status"], "warn");
     assert!(check(&checks, "Server build")["hint"].as_str().unwrap().contains("`cargo check`"));
+
+    // Cargo reads it from a folder in the repository, as the guide sets up.
+    let index = "sparse+https://registry.lairport.app/cargo/index/";
+    let vendored = format!(
+        "[source.lairport-paid]\nregistry = \"{index}\"\nreplace-with = \"vendored-sources\"\n\n[source.vendored-sources]\ndirectory = \"vendor\"\n"
+    );
+    std::fs::create_dir_all(root.join(".cargo")).unwrap();
+    std::fs::write(root.join(".cargo/config.toml"), vendored).unwrap();
+    assert_eq!(check(&project_checks(root), "Server build")["status"], "warn", "the crate isn't in the folder");
+    std::fs::create_dir_all(root.join("vendor/lairport-secure-storage")).unwrap();
+    let checks = project_checks(root);
+    assert_eq!(check(&checks, "Server build")["status"], "ok");
+    assert!(check(&checks, "Server build")["detail"].as_str().unwrap().contains("vendor"));
 }
 
 /// The four ways a server's Cargo workspace can hold `apps/native`.

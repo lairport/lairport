@@ -76,7 +76,7 @@ pub fn run(cwd: &Path, command: Option<ProfilesCommand>) -> Result<u8> {
                 return Err(miette!(
                     code = "profiles::in_lairport_toml",
                     help = format!("change it in {}, or rename one of them", project.config_file()),
-                    "{} already defines the profile `{name}`, and a cloud build refuses a profile in both places",
+                    "{} already defines the profile `{name}`, and values from the dashboard would replace the file's in cloud builds",
                     project.config_file()
                 ));
             }

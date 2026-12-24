@@ -152,7 +152,7 @@
             // Calls a native command the way a page's own script would.
             const ipc = window.__TAURI_INTERNALS__;
             if (!ipc) return report({ type: 'invoked', id: command.id, ok: false, message: 'no native bridge on this page' });
-            return ipc.invoke(command.command).then(
+            return ipc.invoke(command.command, command.args).then(
                 (value) => report({ type: 'invoked', id: command.id, ok: true, message: JSON.stringify(value) }),
                 (error) => report({ type: 'invoked', id: command.id, ok: false, message: String(error) }),
             );

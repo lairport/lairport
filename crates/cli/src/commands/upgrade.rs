@@ -605,7 +605,7 @@ fn shares_own_mobile_prop(code: &str) -> bool {
 /// The old names of the library in a Rust file: under `lairport::`, the methods of
 /// `MobileRequest` unless the app has one of that name in `own_functions`, and the `mobile` prop.
 fn old_rust_names<'a>(code: &'a str, own_functions: &[&str]) -> Vec<(usize, &'a str)> {
-    const NAMES: [&str; 5] = ["Mobile", "mobile", "MobileServiceProvider", "MobileRequest", "MobileConfig"];
+    const NAMES: [&str; 4] = ["Mobile", "mobile", "MobileServiceProvider", "MobileRequest"];
     const METHODS: [&str; 3] = ["is_mobile_app", "mobile_platform", "mobile_app_version"];
     let mut found = Vec::new();
     let mut uses_lairport = false;
@@ -887,7 +887,7 @@ pub fn run(cwd: &Path, args: UpgradeArgs) -> Result<u8> {
             // The list below says what is left.
         } else if pins.is_empty() {
             ui::info(format!(
-                "This app already uses Lairport {}. For a newer release, run `cargo install lairport` first.",
+                "This app already uses Lairport {}. For a newer release, run `cargo install lairport --locked` first.",
                 cli_version()
             ));
         } else {

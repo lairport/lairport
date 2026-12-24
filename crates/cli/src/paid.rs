@@ -3,7 +3,7 @@
 //! `apps/native/.cargo/config.toml`, and Cargo asks `lairport registry-token` for the token that
 //! `lairport login` saved, which only downloads paid plugins.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use lairport_config::{Config, PLUGINS};
 use miette::{Result, miette};
@@ -150,6 +150,16 @@ pub fn from_registry(project: &Project, config: &Config) -> Vec<&'static str> {
         .filter(|plugin| plugin.registry.is_some() && !elsewhere(plugin.crate_name))
         .map(|plugin| plugin.key)
         .collect()
+}
+
+/// The folder that the app's Cargo settings read Lairport's registry from, as `cargo vendor` sets up.
+pub fn vendored(root: &Path) -> Option<String> {
+    let settings: DocumentMut = std::fs::read_to_string(root.join(".cargo/config.toml")).ok()?.parse().ok()?;
+    let sources = settings.get("source")?.as_table_like()?;
+    let ours =
+        |source: &&Item| source.get("registry").and_then(Item::as_str).is_some_and(|index| same_index(index, INDEX));
+    let replacement = sources.iter().map(|(_, source)| source).find(ours)?.get("replace-with")?.as_str()?;
+    Some(sources.get(replacement)?.get("directory")?.as_str()?.to_owned())
 }
 
 /// Prints the registry's token for Cargo, which runs this as its credential provider. An app's
