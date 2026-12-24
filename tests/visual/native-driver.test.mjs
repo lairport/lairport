@@ -50,6 +50,16 @@ test('a control is found by its ID, then its text, and never on the web page', (
     assert.equal(findNode(parseDump(dump(node({ 'resource-id': 'submit', bounds: '[0,0][0,0]' }))), 'submit'), null, 'off screen');
 });
 
+test('a control is disabled by itself or the control it is in, not by a layout around it', () => {
+    // A native screen sits in the app's pull to refresh, which is off while the screen shows.
+    const screen = node({ class: 'androidx.swiperefreshlayout.widget.SwipeRefreshLayout', enabled: 'false' },
+        node({ class: 'android.widget.EditText', 'resource-id': 'email', clickable: 'true', bounds: '[40,300][1040,460]' })
+        + node({ 'resource-id': 'submit', clickable: 'true', enabled: 'false', bounds: '[40,700][1040,820]' }, node({ text: 'Log in', bounds: '[480,740][600,780]' })));
+    const nodes = parseDump(dump(screen));
+    assert.equal(findNode(nodes, 'email').enabled, true);
+    assert.equal(findNode(nodes, 'Log in').enabled, false);
+});
+
 test('typed text is escaped for the shell and for `input`', () => {
     assert.deepEqual(inputTexts('ada@example.com'), ["'ada@example.com'"]);
     assert.deepEqual(inputTexts('Ada King'), ["'Ada%sKing'"]);

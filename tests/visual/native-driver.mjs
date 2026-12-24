@@ -25,7 +25,9 @@ export function parseDump(xml) {
             description: values['content-desc'] ?? '',
             selected: values.selected === 'true',
             password: values.password === 'true',
-            enabled: values.enabled !== 'false' && (parent?.enabled ?? true),
+            // Android passes no layout's state on, such as the pull to refresh that is off under a
+            // native screen.
+            enabled: values.enabled !== 'false' && (parent?.tappable ? parent.enabled : true),
             tappable: values.clickable === 'true' || (parent?.tappable ?? false),
             web: values.class === 'android.webkit.WebView' || (parent?.web ?? false),
             bounds: { left, top, right, bottom },
