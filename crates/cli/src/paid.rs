@@ -166,8 +166,7 @@ pub fn registry_token() -> Result<u8> {
             "{index} is not Lairport's plugin registry, so it gets no token"
         ));
     }
-    // A sign-in from an older CLI or cloud saved only the token for everything.
-    let token = setting("LAIRPORT_CLOUD_TOKEN", "registry_token").or_else(token).ok_or_else(|| {
+    let token = cargo_token().ok_or_else(|| {
         miette!(
             code = "paid::signed_out",
             help = "run `lairport login`, or set LAIRPORT_CLOUD_TOKEN to an API token from your dashboard",
@@ -294,6 +293,21 @@ const TOKEN_VAR: &str = "CARGO_REGISTRIES_LAIRPORT_TOKEN";
 /// The cloud API token: LAIRPORT_CLOUD_TOKEN, as in CI, or the one `lairport login` saved.
 pub(crate) fn token() -> Option<String> {
     setting("LAIRPORT_CLOUD_TOKEN", "token")
+}
+
+/// The token Cargo downloads with: LAIRPORT_CLOUD_TOKEN, or the one for that alone which
+/// `lairport login` saved. A sign-in from an older CLI or cloud saved only the token for everything.
+pub(crate) fn cargo_token() -> Option<String> {
+    setting("LAIRPORT_CLOUD_TOKEN", "registry_token").or_else(token)
+}
+
+/// Fails when the cloud doesn't accept the token Cargo downloads with, and when it can't say.
+pub fn require_cargo_token() -> Result<()> {
+    match Cloud::connect_as_cargo()?.call("GET", "/v1/me", None) {
+        // The cloud knows the token, which only downloads paid plugins.
+        Err(error) if error.code().is_some_and(|code| code.to_string() == "cloud::token_scope") => Ok(()),
+        answer => answer.map(drop),
+    }
 }
 
 fn setting(variable: &str, key: &str) -> Option<String> {

@@ -1758,10 +1758,42 @@ fn a_native_rule_without_screens_warns() {
 }
 
 #[test]
+fn screens_on_one_phone_without_a_rule_warn() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let toml = root.join("lairport.toml");
+    let source = std::fs::read_to_string(&toml).unwrap();
+    let ios = ("ios/Screens/Screens.swift", "[\"Receipts/Show\": screen(Receipt.self) { _, _ in Show() }]\n");
+    let android = ("android/screens/Screens.kt", "mapOf(\"Receipts/Show\" to screen<Receipt> { _, _ -> Show() })\n");
+    let native = root.join("apps/native");
+    for ((file, text), (missing, _)) in [(ios, android), (android, ios)] {
+        std::fs::write(&toml, &source).unwrap();
+        std::fs::create_dir_all(native.join(file).parent().unwrap()).unwrap();
+        std::fs::write(native.join(file), text).unwrap();
+        let checks = native_screens(root);
+        assert_eq!(checks.len(), 2, "{checks:?}");
+        assert!(checks.iter().all(|check| check["status"] == "warn"), "{checks:?}");
+        assert_eq!(checks[0]["detail"], format!("the other phone has screens, but apps/native/{missing} is missing"));
+        assert_eq!(checks[0]["fix"], "lairport install native-screens");
+        assert_eq!(checks[1]["detail"], "lairport.toml has no native rule, so every page opens as a web page");
+
+        // A rule for a later version, which this app skips, doesn't hide the missing file.
+        std::fs::write(&toml, format!("{source}{NATIVE_RULE}minimum_version = \"99.0.0\"\n")).unwrap();
+        let checks = native_screens(root);
+        assert_eq!(checks.len(), 2, "{checks:?}");
+        assert!(checks[0]["detail"].as_str().unwrap().ends_with(&format!("{missing} is missing")), "{checks:?}");
+        std::fs::remove_file(native.join(file)).unwrap();
+    }
+}
+
+#[test]
 fn doctor_checks_each_native_screen() {
     let app = laravel_app();
     let root = app.path();
     init(root);
+    let toml = root.join("lairport.toml");
+    std::fs::write(&toml, std::fs::read_to_string(&toml).unwrap() + NATIVE_RULE).unwrap();
     cli(root).args(["install", "native-screens"]).assert().success();
     let native = root.join("apps/native");
     std::fs::write(
@@ -5847,12 +5879,39 @@ fn doctor_release_checks_that_each_app_path_has_a_route() {
 
     let warned = app_paths(&routes(&["/", "/lists"]));
     assert_eq!(warned["status"], "warn");
-    assert_eq!(warned["detail"], "no GET route for /home/lists (tab)");
+    assert_eq!(warned["detail"], "no GET route on acme.com for /home/lists (tab)");
     assert!(warned["hint"].as_str().unwrap().contains("correct the path in lairport.toml"), "{warned}");
 
     let skipped = app_paths("exit 101\n");
     assert_eq!(skipped["status"], "warn");
     assert_eq!(skipped["detail"], "not checked, because the app doesn't build or start");
+}
+
+/// Cargo can't choose between the members of a virtual workspace, so doctor names the server's.
+#[cfg(unix)]
+#[test]
+fn doctor_runs_the_server_of_a_virtual_workspace() {
+    let (_dir, _, root, _) = app_shaped(Shape::Virtual);
+    std::fs::write(root.join(".env"), "APP_KEY=\n").unwrap();
+    let checks = |cargo: &str| {
+        fake_program(&root.join("bin/cargo"), cargo);
+        let mut command = cli(&root);
+        command.args(["doctor", "--json", "--release", "--platform", "android"]).env("PATH", root.join("bin"));
+        let output = without_internet(&mut command).output().unwrap();
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        report["checks"].as_array().unwrap().clone()
+    };
+    let works = checks(
+        "[ \"$*\" = 'run --manifest-path server/Cargo.toml -- route:list --json' ] || exit 101\n\
+         echo '[{\"methods\":[\"GET\"],\"uri\":\"/\",\"domain\":null,\"handler\":\"app::page\"}]'\n",
+    );
+    assert_eq!(check(&works, "App paths")["status"], "ok", "{works:?}");
+    let key = "cargo run --manifest-path server/Cargo.toml -- key:generate";
+    assert_eq!(check(&works, "APP_KEY")["fix"], key);
+
+    let broken = checks("exit 101\n");
+    let hint = "run `cargo run --manifest-path server/Cargo.toml -- route:list` to see why";
+    assert_eq!(check(&broken, "App paths")["hint"], hint);
 }
 
 /// What a running `dev` for `platform` leaves on disk: its marker, with process groups by ID and
@@ -12156,6 +12215,49 @@ fn doctor_checks_the_paid_plugins_token_and_plan() {
     )
     .unwrap();
     assert_eq!(paid("http://127.0.0.1:9", ""), None);
+}
+
+/// Cargo downloads with a token of its own, which ends apart from the one that reads the plan.
+#[test]
+fn doctor_checks_the_token_that_cargo_downloads_with() {
+    let (_dir, _, root, _) = app_shaped(Shape::RootPackage);
+    cli(&root).args(["install", "offline"]).assert().success();
+    let people = TempDir::new().unwrap();
+    let saved = people.path().join(".lairport/cloud.json");
+    std::fs::create_dir_all(saved.parent().unwrap()).unwrap();
+    let paid = |all: (usize, &str), registry: (usize, &str)| {
+        let mut server = mockito::Server::new();
+        for (token, (status, body)) in [("lrm_all", all), ("lrm_registry", registry)] {
+            let bearer = format!("Bearer {token}");
+            let me = server.mock("GET", "/v1/me").match_header("authorization", bearer.as_str());
+            me.with_status(status).with_body(body).create();
+        }
+        let signed_in =
+            serde_json::json!({ "url": server.url(), "token": "lrm_all", "registry_token": "lrm_registry" });
+        std::fs::write(&saved, signed_in.to_string()).unwrap();
+        let mut command = cli(&root);
+        home(command.args(["doctor", "--json", "--platform", "android"]), people.path());
+        let report: serde_json::Value = serde_json::from_slice(&command.output().unwrap().stdout).unwrap();
+        check(report["checks"].as_array().unwrap(), "Paid plugins").clone()
+    };
+    let starter = (200, r#"{"account":{"plan":"starter"}}"#);
+    let accepted = (403, r#"{"error":"token_scope","message":"No."}"#);
+    let refused = (401, r#"{"error":"unauthenticated"}"#);
+
+    assert_eq!(paid(starter, accepted)["status"], "ok");
+
+    let idle = paid(refused, accepted);
+    assert_eq!(idle["status"], "warn");
+    let detail = idle["detail"].as_str().unwrap();
+    assert!(detail.starts_with("Cargo can download, but your plan for offline couldn't be checked"), "{idle}");
+    assert_eq!((&idle["fix"], &idle["manual"]), (&"lairport login".into(), &true.into()));
+
+    let revoked = paid(starter, refused);
+    assert_eq!(revoked["status"], "fail");
+    assert!(revoked["detail"].as_str().unwrap().starts_with("Cargo can't download offline"), "{revoked}");
+    assert_eq!(revoked["fix"], "lairport login");
+
+    assert_eq!(paid(starter, (503, ""))["status"], "warn", "the cloud can't say");
 }
 
 #[test]

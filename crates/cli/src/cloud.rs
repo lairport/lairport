@@ -62,12 +62,21 @@ pub(crate) struct Cloud {
 
 impl Cloud {
     pub(crate) fn connect() -> Result<Self> {
+        Self::connect_with(crate::paid::token())
+    }
+
+    /// Connects with the token that Cargo downloads paid plugins with.
+    pub(crate) fn connect_as_cargo() -> Result<Self> {
+        Self::connect_with(crate::paid::cargo_token())
+    }
+
+    fn connect_with(token: Option<String>) -> Result<Self> {
         let saved: Value = crate::commands::login::settings_file()
             .and_then(|file| std::fs::read_to_string(file).ok())
             .and_then(|text| serde_json::from_str(&text).ok())
             .unwrap_or(Value::Null);
         let url = crate::commands::login::api_url(&saved)?;
-        let token = crate::paid::token().ok_or_else(|| not_signed_in("you are not signed in to Lairport Cloud"))?;
+        let token = token.ok_or_else(|| not_signed_in("you are not signed in to Lairport Cloud"))?;
         Ok(Self { url, token, agent: crate::http::agent() })
     }
 

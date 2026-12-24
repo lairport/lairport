@@ -214,19 +214,16 @@ fn project_checks(cwd: &Path) -> Vec<Check> {
                 .hint("`lairport dev` runs these scripts (or pass `--no-server` if your app is already running)"),
         );
     }
+    let key_generate = project.server_line(crate::project::KEY_GENERATE);
     if !project.path(".env").exists() {
         let copy = if cfg!(windows) { "copy .env.example .env" } else { "cp .env.example .env" };
         let check = Check::fail(G, "APP_KEY", ".env is missing");
         checks.push(match project.path(".env.example").exists() {
-            true => check.fix(format!("{copy} && {}", crate::project::KEY_GENERATE)),
-            false => {
-                check.hint(format!("create .env with your app's settings, then run `{}`", crate::project::KEY_GENERATE))
-            }
+            true => check.fix(format!("{copy} && {key_generate}")),
+            false => check.hint(format!("create .env with your app's settings, then run `{key_generate}`")),
         });
     } else if project.app_key_missing() {
-        checks.push(
-            Check::fail(G, "APP_KEY", "empty, so every page fails with a 500 error").fix(crate::project::KEY_GENERATE),
-        );
+        checks.push(Check::fail(G, "APP_KEY", "empty, so every page fails with a 500 error").fix(key_generate));
     } else {
         checks.push(Check::ok(G, "APP_KEY", "set"));
     }
@@ -351,12 +348,22 @@ fn native_screens_checks(project: &Project, config: &Config) -> Vec<Check> {
 
     let mut checks = Vec::new();
     let phones = project.native_screens();
-    if !rules.is_empty() {
+    if !rules.is_empty() || !screens.is_empty() {
         for (_, file) in [(phones.ios, IOS_SCREENS), (phones.android, ANDROID_SCREENS)].iter().filter(|(has, _)| !has) {
             let file = format!("{}/{file}", project.native_dir_name());
-            let detail = format!("{} opens pages natively, but {file} is missing", project.config_file());
+            let detail = match rules.is_empty() {
+                true => format!("the other phone has screens, but {file} is missing"),
+                false => format!("{} opens pages natively, but {file} is missing", project.config_file()),
+            };
             checks.push(warn(detail).fix("lairport install native-screens"));
         }
+    }
+    // A rule for a later version has its own warning below.
+    if rules.is_empty() && skipped.is_empty() {
+        let file = project.config_file();
+        checks.push(warn(format!("{file} has no native rule, so every page opens as a web page")).hint(format!(
+            "add a rule with `presentation = \"native\"` under [[rules]] in {file} for the pages that have a screen"
+        )));
     }
     // A phone without the file has the warning above, not one for each screen.
     if phones.ios && phones.android {
@@ -498,7 +505,8 @@ fn server_build_check(project: &Project, config: &Config) -> Option<Check> {
 }
 
 /// Whether Cargo can download the app's paid plugins on this machine. `None` when none comes from
-/// the registry. The cloud says who is signed in and on which plan.
+/// the registry. The cloud says whether it accepts Cargo's token, and which plan the sign-in is on.
+/// The two tokens end separately.
 fn paid_plugins_check(project: &Project, config: &Config) -> Option<Check> {
     const G: &str = "Project";
     const NAME: &str = "Paid plugins";
@@ -507,7 +515,9 @@ fn paid_plugins_check(project: &Project, config: &Config) -> Option<Check> {
         return None;
     }
     let names = keys.join(", ");
-    let error = match crate::paid::require_plan(&keys) {
+    let cargo = crate::paid::require_cargo_token();
+    let downloads = cargo.is_ok();
+    let error = match cargo.and_then(|()| crate::paid::require_plan(&keys)) {
         Ok(()) => return Some(Check::ok(G, NAME, format!("your plan includes {names}"))),
         Err(error) => error,
     };
@@ -526,6 +536,12 @@ fn paid_plugins_check(project: &Project, config: &Config) -> Option<Check> {
         "cloud::token_scope" => {
             Check::ok(G, NAME, format!("LAIRPORT_CLOUD_TOKEN only downloads paid plugins: {names}"))
         }
+        "cloud::not_signed_in" if downloads => Check::warn(
+            G,
+            NAME,
+            format!("Cargo can download, but your plan for {names} couldn't be checked: {error}"),
+        )
+        .manual_fix("lairport login"),
         "cloud::not_signed_in" => {
             let check = Check::fail(G, NAME, format!("Cargo can't download {names}: {error}"));
             // LAIRPORT_CLOUD_TOKEN wins over a sign-in, so a new one wouldn't be used.
@@ -1431,9 +1447,25 @@ struct Route {
     methods: Vec<String>,
     uri: String,
     handler: String,
+    /// The host the route answers on, such as `{account}.acme.com`. `None` for every host.
+    domain: Option<String>,
 }
 
 impl Route {
+    /// Whether the route answers on one of `hosts`. This machine's `.env` may have named a domain
+    /// that is only for development, so that one could be any host.
+    fn is_on(&self, hosts: &[String]) -> bool {
+        let Some(domain) = self.domain.as_deref().map(|domain| domain.to_ascii_lowercase()) else { return true };
+        // A parameter matches one label.
+        let labels: Vec<&str> = domain.split('.').collect();
+        let is_host = |host: &String| {
+            let parts: Vec<&str> = host.split('.').collect();
+            parts.len() == labels.len()
+                && labels.iter().zip(parts).all(|(label, part)| label.starts_with('{') || *label == part)
+        };
+        local_url(&domain.replace(['{', '}'], "")) || hosts.iter().any(is_host)
+    }
+
     fn takes(&self, method: &str) -> bool {
         self.methods.iter().any(|each| each.eq_ignore_ascii_case(method) || each.eq_ignore_ascii_case("ANY"))
     }
@@ -1492,7 +1524,7 @@ impl Route {
 fn routes(project: &Project) -> Option<Vec<Route>> {
     ui::step("Building the app to list its routes...");
     let output = Command::new("cargo")
-        .args(["run", "--", "route:list", "--json"])
+        .args(project.server_command(&["route:list", "--json"]))
         .current_dir(&project.root)
         .stdin(std::process::Stdio::null())
         .output()
@@ -1500,6 +1532,12 @@ fn routes(project: &Project) -> Option<Vec<Route>> {
         .filter(|output| output.status.success())?;
     // The app may log to stdout before it prints the routes.
     String::from_utf8_lossy(&output.stdout).lines().rev().find_map(|line| serde_json::from_str(line).ok())
+}
+
+/// The hosts the app opens its own paths on: `server.url`'s, and `server.next_url`'s.
+fn app_hosts(config: &Config) -> Vec<String> {
+    let hosts = config.native_origins();
+    hosts.iter().filter_map(|origin| crate::project::host(origin)).map(|(host, _)| host).collect()
 }
 
 /// The paths installed apps open on their own: the tabs, the menu, and the start path.
@@ -1516,17 +1554,18 @@ fn app_paths_check(project: &Project, config: &Config, routes: Option<&[Route]>)
     const NAME: &str = "App paths";
     let Some(routes) = routes else {
         return Check::warn(G, NAME, "not checked, because the app doesn't build or start")
-            .hint("run `cargo run -- route:list` to see why");
+            .hint(format!("run `{}` to see why", project.server_line("route:list")));
     };
+    let hosts = app_hosts(config);
     let lost: Vec<String> = app_paths(config)
         .into_iter()
-        .filter(|(_, path)| !routes.iter().any(|route| route.answers(path)))
+        .filter(|(_, path)| !routes.iter().any(|route| route.is_on(&hosts) && route.answers(path)))
         .map(|(kind, path)| format!("{path} ({kind})"))
         .collect();
     if lost.is_empty() {
         return Check::ok(G, NAME, "every tab, menu and start path has a route");
     }
-    Check::warn(G, NAME, format!("no GET route for {}", lost.join(", ")))
+    Check::warn(G, NAME, format!("no GET route on {} for {}", hosts.join(" or "), lost.join(", ")))
         .hint(format!("add a route that renders the page, or correct the path in {}", project.config_file()))
 }
 
@@ -1551,7 +1590,10 @@ fn released_paths_check(project: &Project, config: &Config, routes: Option<&[Rou
             gone.push(path);
         }
     }
-    gone.retain(|path| !routes.is_some_and(|routes| routes.iter().any(|route| route.renders(path))));
+    let hosts = app_hosts(config);
+    let renders =
+        |path: &str| routes.is_some_and(|routes| routes.iter().any(|route| route.is_on(&hosts) && route.renders(path)));
+    gone.retain(|path| !renders(path));
     if gone.is_empty() {
         return Check::ok(G, NAME, "every path of the deployed app still works");
     }
@@ -1832,7 +1874,7 @@ fn app_review_checks(project: &Project, config: &Config, routes: Option<&[Route]
     }
     checks.push(match routes {
         None => Check::warn(G, "Account deletion", "not checked, because the app doesn't build or start")
-            .hint("run `cargo run -- route:list` to see why"),
+            .hint(format!("run `{}` to see why", project.server_line("route:list"))),
         Some(routes) => match routes.iter().find(|route| route.deletes_user()) {
             Some(route) => {
                 Check::ok(G, "Account deletion", format!("{} {}", route.methods.join("|"), route.uri))
@@ -2114,6 +2156,7 @@ mod tests {
             methods: vec!["GET".into(), "HEAD".into()],
             uri: uri.into(),
             handler: "app::http::handlers::page".into(),
+            domain: None,
         }
     }
 
@@ -2319,6 +2362,31 @@ mod tests {
     }
 
     #[test]
+    fn a_route_on_another_host_is_not_the_apps() {
+        let next = "next_url = \"https://acme.app\"\nstart_path = \"/home\"\n";
+        let (_dir, project, config) = app("https://acme.com", next);
+        for (domain, status) in [
+            (None, Status::Ok),
+            (Some("acme.com"), Status::Ok),
+            (Some("ACME.com"), Status::Ok),
+            (Some("{name}.com"), Status::Ok),
+            (Some("acme.app"), Status::Ok),
+            (Some("admin.acme.com"), Status::Warn),
+            (Some("{account}.acme.com"), Status::Warn),
+            // This machine's `.env` names them, so the live server has others.
+            (Some("acme.test"), Status::Ok),
+            (Some("{account}.localhost"), Status::Ok),
+        ] {
+            let home = Route { domain: domain.map(str::to_owned), ..route("/home") };
+            let check = app_paths_check(&project, &config, Some(&[home]));
+            assert_eq!(check.status, status, "{domain:?}: {}", check.detail);
+            if status == Status::Warn {
+                assert_eq!(check.detail, "no GET route on acme.com or acme.app for /home (start_path)");
+            }
+        }
+    }
+
+    #[test]
     fn a_route_that_deletes_the_user_is_found() {
         for (method, uri, deletes) in [
             ("DELETE", "/settings/profile", true),
@@ -2382,6 +2450,8 @@ mod tests {
         assert_eq!(check(Some(&[route("/shopping")])).status, Status::Ok);
         let redirect = Route { handler: "redirect 301 → /lists".into(), ..route("/shopping") };
         assert_eq!(check(Some(&[redirect])).status, Status::Warn);
+        let elsewhere = Route { domain: Some("admin.acme.com".into()), ..route("/shopping") };
+        assert_eq!(check(Some(&[elsewhere])).status, Status::Warn);
 
         server.reset();
         let missing = check(Some(&now));

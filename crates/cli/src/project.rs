@@ -13,6 +13,8 @@ use serde::{Deserialize, Serialize};
 use toml_edit::DocumentMut;
 use url::Url;
 
+use crate::process::shell_quote;
+
 /// The directory of the Tauri shell, relative to the project root.
 pub const NATIVE_DIR: &str = "apps/native";
 /// The app's own native files, such as its icon, relative to the project root.
@@ -32,8 +34,8 @@ pub const RENAMED: [(&str, &str); 3] =
 /// The directory of the crate shared by the server and the app, relative to the project root.
 pub const SHARED_DIR: &str = "crates/shared";
 
-/// The command that sets `APP_KEY`, as Laravel Rust's own error message names it.
-pub const KEY_GENERATE: &str = "cargo run -- key:generate";
+/// The server's command that sets `APP_KEY`.
+pub const KEY_GENERATE: &str = "key:generate";
 
 /// The built-in profile that is `lairport.toml` as it is.
 pub const PRODUCTION: &str = "production";
@@ -791,6 +793,24 @@ impl Project {
             "" => path.to_owned(),
             dir => format!("{dir}/{path}"),
         }
+    }
+
+    /// Cargo's arguments that run `command` of the server, such as `key:generate`, in the root. In a
+    /// virtual workspace they name the server's crate, since Cargo can't choose between the members.
+    pub fn server_command(&self, command: &[&str]) -> Vec<String> {
+        let mut args = vec!["run".to_owned()];
+        if !self.server_dir().is_empty() {
+            args.extend(["--manifest-path".to_owned(), self.server_path("Cargo.toml")]);
+        }
+        args.push("--".to_owned());
+        args.extend(command.iter().map(|&word| word.to_owned()));
+        args
+    }
+
+    /// [`Self::server_command`] as a shell line, such as `cargo run -- key:generate`.
+    pub fn server_line(&self, command: &str) -> String {
+        let words: Vec<String> = self.server_command(&[command]).iter().map(|word| shell_quote(word)).collect();
+        format!("cargo {}", words.join(" "))
     }
 
     /// The features the server turns on for `laravel-rust`, in its own `Cargo.toml` and in the

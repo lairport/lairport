@@ -358,12 +358,12 @@ fn plan(
                     let host = ("REVERB_SERVER_HOST".to_owned(), endpoints.bind_host().to_owned());
                     npm("reverb", "dev:reverb", vec![], vec![host], AnsiColors::Cyan)
                 }
-                false => Process::new(
-                    "reverb",
-                    "cargo",
-                    &["run", "--quiet", "--", "reverb:start", "--host", endpoints.bind_host(), "--port", &port],
-                    "",
-                ),
+                false => {
+                    let start = ["reverb:start", "--host", endpoints.bind_host(), "--port", &port];
+                    let mut args = project.server_command(&start);
+                    args.insert(1, "--quiet".to_owned());
+                    Process::new("reverb", "cargo", &args.iter().map(String::as_str).collect::<Vec<_>>(), "")
+                }
             };
             process.color = AnsiColors::Cyan;
             processes.push(process);
@@ -948,7 +948,7 @@ pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
     if !args.no_server && project.app_key_missing() {
         ui::warn(format!(
             "APP_KEY in .env is empty, so every page will fail with a 500 error. Run {} first.",
-            ui::cyan(KEY_GENERATE)
+            ui::cyan(project.server_line(KEY_GENERATE))
         ));
     }
 
