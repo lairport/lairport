@@ -70,6 +70,18 @@ On iOS, the keyboard lies over your page rather than shrinking it. The plugin se
 
 On Android the page already ends above the keyboard, so `--keyboard-inset` stays at `0px` there and the same CSS works on both.
 
+## Supporting Older Apps
+
+If you add this plugin to an app people already have, they get your new page before they get the new build. Check for the plugin before you call it, so your page does nothing in an older app rather than throwing an error:
+
+```js
+if (native.supports('keyboard')) {
+    await native.keyboard.hide();
+}
+```
+
+The [Updating Installed Apps](/updating-installed-apps/#checking-for-a-feature) guide explains when to use this check.
+
 ## Running in a Browser and on the Desktop
 
 Your pages keep working outside the phone. In a browser and the desktop app, `native.keyboard.hide` takes the focus off the field, and `onChange` never calls back.

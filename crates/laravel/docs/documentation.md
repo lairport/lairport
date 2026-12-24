@@ -2,6 +2,7 @@
 
 These guides match the version of `lairport` this application depends on.
 
+- [Updating Installed Apps](updating-installed-apps.md): Learn which changes reach the apps people already have, how to release a feature that needs a new build, and how to ask people to update.
 - [Installation](installation.md): Install the lairport CLI, add mobile to your Laravel Rust application, and open it on your phone.
 - [Requirements](requirements.md): The toolchains your machine needs to run your app on iOS and Android, and how lairport doctor checks and fixes them.
 - [The App Lifecycle and Back](app-lifecycle.md): Hear when your app leaves the screen and comes back, and let a page handle Back itself, such as to close its own menu.

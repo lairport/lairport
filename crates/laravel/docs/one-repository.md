@@ -101,6 +101,26 @@ The hybrid starter kit already has all four changes, so you can read them workin
 
 The desktop app doesn't send the phone's user-agent marker, so `useNativeChrome()` reports no tabs there. Your layout therefore shows the same sidebar as the web, with no extra code. The desktop app still reaches your Tauri commands and the device APIs that work on a computer, as [Desktop Apps](/desktop-apps/) describes.
 
+## Shipping Web and App Changes
+
+One commit can change your website and your app, but the two reach people at different times. A deploy brings your pages, handlers, and styles to every installed app at once, and your `[[rules]]` the next time each app starts. Everything that is built into the app needs a store release: tabs, the header, the menu, plugins, permissions, `allowed_hosts`, and the code in `apps/native` and `crates/shared`.
+
+Before you deploy, run `lairport diff` to see whether your changes need a store release. Without an argument, it compares your app with your newest `app-v*` tag:
+
+```sh
+lairport diff
+```
+
+When they do, release the app first, wait until the stores offer it to everyone, and only then deploy the page that needs it. The same goes for a web change that sends people to a new host, such as a payment page: release the app with that host in `allowed_hosts` first. Until the older versions are gone, check for the feature in your page:
+
+```js
+if (native.supports('camera')) {
+    await native.camera.takePhoto();
+}
+```
+
+The [Updating Installed Apps](/updating-installed-apps/) guide covers each step, along with asking people to update, retiring an old version, and moving to a new domain.
+
 ## What Works Without Changes
 
 Much of an existing app works on every platform with no changes at all:

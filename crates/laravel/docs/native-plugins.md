@@ -79,6 +79,18 @@ The `browser`, `camera`, `device`, `keyboard`, `media`, `microphone`, `review`, 
 
 Any Tauri 2 app may use the `browser`, `camera`, `keyboard`, `media`, `microphone`, `review`, and `share` plugins without Lairport. Each has its own JavaScript package for that, such as `@lairport/plugin-camera`, and its README on crates.io shows how to add it. In a Lairport app, you need none of them: `@lairport/core` already calls every plugin.
 
+## Adding a Plugin to a Released App
+
+A plugin is part of the build, so the apps people already have don't get it when you deploy. Release the new build first, and check for the plugin in your pages until the older versions are gone:
+
+```js
+if (native.supports('review')) {
+    await native.review.request();
+}
+```
+
+The [Updating Installed Apps](/updating-installed-apps/) guide explains the order, and what the check answers in apps built before Lairport 0.14.
+
 ## Plugin Permissions
 
 Some plugins, such as `biometric`, `barcode-scanner`, `geolocation`, and `notification`, need a matching entry in the `permissions` section. Each permission's text is the sentence iOS shows your users when it asks, so you should explain plainly why your app needs it:

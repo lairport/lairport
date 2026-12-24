@@ -77,6 +77,18 @@ if (!lit) {
 
 The flashlight needs no camera permission. The flashlight stays on until your page turns it off, so turn it off when your user leaves the page.
 
+## Supporting Older Apps
+
+If you add this plugin to an app people already have, they get your new page before they get the new build. Check for the plugin first, so an older app doesn't show a button that can't work:
+
+```js
+if (native.supports('device')) {
+    setTorchButtonVisible(true);
+}
+```
+
+The [Updating Installed Apps](/updating-installed-apps/#checking-for-a-feature) guide explains when to use this check.
+
 ## Opening Your App's Settings
 
 Once your user turns down a permission, such as the camera, the phone won't ask them again. Thankfully, `native.device.openSettings` opens your app's own page in the phone's Settings, where they can turn it back on:

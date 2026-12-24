@@ -48,6 +48,20 @@ The app your user shares to sees each file under the name you gave it, so give i
 
 Each file is copied into your app's cache while the sheet is open, so keep them to a few megabytes. Your app deletes the copies the next time it launches.
 
+### Supporting Older Apps
+
+If you add the `share` plugin to an app people already have, they get your new page before they get the new build. An app without the plugin can still share a link, so check before you share a file:
+
+```js
+if (native.supports('share')) {
+    await native.share({ title: 'Receipt 42', files: [photo] });
+} else {
+    await native.share({ title: 'Receipt 42', url: 'https://acme.com/receipts/42' });
+}
+```
+
+A browser shares the link too. The [Updating Installed Apps](/updating-installed-apps/#checking-for-a-feature) guide explains when to use this check.
+
 ## Running in a Browser
 
 Your pages keep working in a browser. There, `native.share` uses the browser's own share sheet where it has one, as on phones and in Safari, and resolves `false` where it doesn't, as in most desktop browsers and the desktop app on Linux. A browser that can't share the files you pass resolves `false` too, rather than sharing without them.

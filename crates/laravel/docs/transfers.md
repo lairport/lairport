@@ -90,6 +90,20 @@ if (recording.path) {
 }
 ```
 
+## Supporting Older Apps
+
+If you add this plugin to an app people already have, they get your new page before they get the new build. An ordinary Inertia form uploads a file in every app and in a browser, so you may fall back to one:
+
+```js
+if (native.supports('transfer')) {
+    await native.files.upload('/albums/4/photos', photo, { field: 'photo', onProgress });
+} else {
+    router.post('/albums/4/photos', { photo });
+}
+```
+
+The [Updating Installed Apps](/updating-installed-apps/#checking-for-a-feature) guide explains when to use this check.
+
 ## Handling Errors
 
 When the server answers with an error, such as `422` for a file that fails validation or `403` for an expired signature, `upload` and `download` throw a `TransferError`. Its `status` and `body` hold the server's answer:
