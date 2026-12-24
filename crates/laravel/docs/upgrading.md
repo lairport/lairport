@@ -323,7 +323,7 @@ The `offline.html` file comes from your own page when you have one at `resources
 
 `sync` also rewrites the agent skills that Lairport installs in `.agents/skills` and `.claude/skills`: `building-native-apps` and `releasing-to-the-stores`. Put your team's own rules in a skill of its own, where they stay.
 
-When a merge leaves conflicts in generated files, don't resolve them line by line. Resolve `lairport.toml` first, take either side of the generated files, run `lairport sync`, and commit the result.
+When a merge leaves conflicts in generated files, don't resolve them line by line. Resolve `lairport.toml` first, take either side of the generated files, run `lairport sync`, and commit the result. [Resolving Merge Conflicts](/one-repository/#resolving-merge-conflicts) shows the commands.
 
 ### Plugin Crates
 
