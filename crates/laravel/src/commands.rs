@@ -68,7 +68,6 @@ mod tests {
     use super::{Commands, register};
 
     #[test]
-    #[ignore = "the guide lists six of the twelve commands until docs-p31 lands"]
     fn the_guide_lists_every_command() {
         let mut commands = Commands::default();
         register(&mut commands);
