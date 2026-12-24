@@ -441,7 +441,7 @@ test('each check on a native screen has a label for the report', () => {
     for (const step of Object.values(plans).flat()) {
         if (step.nativeText || step.nativeBanner || step.nativeGone || step.requests || step.savedPages || step.paints || step.at !== undefined) assert.ok(step.label, JSON.stringify(step));
         // These are read together with `at`, and would otherwise be skipped.
-        if (step.scrolled || step.loads !== undefined || step.nativeSelected !== undefined || step.nativeHidden || step.typed || step.pageText || step.drawn || step.sameHistory) assert.ok(step.at !== undefined, JSON.stringify(step));
+        if (step.scrolled || step.loads !== undefined || step.nativeSelected !== undefined || step.nativeHidden || step.typed || step.pageText || step.drawn || step.sameHistory || step.noFrame || step.wide !== undefined || step.relaunch || step.installOver) assert.ok(step.at !== undefined, JSON.stringify(step));
         assert.ok(!('native' in step), `${step.label} uses \`native\`, which is now \`nativeText\``);
     }
 });
@@ -454,6 +454,13 @@ test('a step that logs in fills the whole form, since a step taken again finds i
 
 test('the chrome plan taps the header\'s own Back on Android, where nativeBack is the system\'s', () => {
     assert.ok(plans.chrome.some((step) => step.only === 'android' && step.nativeTap === 'Back' && step.at));
+});
+
+test('the hybrid plan closes the app right after the login, and installs over it, on both phones', () => {
+    const login = plans.hybrid.findIndex((step) => step.relaunch);
+    for (const step of plans.hybrid.slice(login, login + 2)) assert.ok(step.phone && !step.only && step.at === '/dashboard', step.label);
+    assert.deepEqual(Object.keys(plans.hybrid[login].fill), ['email', 'password']);
+    assert.ok(plans.hybrid[login + 1].installOver);
 });
 
 test('making the activity again counts only when each new one loads a page', async () => {
@@ -516,7 +523,7 @@ test('a step taken again starts from the page that the steps before it opened', 
     // Nor in a plan that also says where a step leaves the page.
     assert.deepEqual(stepsBefore([{ visit: '/a' }, { fill: { name: 'Apples' } }, { click: 'B', at: '/b' }, { query: '' }], 2), [{ visit: '/a' }, { server: 'up' }]);
     // The app opens again after its upgrade, and keeps none of the older one's history.
-    assert.deepEqual(stepsBefore([{ visit: '/a' }, { upgrade: true }, { visit: '/b' }, { visit: '/c' }], 3), [{ visit: '/b' }, { server: 'up' }]);
+    assert.deepEqual(stepsBefore([{ visit: '/a' }, { installOver: true }, { visit: '/b' }, { visit: '/c' }], 3), [{ visit: '/b' }, { server: 'up' }]);
     // A screenshot taken before stays as it was.
     assert.deepEqual(stepsBefore([{ visit: '/a', screen: 'a' }, { click: 'B' }], 1), [{ server: 'up' }, { visit: '/a' }]);
 });

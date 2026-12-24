@@ -2,7 +2,8 @@
 # builds it and screenshots its key screens on the iOS simulator, the Android emulator, and the
 # macOS, Windows, and Linux desktops. Each screenshot is compared with its reference in
 # tests/visual/references, and the run's gallery is published to GitHub Pages from the
-# visual-checks branch.
+# visual-checks branch. The chrome app (tests/visual/chrome) takes no screenshots: it checks tabs, sheets,
+# Back, and a server that goes away.
 #
 # Where it runs, all on GitHub's runners, which are free on the public repo. tests/visual/matrix.mjs
 # holds the lists:
@@ -79,7 +80,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        kit: [existing, flux, shadcn, hybrid, native, huis, dont-text-them]
+        kit: [existing, flux, shadcn, hybrid, native, huis, dont-text-them, chrome]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -99,7 +100,9 @@ jobs:
       - name: Make the app
         run: tests/starter-kits/make-app ${{ matrix.kit }} "$RUNNER_TEMP/app"
 
+      # The chrome app is a test itself, and has none of its own.
       - name: Run the app's checks
+        if: matrix.kit != 'chrome'
         run: tests/starter-kits/check "$RUNNER_TEMP/app"
 
       - name: Pack the app for the other jobs
@@ -187,7 +190,7 @@ jobs:
           npm run -s build
           cargo build -q
           # An app with no database has no migrate command.
-          [[ "${{ matrix.kit }}" == dont-text-them ]] || cargo run -q -- migrate --force
+          [[ "${{ matrix.kit }}" == dont-text-them || "${{ matrix.kit }}" == chrome ]] || cargo run -q -- migrate --force
           "$GITHUB_WORKSPACE/tests/starter-kits/seed" ${{ matrix.kit }} .
 
       # An app that pins its own Rust version, as dont-text-them does, builds with that one.
@@ -252,7 +255,9 @@ jobs:
           echo "BUNDLE=$bin" >> "$GITHUB_ENV"
           cargo build -q
 
+      # The chrome app has no .env, and so no secrets.
       - name: No secrets in the app
+        if: matrix.kit != 'chrome'
         run: tests/starter-kits/check-bundle "$APP" "$BUNDLE"
 
       - name: Screenshots on the Android emulator
@@ -318,7 +323,7 @@ jobs:
       # a store upload would, with a production server.url, and check what goes to the store. They
       # run even when a screen differs.
       - name: Release build for iOS, unsigned
-        if: "!cancelled() && matrix.platform == 'ios'"
+        if: "!cancelled() && matrix.platform == 'ios' && matrix.kit != 'chrome'"
         working-directory: ${{ env.APP }}
         run: |
           perl -pi -e 's|^url = "http://127\.0\.0\.1:8000"|url = "https://example.com"|' lairport.toml
@@ -340,7 +345,7 @@ jobs:
 
       # The binary that goes to iPhones, which the simulator can't run. Signing needs an Apple team.
       - name: Release build for iPhone, unsigned
-        if: "!cancelled() && matrix.platform == 'ios'"
+        if: "!cancelled() && matrix.platform == 'ios' && matrix.kit != 'chrome'"
         working-directory: ${{ env.APP }}
         run: |
           "$GITHUB_WORKSPACE/target/debug/lairport" build ios --release -- --no-sign
@@ -355,7 +360,7 @@ jobs:
             || { echo "The app lost applinks:example.com, from deep_links.hosts, in a later build." >&2; exit 1; }
 
       - name: Release build for Android, signed with a password full of special characters
-        if: "!cancelled() && matrix.platform == 'android'"
+        if: "!cancelled() && matrix.platform == 'android' && matrix.kit != 'chrome'"
         working-directory: ${{ env.APP }}
         env:
           # A Java properties file and Gradle must keep #, quotes, $, and spaces as they are.

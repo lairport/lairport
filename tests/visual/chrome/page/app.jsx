@@ -4,6 +4,8 @@ import { createInertiaApp, Head, Link, router } from '@inertiajs/react';
 import { native, NativeHeader } from '@lairport/core/react';
 import { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
+// The hybrid kit's own, which make-app copies here.
+import { ErrorBoundary } from './error-boundary';
 
 function Page({ title, children }) {
     return (
@@ -27,6 +29,7 @@ const pages = {
             <Link href="/home/buttons">Header buttons</Link>
             <Link href="/home/unsaved">Unsaved changes</Link>
             <Link href="/home/draft">Write a draft</Link>
+            <Link href="/home/broken">Broken page</Link>
         </Page>
     ),
 
@@ -66,6 +69,25 @@ const pages = {
             </Page>
         );
     },
+
+    // Throws while it renders.
+    Broken: () => {
+        throw new Error('This page always throws.');
+    },
+
+    // The system's action sheet. The address says which action was chosen.
+    Choices: () => (
+        <Page title="Choices">
+            <button
+                onClick={async () => {
+                    const chosen = await native.dialog.actionSheet({ title: 'What next?', actions: ['Share', 'Duplicate'] });
+                    replaceQuery(`chosen=${chosen}`);
+                }}
+            >
+                Choose
+            </button>
+        </Page>
+    ),
 
     // A field to keep while the server is away. It is outside a form, so that the check can type in
     // it without sending it. The page lists the status of each time it could not be sent.
@@ -159,5 +181,5 @@ const pages = {
 
 createInertiaApp({
     resolve: (name) => pages[name],
-    setup: ({ el, App, props }) => createRoot(el).render(<App {...props} />),
+    setup: ({ el, App, props }) => createRoot(el).render(<ErrorBoundary><App {...props} /></ErrorBoundary>),
 });

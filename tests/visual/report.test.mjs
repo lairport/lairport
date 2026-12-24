@@ -116,11 +116,29 @@ test('dev, the weekly run and a run by hand expect the cloud build and the deplo
 });
 
 test('dev also runs the hybrid kit on an iPad, with results of its own', (t) => {
-    const ipad = matrix('push', 'refs/heads/dev').find((job) => job.platform === 'ios-ipad');
+    const ipad = matrix('push', 'refs/heads/dev').find((job) => job.kit === 'hybrid' && job.platform === 'ios-ipad');
     assert.deepEqual(ipad, { kit: 'hybrid', platform: 'ios-ipad', name: 'iOS simulator, iPad', os: 'macos-26' });
     const { summary, problems } = report(t, [{ ...ipad, screens: [screen('pass')] }], [{ kit: 'hybrid', platform: 'ios' }, ipad]);
     assert.match(summary, /\| Kit \| iOS simulator \| iOS simulator, iPad \|/);
     assert.equal(problems('missing').stdout, '::error::Hybrid starter kit · iOS simulator did not run.\n');
+});
+
+test('the chrome app runs on Android each night, and on iPhone, iPad and Linux too on dev', () => {
+    const platforms = (...args) => matrix(...args).filter(({ kit }) => kit === 'chrome').map(({ platform }) => platform).sort();
+    assert.deepEqual(platforms('schedule', 'refs/heads/main', '0 7 * * *'), ['android']);
+    assert.deepEqual(platforms('push', 'refs/heads/dev'), ['android', 'desktop-linux', 'ios', 'ios-ipad']);
+});
+
+test('the workflow makes each kit that the matrix lists', () => {
+    const made = /^        kit: \[(.*)\]$/m.exec(workflow)[1].split(', ');
+    for (const { kit } of matrix('push', 'refs/heads/dev', '--expected')) assert.ok(made.includes(kit), kit);
+});
+
+test('a job without screenshots shows whether its checks passed', (t) => {
+    const job = { kit: 'chrome', platform: 'desktop-linux', screens: [] };
+    const check = (status) => ({ label: 'Back stays in the tab', status, expected: '/notes', got: '/home' });
+    assert.match(report(t, [{ ...job, checks: [check('pass')] }], [job]).summary, /\| Tabs, sheets, Back and a lost server \| ✅ \|/);
+    assert.match(report(t, [{ ...job, checks: [check('pass'), check('fail')] }], [job]).summary, /\| Tabs, sheets, Back and a lost server \| ❌ \|/);
 });
 
 test('the upgraded app has two results, from one job', (t) => {

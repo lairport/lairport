@@ -1,0 +1,80 @@
+# Checks @lairport/core against a real app on the Android emulator: each call that its check page
+# makes reaches the app's native side and answers as the package says
+# (packages/mobile/tests/device). It runs nightly, since the package's own tests replace the native
+# side with a stand-in.
+#
+#   gh workflow run core-device.yml -R lairport/lairport --ref dev
+name: Core on a device
+
+on:
+  schedule:
+    - cron: "30 7 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  android:
+    name: Android emulator
+    if: github.repository == 'lairport/lairport' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 17
+      # Caches Gradle's downloads: Maven Central refuses runners that fetch too often (429).
+      - uses: gradle/actions/setup-gradle@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+            ../app -> target
+
+      - name: Make room for the emulator, and enable KVM
+        run: tests/starter-kits/prepare-emulator
+
+      - run: cargo build -p lairport
+
+      - name: Make the app
+        run: packages/mobile/tests/device/make-app "$GITHUB_WORKSPACE/../app"
+
+      - name: Build for Android
+        working-directory: ${{ github.workspace }}/../app
+        run: |
+          export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          build() { "$GITHUB_WORKSPACE/target/debug/lairport" build android --debug --apk -- --target x86_64; }
+          # Once more after a minute, for a download the registry refused.
+          build || { sleep 60; build; }
+          echo "BUNDLE=$PWD/$(find apps/native/gen/android -name '*.apk' | head -1)" >> "$GITHUB_ENV"
+
+      - name: Check the package on the Android emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          profile: pixel_7
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: packages/mobile/tests/device/check-android "$BUNDLE"
+
+      # The log of each check, and a screenshot of each dialog.
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: core-device
+          path: packages/mobile/tests/device/out
+          if-no-files-found: warn

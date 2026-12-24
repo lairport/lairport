@@ -26,7 +26,7 @@ const { values: args } = parseArgs({
     },
 });
 
-const KITS = ['hybrid', 'native', 'existing', 'flux', 'shadcn', 'huis', 'dont-text-them'];
+const KITS = ['hybrid', 'native', 'existing', 'flux', 'shadcn', 'huis', 'dont-text-them', 'chrome'];
 const KIT_NAMES = {
     hybrid: 'Hybrid starter kit',
     native: 'Native starter kit',
@@ -35,6 +35,7 @@ const KIT_NAMES = {
     shadcn: 'shadcn kit',
     huis: 'huis, an open source household app',
     'dont-text-them': 'dont-text-them, an open source game',
+    chrome: 'Tabs, sheets, Back and a lost server',
 };
 const PLATFORMS = ['ios', 'ios-ipad', 'android', 'android-cloud', 'android-server', 'android-previous', 'android-upgrade', 'desktop-macos', 'desktop-windows', 'desktop-linux'];
 const PLATFORM_NAMES = {
@@ -160,6 +161,9 @@ writeFileSync(
 
 // The job summary. GitHub shows images in it only from public URLs, so they point at the branch.
 const image = (path, alt) => (path && args.images ? `<img src="${args.images}/${path}" width="150" alt="${alt}">` : path ? '(in the artifact)' : '—');
+// A job without screenshots shows whether its checks passed.
+const icons = (job) =>
+    (job.screens.length ? job.screens.map((screen) => STATUS[screen.status].icon) : [STATUS[(job.checks ?? []).every((check) => check.status === 'pass') ? 'pass' : 'fail'].icon]).join(' ');
 let md = `## 🛫 Screenshots: ${headline}\n\n`;
 md += `✅ ${totals.pass} match · ❌ ${totals.fail} differ · 🆕 ${totals.new} new · ⚠️ ${totals.error} errors · ⛔ ${totals.missing} did not run`;
 if (checks.length) md += ` · 🗄️ ${checks.length - failedChecks} of ${checks.length} server checks pass`;
@@ -171,14 +175,14 @@ for (const kit of KITS.filter((k) => jobs.some((j) => j.kit === k))) {
     const cells = PLATFORMS.filter((p) => jobs.some((j) => j.platform === p)).map((platform) => {
         const job = jobs.find((j) => j.kit === kit && j.platform === platform);
         if (!job) return '—';
-        return job.screens.map((screen) => STATUS[screen.status].icon).join(' ');
+        return icons(job);
     });
     md += `| ${KIT_NAMES[kit]} | ${cells.join(' | ')} |\n`;
 }
 md += '\n';
 for (const job of jobs) {
     const bad = job.screens.some((screen) => screen.status !== 'pass');
-    md += `<details${bad ? ' open' : ''}><summary><b>${jobName(job)}</b> ${job.screens.map((s) => STATUS[s.status].icon).join(' ')}</summary>\n\n`;
+    md += `<details${bad ? ' open' : ''}><summary><b>${jobName(job)}</b> ${icons(job)}</summary>\n\n`;
     md += '<table><tr><th>Screen</th><th>Reference</th><th>This run</th><th>Difference</th></tr>\n';
     for (const screen of job.screens) {
         const note = screen.message ? `<br><sub>${screen.message}</sub>` : '';

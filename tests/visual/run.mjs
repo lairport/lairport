@@ -154,7 +154,7 @@ const proxy = await startProxy({
 });
 const { reports, secrets, pageLoads, nextReport } = proxy;
 // A page that leaves for the offline page never reports.
-const command = (body) => proxy.command(body, proxy.mode === 'up' ? 60 : 5);
+const command = (body, leaves = false) => proxy.command(body, proxy.mode === 'up' && !leaves ? 60 : 5);
 
 async function waitFor(what, test, seconds) {
     const deadline = Date.now() + seconds * 1000;
@@ -219,9 +219,9 @@ const platforms = {
         stop() {
             adb('shell', 'am', 'force-stop', appId);
         },
-        // Installs the new app over the older one, as a store does while the app is off the screen.
-        // Android refuses it when the two are signed with different keys.
-        async upgrade() {
+        // Installs the app over the one that is there, as a store does while the app is off the
+        // screen. Android refuses it when the two are signed with different keys.
+        async installOver() {
             adb('shell', 'input', 'keyevent', 'KEYCODE_HOME');
             await sleep(2000);
             run('adb', ['install', '-r', args.bundle]);
@@ -318,6 +318,10 @@ const platforms = {
         },
         stop() {
             simctl('terminate', simulator, appId);
+        },
+        // iOS closes the app to install over it.
+        installOver() {
+            run('xcrun', ['simctl', 'install', simulator, args.bundle]);
         },
         link(url) {
             simctl('openurl', simulator, url);
@@ -515,6 +519,8 @@ async function checkShell(step, pageError, loaded, loadsBefore, reportsBefore, h
     if (step.scrolled) wanted.push('scrolled down');
     if (step.drawn) wanted.push(`drawn by the ${step.drawn === 'web' ? 'web page' : 'native screen'}`);
     if (step.sameHistory) wanted.push(`a history of ${historyBefore}`);
+    if (step.noFrame) wanted.push('no frame');
+    if (step.wide !== undefined) wanted.push(step.wide ? 'wider than tall' : 'taller than wide');
     if (selects) wanted.push(step.nativeSelected === null ? 'no tab bar' : `under ${step.nativeSelected}`);
     if (step.nativeHidden) wanted.push(`without ${step.nativeHidden.join(', ')}`);
     if (step.loads !== undefined) wanted.push(`full loads: ${step.loads}`);
@@ -549,6 +555,14 @@ async function checkShell(step, pageError, loaded, loadsBefore, reportsBefore, h
             got.push(`a history of ${where?.history}`);
             // A browser keeps 50 pages, and a full history has the same length with a page more.
             ok &&= historyBefore < 50 && where?.history === historyBefore;
+        }
+        if (step.noFrame) {
+            got.push(where?.frame === false ? 'no frame' : "a frame with the server's answer");
+            ok &&= where?.frame === false;
+        }
+        if (step.wide !== undefined) {
+            got.push(where?.wide ? 'wider than tall' : 'taller than wide');
+            ok &&= where?.wide === step.wide;
         }
         if (selects) {
             const selected = await device.native.selected();
@@ -612,8 +626,8 @@ try {
             await sleep(1000);
             device.launch();
         }
-        if (step.upgrade) {
-            await device.upgrade();
+        if (step.installOver) {
+            await device.installOver();
             const after = reports.length;
             device.launch();
             landed = await nextReport(after, 240);
@@ -752,7 +766,7 @@ try {
             }
         }
         if (step.click) {
-            landed = await command({ type: 'click', text: step.click });
+            landed = await command({ type: 'click', text: step.click }, step.at === null);
             clickError = landed?.type === 'error' ? landed.message : null;
         }
         // A page the app must reach after the last click, which must itself have worked.
@@ -810,7 +824,16 @@ try {
                     `${count} with ${keys.map((key) => key ?? 'no key').join(', ')}`);
             } else check(step.label, count === equals, `${equals} of ${method} ${path}`, String(count));
         }
-        if (step.fill) landed = await command({ type: 'fill', fields: step.fill, submit: step.submit, stay: step.stay });
+        if (step.fill) {
+            const filled = command({ type: 'fill', fields: step.fill, submit: step.submit, stay: step.stay });
+            if (step.relaunch) {
+                // As soon as the page is there, so nothing gets time to save the login later.
+                for (let waited = 0; proxy.where()?.at !== step.at && waited < 30000; waited += 50) await sleep(50);
+                const { at } = proxy.where() ?? {};
+                if (at !== step.at) return check(step.label, false, `${step.at} before the app stops`, at ?? 'no page');
+                landed = await relaunch();
+            } else landed = await filled;
+        }
         if (step.at !== undefined) await checkShell(step, (step.click || step.fill) && landed?.type === 'error' ? landed.message : null, loaded, loadsBefore, reportsBefore, historyBefore);
         if (step.sql && !upstreamUrl) {
             const result = run('psql', [process.env.DATABASE_URL, '-c', step.sql], { allowFailure: true });

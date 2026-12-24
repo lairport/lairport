@@ -18,10 +18,13 @@ const WINDOWS = 'windows-2025';
 
 const android = (kit) => ({ kit, platform: 'android', name: 'Android emulator', os: LINUX });
 const ios = (kit) => ({ kit, platform: 'ios', name: 'iOS simulator', os: MACOS });
+const ipad = (kit) => ({ ...ios(kit), platform: 'ios-ipad', name: 'iOS simulator, iPad' });
 
+// `chrome` is tests/visual/chrome, for what the app draws around a page and a server that goes away.
 const nightly = [
     android('hybrid'),
     android('native'),
+    android('chrome'),
     android('huis'),
     android('dont-text-them'),
     ios('hybrid'),
@@ -30,7 +33,10 @@ const nightly = [
 ];
 const everything = [
     ...nightly,
-    { ...ios('hybrid'), platform: 'ios-ipad', name: 'iOS simulator, iPad' },
+    ios('chrome'),
+    { kit: 'chrome', platform: 'desktop-linux', name: 'Linux desktop', os: LINUX },
+    ipad('hybrid'),
+    ipad('chrome'),
     { kit: 'hybrid', platform: 'desktop-macos', name: 'macOS desktop', os: MACOS },
     { kit: 'hybrid', platform: 'desktop-windows', name: 'Windows desktop', os: WINDOWS },
 ];

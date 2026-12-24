@@ -44,6 +44,19 @@ test('a fault with a pattern breaks only the paths that match it', async (t) => 
     assert.equal(await status('/build/assets/Profile-BAF7N2Tj.js'), 200);
 });
 
+test('a fault with a status and a rewrite sends the changed page with that status', async (t) => {
+    const server = http.createServer((request, response) => response.writeHead(200, { 'content-type': 'application/json', 'x-inertia': 'true' }).end('{"component":"settings/Profile"}'));
+    await new Promise((done) => server.listen(0, '127.0.0.1', done));
+    t.after(() => server.close());
+    const proxy = await startProxy({ port: 0, serverPort: server.address().port });
+    t.after(() => proxy.close());
+    proxy.fault({ path: '/settings/profile', status: 500, rewrite: (body) => body.replace('settings/Profile', 'Error') });
+    const reply = await fetch(`http://127.0.0.1:${proxy.port}/settings/profile`);
+    assert.equal(reply.status, 500);
+    assert.equal(reply.headers.get('x-inertia'), 'true');
+    assert.deepEqual(await reply.json(), { component: 'Error' });
+});
+
 test('a rejection on a page is kept, but for one while a fault is set', async (t) => {
     const proxy = await startProxy({ port: 0, serverPort: 1, watchRejections: true });
     t.after(() => proxy.close());

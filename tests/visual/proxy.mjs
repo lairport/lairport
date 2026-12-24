@@ -29,9 +29,11 @@ textarea { position: fixed; left: 0; right: 0; bottom: 0; height: 22vh; box-sizi
 
 // Says where the page is twice a second, since an Inertia visit or Back that a tap on a native
 // control starts isn't reported by driver.js. It adds what the page shows and what its fields hold,
-// how long its history is, and whether a native screen draws it.
+// how long its history is, whether a native screen draws it, whether it is wider than tall, and
+// whether it has a frame, which is where Inertia shows an answer that is no page of the app.
 const whereScript = (origin, nonce) => `<script${nonce}>setInterval(() => fetch('${origin}/__lairport/where', { method: 'POST',
   body: JSON.stringify({ at: location.pathname + location.search, scroll: Math.round(scrollY), history: history.length,
+    wide: innerWidth > innerHeight, frame: document.querySelector('iframe') !== null,
     drawn: document.documentElement.dataset.lairportScreen === undefined ? 'web' : 'native', text: document.body.innerText,
     typed: Object.fromEntries([...document.querySelectorAll('input[name]')].map((field) => [field.name, field.value])) }) }).catch(() => {}), 500)</script>`;
 
@@ -157,7 +159,7 @@ export async function startProxy({ port, serverPort, publicUrl = null, upstreamU
         // Breaks each request to `path`, a path or a pattern for one, or only those with `method`,
         // until clearFaults(). `status` answers in the server's place, `close` drops the connection,
         // `delay` waits that many milliseconds first, and `rewrite` changes the reply's text with a
-        // function. `headers` join the answer's own. The last fault that matches wins. Counting
+        // function, and its status when the fault has one. `headers` join the answer's own. The last fault that matches wins. Counting
         // starts again.
         fault(rule) {
             faults.push(rule);
@@ -279,9 +281,10 @@ export async function startProxy({ port, serverPort, publicUrl = null, upstreamU
 
     function answer(request, response, fault) {
         if (fault?.close) return request.socket.destroy();
-        if (fault?.status) {
+        if (fault?.status && !fault.rewrite) {
             request.resume();
-            return response.writeHead(fault.status, { 'content-type': 'text/html; charset=utf-8', ...fault.headers }).end(`<h1>${fault.status}</h1>`);
+            // As Laravel's own error pages say. A WebView may otherwise keep the answer.
+            return response.writeHead(fault.status, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache, private', ...fault.headers }).end(`<h1>${fault.status}</h1>`);
         }
         const headers = { ...request.headers };
         delete headers['accept-encoding'];
@@ -321,9 +324,10 @@ export async function startProxy({ port, serverPort, publicUrl = null, upstreamU
             }
             const html = (reply.headers['content-type'] ?? '').includes('text/html');
             if (html && request.method === 'GET') pageLoads.set(request.url, (pageLoads.get(request.url) ?? 0) + 1);
+            const status = fault?.status ?? reply.statusCode;
             const replyHeaders = { ...reply.headers, ...fault?.headers };
             if (!html && !fault?.rewrite) {
-                response.writeHead(reply.statusCode, replyHeaders);
+                response.writeHead(status, replyHeaders);
                 return reply.pipe(response);
             }
             const chunks = [];
@@ -343,7 +347,7 @@ export async function startProxy({ port, serverPort, publicUrl = null, upstreamU
                     page = page.includes('</head>') ? page.replace('</head>', `${tag}</head>`) : tag + page;
                 }
                 delete replyHeaders['content-length'];
-                response.writeHead(reply.statusCode, replyHeaders);
+                response.writeHead(status, replyHeaders);
                 response.end(page);
             });
         });

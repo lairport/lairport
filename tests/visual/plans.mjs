@@ -34,9 +34,12 @@
 //   nativeHidden: ['Close']        a screen reader finds no native control or text with this name
 //   drawn: 'native'                a native screen shows the page, or with `web` the page itself
 //   sameHistory: true              the step added no page for Back
+//   noFrame: true                  the page shows no raw answer of a server, which Inertia puts in a frame
+//   wide: true                     the page is wider than tall, or taller with `false`
 // A step with `only: 'ios'`, `only: 'android'` or `only: 'desktop'` runs there alone. `restart: true`
-// closes the app and starts it again. `upgrade: true` installs the new app over the older one that
-// android-upgrade starts in, and opens it. One with `needs: '<file>'` runs only in an app that has
+// closes the app and starts it again. `relaunch: true` does it as soon as the step's form opens the
+// page `at`. `installOver: true` installs the app over the one on the device, which on android-upgrade
+// is the older one, and opens it. One with `needs: '<file>'` runs only in an app that has
 // that file, as an app from an earlier release keeps the pages its kit had then.
 // `rejections: true` checks that no page so far left a promise rejected. `savedPages: ['Dashboard']`
 // checks which pages a debug build keeps on the phone for offline, by their component. `paints:
@@ -46,7 +49,8 @@
 //   fault: { path: '/login', method: 'POST', status: 500, headers: {} }
 //                                  each request to the path gets this answer. In place of `status`,
 //                                  `close: true` drops the connection, `delay: 3000` waits that many
-//                                  milliseconds, and `rewrite: (body) => body` changes the reply.
+//                                  milliseconds, and `rewrite: (body) => body` changes the reply,
+//                                  with `status` its status too.
 //                                  Without `method`, every request to the path. A pattern as the
 //                                  path, such as /^\/build\/assets\/Profile-/, matches a built script
 //   faultClear: true               the server answers again
@@ -180,6 +184,24 @@ const shell = [
     { only: 'ios', nativeEdgeSwipe: 'right', at: '/notes', nativeSelected: 'Notes', label: 'Right to left, a swipe from the right edge goes back' },
     { only: 'ios', rtl: false },
 
+    // The system's action sheet. On an iPad it is a popover, which needs a place to point at.
+    { only: 'ios', visit: '/home/choices' },
+    { only: 'ios', click: 'Choose' },
+    { only: 'ios', nativeTap: 'Duplicate', at: '/home/choices?chosen=Duplicate', nativeSelected: 'Home', nativeHidden: ['Duplicate'], label: 'The action sheet answers with the action' },
+
+    // An iPad on its side.
+    { only: 'ios-ipad', visit: '/home' },
+    { only: 'ios-ipad', rotate: 'landscape' },
+    { only: 'ios-ipad', at: '/home', wide: true, nativeSelected: 'Home', label: 'The page and its tab stay as the iPad turns' },
+    { only: 'ios-ipad', nativeTap: 'Notes', at: '/notes', wide: true, nativeSelected: 'Notes', label: 'A tab opens its page on an iPad on its side' },
+    { only: 'ios-ipad', click: 'New note' },
+    { only: 'ios-ipad', nativeTap: 'Close', at: '/notes', wide: true, nativeSelected: 'Notes', nativeHidden: ['Close'], label: 'A sheet closes on an iPad on its side' },
+    { only: 'ios-ipad', visit: '/home/choices' },
+    { only: 'ios-ipad', click: 'Choose' },
+    { only: 'ios-ipad', nativeTap: 'Share', at: '/home/choices?chosen=Share', wide: true, nativeSelected: 'Home', nativeHidden: ['Duplicate'], label: 'The action sheet answers on an iPad on its side' },
+    { only: 'ios-ipad', rotate: 'portrait' },
+    { only: 'ios-ipad', at: '/home/choices?chosen=Share', wide: false, nativeSelected: 'Home', label: 'The page stays as the iPad turns back' },
+
     // The next user starts with each tab's own page.
     { visit: '/login', at: '/login', nativeSelected: null, label: 'The login page is under no tab' },
     { fill: { name: 'ada' }, at: '/home', nativeSelected: 'Home', label: 'Ada signs in' },
@@ -189,6 +211,16 @@ const shell = [
     { fill: { name: 'grace' }, at: '/home', nativeSelected: 'Home', label: 'Grace signs in' },
     { nativeTap: 'Account', at: '/account', nativeSelected: 'Account', label: "A tab opens its own page for the next user, not the last user's" },
     { secrets: true, label: 'No session cookie in the device log' },
+];
+
+// A page of the same app that throws while it renders, on desktops too. The hybrid kit's error
+// boundary is around the app's pages.
+const brokenPage = [
+    { visit: '/home' },
+    { click: 'Broken page', at: '/home/broken', nativeSelected: 'Home', pageText: 'Something went wrong', label: 'A page that throws shows the error screen' },
+    { click: 'Try again', at: '/home/broken', loads: 1, nativeSelected: 'Home', pageText: 'Something went wrong', label: 'Try again loads the page again' },
+    { phone: true, nativeTap: 'Home', at: '/home', loads: 1, nativeSelected: 'Home', pageText: 'Write a draft', label: 'The Home tab opens its page from the error screen' },
+    { only: 'desktop', click: 'Home', at: '/home', loads: 1, pageText: 'Write a draft', label: 'Home on the error screen opens the first page' },
 ];
 
 // The same app while its server is away, on desktops too. A page that leaves for the offline page
@@ -240,6 +272,45 @@ const onPage = (change) => (body) => {
     change(page);
     return JSON.stringify(page);
 };
+
+// What the hybrid kit's server sends when a page fails. The app that the check makes runs in debug
+// mode, where Laravel's own page for developers takes the place of the kit's Error page.
+const failingProfile = {
+    path: '/settings/profile', method: 'GET', status: 500,
+    rewrite: onPage((page) => {
+        page.component = 'Error';
+        page.props.error = { status: 500, message: 'Server Error' };
+    }),
+};
+const PROFILE = 'Update your name and email address';
+const APPEARANCE = 'Update the appearance settings for your account';
+
+// Failed pages and forms in the hybrid kit, signed in.
+const serverFails = [
+    { visit: '/settings/password' },
+    { fault: failingProfile },
+    { click: 'Profile', at: '/settings/profile', loads: 0, noFrame: true, pageText: 'Error 500', label: 'A page that fails on the server shows the Error page' },
+    { click: 'Home', at: '/dashboard', label: 'Home on the Error page opens the dashboard' },
+    { visit: '/settings/password' },
+    { click: 'Profile', at: '/settings/profile', pageText: 'Error 500', label: 'The page fails again' },
+    { faultClear: true },
+    { click: 'Try again', at: '/settings/profile', loads: 1, pageText: PROFILE, label: 'Try again on the Error page opens the page once the server works' },
+
+    // A server error, and then a proxy that answers in the server's place.
+    ...[500, 502].flatMap((status) => [
+        { visit: '/settings/profile' },
+        { fault: { path: '/settings/profile', method: 'PATCH', status } },
+        { fill: { name: 'Ada Byron' }, stay: true, at: '/settings/profile', typed: { name: 'Ada Byron' }, noFrame: true, label: `A form that gets a ${status} keeps the page and its text` },
+        { requests: { method: 'PATCH', path: '/settings/profile', equals: 1 }, label: `The form that got a ${status} was sent once` },
+        { faultClear: true },
+    ]),
+    { visit: '/settings/password' },
+    // The offline page asks for the app's rules to learn whether the server is back.
+    { fault: { path: /^\/(settings\/profile|\.well-known\/lairport\/path-configuration\.json)$/, status: 502 } },
+    { click: 'Profile', at: null, label: "A page that gets a proxy's 502 opens the offline page" },
+    { faultClear: true },
+    { at: '/settings/profile', loads: 1, noFrame: true, pageText: PROFILE, label: 'That page opens once the server answers' },
+];
 
 // The rows of a long list, newest first: `Row 1` is on top, and `Row 21` starts the second page.
 const ROWS = 45;
@@ -504,7 +575,7 @@ export const plans = {
         // Registering sends a verification link; the check marks the email verified instead.
         { sql: `update users set email_verified_at = now() where email = '${user.email}'` },
         // Until here android-upgrade ran the older app.
-        { only: 'android-upgrade', upgrade: true, at: '/dashboard', label: 'The new app, installed over the old one, opens still signed in' },
+        { only: 'android-upgrade', installOver: true, at: '/dashboard', label: 'The new app, installed over the old one, opens still signed in' },
         { only: 'android-upgrade', visit: '/__lairport/native', at: '/__lairport/native', pageText: 'upgrade_check: in this app.', label: 'The new app says it has the command the upgrade added' },
         { only: 'android-previous', visit: '/__lairport/native', at: '/__lairport/native', pageText: 'upgrade_check: not in this app.', label: 'An older app says it lacks a command added since' },
         { only: 'android-previous', at: '/__lairport/native', pageText: 'Haptics: played by the app.', label: 'An older app plays haptics for new pages' },
@@ -524,17 +595,21 @@ export const plans = {
         { phone: true, click: 'Log out' },
         { phone: true, visit: '/dashboard', expectPath: '/login', label: "Settings' Log out signs the app out" },
         { phone: true, visit: '/login' },
-        { phone: true, fill: { email: user.email, password: user.password } },
-        // After a deploy, an open page can ask for a script that is gone. This is the first step that
-        // opens Appearance, whose script the WebView keeps once it has it. A deployed
-        // server can have an older kit, and so can an upgraded app.
+        // A phone can close the app at any moment, also before the login is saved.
+        { phone: true, fill: { email: user.email, password: user.password }, relaunch: true, at: '/dashboard', label: 'The app stays signed in when it closes right after the login' },
+        { phone: true, installOver: true, at: '/dashboard', label: 'The app stays signed in when an update is installed over it' },
+        // After a deploy, an open page can ask for a script that is gone. The app then loads the page in
+        // full, for the new scripts. Here the script stays gone, so the kit's error screen shows. This
+        // is the first step that opens Appearance, whose script the WebView keeps once it has it. A
+        // deployed server can have an older kit, and so can an upgraded app.
         { local: true, needs: ERROR_SCREEN, visit: '/settings/profile' },
         { local: true, needs: ERROR_SCREEN, fault: { path: /^\/build\/assets\/Appearance-.*\.js$/, status: 404 } },
-        { local: true, needs: ERROR_SCREEN, click: 'Appearance', at: '/settings/profile', loads: 1, pageText: 'Update your name and email address', label: 'A page whose script is gone loads the app again' },
-        { local: true, needs: ERROR_SCREEN, click: 'Appearance', at: '/settings/profile', loads: 0, pageText: 'Something went wrong', label: 'The second time, the app shows its error screen' },
-        { local: true, needs: ERROR_SCREEN, phone: true, nativeTap: 'Settings', at: '/settings/profile', loads: 1, pageText: 'Update your name and email address', label: 'The tab of the page before it opens that page again' },
-        { local: true, needs: ERROR_SCREEN, only: 'desktop', click: 'Try again', at: '/settings/profile', loads: 1, pageText: 'Update your name and email address', label: 'Try again opens the page before it again' },
+        { local: true, needs: ERROR_SCREEN, click: 'Appearance', at: '/settings/appearance', loads: 1, pageText: 'Something went wrong', label: 'A page whose script is gone is loaded in full, and shows the error screen' },
+        { local: true, needs: ERROR_SCREEN, phone: true, nativeTap: 'Settings', at: '/settings/profile', loads: 1, pageText: PROFILE, label: 'The Settings tab opens its own page from the error screen' },
+        { local: true, needs: ERROR_SCREEN, only: 'desktop', click: 'Try again', at: '/settings/appearance', loads: 1, pageText: 'Something went wrong', label: 'Try again loads that page again' },
         { local: true, faultClear: true },
+        { local: true, needs: ERROR_SCREEN, only: 'desktop', click: 'Try again', at: '/settings/appearance', loads: 1, pageText: APPEARANCE, label: 'Try again opens the page once its script is back' },
+        ...serverFails.map((step) => ({ local: true, needs: ERROR_SCREEN, ...step })),
         { dark: true },
         { visit: '/dashboard', screen: 'dashboard-dark', label: 'Dashboard in dark mode', expect: '^/dashboard$' },
         { visit: '/settings/appearance', screen: 'appearance-dark', label: 'Appearance settings in dark mode', expect: '^/settings/appearance$', tolerance: 0.015 },
@@ -580,7 +655,7 @@ export const plans = {
 
     native,
 
-    chrome: [...shell.map((step) => ({ phone: true, ...step })), ...serverAway],
+    chrome: [...shell.map((step) => ({ phone: true, ...step })), ...brokenPage, ...serverAway],
 
     // An open source app we did not write, as `lairport init` leaves it: tests/starter-kits/seed gives it
     // the seeder's user and a household, and the plan signs in and adds a shopping list item.

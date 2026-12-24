@@ -27,7 +27,9 @@ function native(request, path) {
 function pageFor(path, query, user) {
     if (path === '/') return '/home';
     if (path === '/home') return ['Home'];
+    if (path === '/home/broken') return ['Broken'];
     if (path === '/home/buttons') return ['Buttons'];
+    if (path === '/home/choices') return ['Choices'];
     if (path === '/home/draft') return ['Draft'];
     if (path === '/home/unsaved') return ['Unsaved'];
     if (path === '/notes') return ['Notes', { count: 40 }];

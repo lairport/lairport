@@ -18,6 +18,7 @@ lairport="${LAIRPORT:-$repo/target/debug/lairport}"
 rm -rf "$dir"
 mkdir -p "$dir/src"
 cp -R "$here/page" "$here/server.mjs" "$dir"
+cp "$repo/crates/cli/templates/starter-kits/hybrid/resources/js/components/error-boundary.tsx" "$dir/page/"
 cd "$dir"
 cat > Cargo.toml <<'TOML'
 [package]
@@ -38,7 +39,7 @@ cat > package.json <<'JSON'
     "type": "module",
     "scripts": {
         "dev:server": "node server.mjs",
-        "build": "esbuild page/app.jsx --bundle --minify --jsx=automatic --define:process.env.NODE_ENV='\"production\"' --outfile=public/app.js --log-level=warning"
+        "build": "esbuild page/app.jsx --bundle --minify --jsx=automatic --alias:@/components/ui/button=./page/button.jsx --define:process.env.NODE_ENV='\"production\"' --outfile=public/app.js --log-level=warning"
     },
     "dependencies": {
         "@inertiajs/react": "^3.11.0",
