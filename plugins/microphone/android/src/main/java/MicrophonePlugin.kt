@@ -9,6 +9,7 @@ import android.media.MediaRecorder
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import androidx.appcompat.app.AppCompatActivity
 import app.tauri.Logger
 import app.tauri.PermissionState
 import app.tauri.annotation.Command
@@ -187,18 +188,18 @@ class MicrophonePlugin(private val activity: Activity) : Plugin(activity) {
      * gives the answer before the app's screen resumes. A screen that Android makes again resumes
      * for a moment behind an open prompt, so this waits, and `onPause` stops it.
      */
-    override fun onResume() {
+    override fun onResume(activity: AppCompatActivity) {
         if (asking.isNotEmpty()) main.postDelayed(answerLost, 500)
     }
 
-    override fun onPause() = main.removeCallbacks(answerLost)
+    override fun onPause(activity: AppCompatActivity) = main.removeCallbacks(answerLost)
 
     /** Android silences the microphone of an app that isn't on screen, so the recording pauses there too. */
-    override fun onStop() {
+    override fun onStop(activity: AppCompatActivity) {
         main.post { interrupt() }
     }
 
-    override fun onDestroy() {
+    override fun onDestroy(activity: AppCompatActivity) {
         // The page that asked is gone with the screen.
         if (activity.isFinishing) asking.clear()
         recorder?.let { end(it) }

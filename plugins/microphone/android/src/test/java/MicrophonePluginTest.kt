@@ -6,9 +6,11 @@ import androidx.appcompat.app.AppCompatActivity
 import app.tauri.plugin.Invoke
 import app.tauri.plugin.PluginManager
 import com.fasterxml.jackson.databind.ObjectMapper
+import java.io.File
 import java.util.concurrent.TimeUnit
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -46,6 +48,21 @@ class MicrophonePluginTest {
         val invoke = Invoke(1, "start", 0, 1, { _, data -> answers += data }, "{}", ObjectMapper())
         plugin.start(invoke)
         shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    private fun stop() {
+        plugin.stop(Invoke(2, "stop", 0, 1, { _, data -> answers += data }, "{}", ObjectMapper()))
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    /** Starts a recording with the microphone already allowed. */
+    private fun record() {
+        shadowOf(activity.application).grantPermissions(Manifest.permission.RECORD_AUDIO)
+        val folder = ObjectMapper().writeValueAsString(mapOf("folder" to File(activity.cacheDir, "recordings").path))
+        plugin.start(Invoke(1, "start", 0, 1, { _, data -> answers += data }, folder, ObjectMapper()))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(1, answers.size)
+        assertFalse(answers[0], "code" in answers[0])
     }
 
     /** Another plugin asks while this one's prompt is open, so Tauri gives it the answer. */
@@ -94,5 +111,46 @@ class MicrophonePluginTest {
         after(1000)
 
         assertEquals(emptyList<String>(), answers)
+    }
+
+    @Test
+    fun `forgets a call when its screen closes for good`() {
+        ask()
+        activity.finish()
+        PluginManager.onDestroy(activity)
+
+        PluginManager.onResume(activity)
+        after(600)
+        assertEquals(emptyList<String>(), answers)
+    }
+
+    @Test
+    fun `still answers a call after Android makes the screen again`() {
+        ask()
+        PluginManager.onDestroy(activity)
+
+        PluginManager.onResume(activity)
+        after(600)
+        assertEquals(1, answers.size)
+        assertTrue(answers[0], "permissionDenied" in answers[0])
+    }
+
+    @Test
+    fun `ends the recording when the screen closes for good`() {
+        record()
+        activity.finish()
+        PluginManager.onDestroy(activity)
+
+        stop()
+        assertTrue(answers[1], "notRecording" in answers[1])
+    }
+
+    @Test
+    fun `ends the recording when Android makes the screen again`() {
+        record()
+        PluginManager.onDestroy(activity)
+
+        stop()
+        assertTrue(answers[1], "notRecording" in answers[1])
     }
 }

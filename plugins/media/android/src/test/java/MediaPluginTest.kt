@@ -1,12 +1,12 @@
 package app.lairport.media
 
-import android.app.Activity
 import android.content.ComponentName
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.Bundle
 import android.os.Looper
 import android.os.Process
+import androidx.appcompat.app.AppCompatActivity
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import app.tauri.plugin.Channel
@@ -33,11 +33,15 @@ import org.robolectric.annotation.Config
 class MediaPluginTest {
     private val app = RuntimeEnvironment.getApplication()
     private val service = Robolectric.buildService(MediaPlaybackService::class.java).create()
-    private val plugin = MediaPlugin(Robolectric.buildActivity(Activity::class.java).create().get())
+    private val controller = Robolectric.buildActivity(AppCompatActivity::class.java)
+    private val activity = controller.get()
+    private val plugin = MediaPlugin(activity)
     private lateinit var session: MediaSession
 
     @Before
     fun offerTheService() {
+        activity.setTheme(androidx.appcompat.R.style.Theme_AppCompat)
+        controller.create()
         val name = ComponentName(app, MediaPlaybackService::class.java)
         val intent = Intent(MediaSessionService.SERVICE_INTERFACE)
         shadowOf(app.packageManager).addServiceIfNotPresent(name)
@@ -51,7 +55,7 @@ class MediaPluginTest {
 
     @After
     fun stop() {
-        plugin.onDestroy()
+        plugin.onDestroy(activity)
         MediaPlaybackService.current = null
         service.destroy()
     }
@@ -68,6 +72,17 @@ class MediaPluginTest {
     @Test
     fun `listening starts no player when nothing has played`() {
         listen()
+
+        assertEquals(0, connected())
+    }
+
+    @Test
+    fun `lets go of the player when the screen closes`() {
+        MediaPlaybackService.current = "1" to "https://acme.com/1.mp3"
+        listen()
+
+        plugin.onDestroy(activity)
+        shadowOf(Looper.getMainLooper()).idle()
 
         assertEquals(0, connected())
     }

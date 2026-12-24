@@ -5,7 +5,7 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
-android {
+configure<com.android.build.api.dsl.LibraryExtension> {
     namespace = "app.lairport.microphone"
     compileSdk = 36
 
@@ -30,7 +30,7 @@ kotlin {
 
 dependencies {
     implementation(project(":tauri-android"))
-    testImplementation("androidx.appcompat:appcompat:1.6.0")
+    implementation("androidx.appcompat:appcompat:1.6.0")
     testImplementation("com.fasterxml.jackson.core:jackson-databind:2.15.3")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.18.1")

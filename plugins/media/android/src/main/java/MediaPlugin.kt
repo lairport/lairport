@@ -5,6 +5,7 @@ import android.content.ComponentName
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import androidx.appcompat.app.AppCompatActivity
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -188,7 +189,7 @@ class MediaPlugin(private val activity: Activity) : Plugin(activity) {
     }
 
     /** The page went away with the app, but the audio plays on in the service. */
-    override fun onDestroy() {
+    override fun onDestroy(activity: AppCompatActivity) {
         main.removeCallbacks(ticks)
         connecting?.let { MediaController.releaseFuture(it) }
         connecting = null

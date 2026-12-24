@@ -5,7 +5,7 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
-android {
+configure<com.android.build.api.dsl.LibraryExtension> {
     namespace = "app.lairport.review"
     compileSdk = 36
 
