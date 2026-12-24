@@ -1164,7 +1164,7 @@
             "platforms": ["android", "ios", "macos"]
         },
         "plugin:shell|execute": {
-            "platforms": ["android", "ios", "macos"],
+            "platforms": ["macos"],
             "arguments": {
                 "args": "array",
                 "args[]": "string",

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { argumentProblems, describeArguments, methodsOf, PLATFORMS, runIn, samples, type Outcome, type Platform, type Release } from './compat/app';
+import { argumentProblems, describeArguments, methodsOf, PLATFORMS, runIn, samples, UNFINISHED, type Outcome, type Platform, type Release } from './compat/app';
 import { native } from '../src/index';
 
 type Page = typeof import('../src/index');
@@ -60,8 +60,11 @@ async function load(): Promise<unknown> {
     return import('../src/index');
 }
 
-/** What is wrong with how one call of `method` went in an app of `release`. */
-function problemsOf(release: Release, method: string, { accepted, refused, value, error }: Outcome): string[] {
+/**
+ * What is wrong with how one call of `method` went in an app of `release`. `worked` says that the
+ * same call worked with the release's own page.
+ */
+function problemsOf(release: Release, method: string, { accepted, refused, value, error }: Outcome, worked = false): string[] {
     const problems = accepted.flatMap(({ command, args }) => {
         const recorded = release.commands[command].arguments;
         const more = alsoTakes[release.version]?.[command];
@@ -75,9 +78,10 @@ function problemsOf(release: Release, method: string, { accepted, refused, value
 
     if (error) {
         const sent = accepted.length + refused.length > 0;
-        const expected = error.name === 'UnsupportedError' && !(lacking && method in fallbacks);
+        // With nothing sent, the page may also say that the call needs a phone or an earlier call.
+        const expected = error.name === 'UnsupportedError' ? !(lacking && method in fallbacks) : !sent && !isMistake(error);
 
-        return sent && !expected ? [...problems, `ends in ${error}`] : problems;
+        return expected && !worked ? problems : [...problems, `ends in ${error}`];
     }
 
     if (lacking && !(method in fallbacks)) {
@@ -89,6 +93,11 @@ function problemsOf(release: Release, method: string, { accepted, refused, value
     }
 
     return problems;
+}
+
+/** Whether the page broke, or never finished, instead of saying what is wrong. */
+function isMistake(error: unknown): boolean {
+    return !(error instanceof Error) || error instanceof TypeError || error instanceof ReferenceError || error.message === UNFINISHED;
 }
 
 it('has a call of every method', () => {
@@ -103,10 +112,12 @@ describe.each(releases)("today's page in an app from $version", (release) => {
             const accepted = new Set<string>();
             const problems: string[] = [];
 
-            for (const sample of samples[method]) {
+            for (const [index, sample] of samples[method].entries()) {
                 const outcome = await runIn(release, platform, load, sample);
                 outcome.accepted.forEach(({ command }) => accepted.add(command));
-                problems.push(...problemsOf(release, method, outcome));
+                // The first call has no options, which a later page may add.
+                const worked = index === 0 && release.methods[method]?.[platform] !== undefined;
+                problems.push(...problemsOf(release, method, outcome, worked));
             }
 
             expect(problems).toEqual([]);
@@ -166,6 +177,40 @@ describe.each(['android', 'ios'] as Platform[])("today's page in an app from 0.1
 
         expect(error).toBeUndefined();
         expect(accepted).toMatchObject([{ command: 'plugin:browser|open', args: { url: 'https://acme.com/terms' } }]);
+    });
+});
+
+describe('what counts as a problem', () => {
+    const release = releases.find(({ version }) => version.startsWith('0.13.'))!;
+    const unsupported = Object.assign(new Error('Too old.'), { name: 'UnsupportedError' });
+    const sent = [{ command: 'plugin:device|model', args: {} }];
+
+    it('is a call that worked with the own page of the release, and now ends in an error', () => {
+        const outcome = { accepted: sent, refused: ['plugin:device|new'], error: unsupported };
+
+        expect(problemsOf(release, 'device.model', outcome, true)).toEqual(['ends in UnsupportedError: Too old.']);
+        expect(problemsOf(release, 'device.model', outcome)).toEqual([]);
+    });
+
+    it('is a page that breaks or hangs before it sends anything', () => {
+        const ending = (error: Error) => problemsOf(release, 'offline.as', { accepted: [], refused: [], error });
+
+        expect(ending(new TypeError('x is undefined'))).toEqual(['ends in TypeError: x is undefined']);
+        expect(ending(new Error(UNFINISHED))).toEqual([`ends in Error: ${UNFINISHED}`]);
+        expect(ending(new Error('native.db needs the phone app.'))).toEqual([]);
+    });
+});
+
+describe.each(releases)('the record of $version', ({ plugins, commands }) => {
+    it('has the commands of a plugin only where the app has the plugin', () => {
+        const wrong = Object.entries(commands).filter(([command, { platforms }]) => {
+            const name = command.replace(/^plugin:/, '').split('|')[0];
+            const having = plugins[name] ?? plugins[name.replace(/^lairport-/, '')];
+
+            return having && platforms.some((platform) => !having.includes(platform));
+        });
+
+        expect(wrong.map(([command]) => command)).toEqual([]);
     });
 });
 

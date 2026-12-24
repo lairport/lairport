@@ -120,8 +120,9 @@ function appOf(read) {
 
     const registry = read('crates/config/src/plugins.rs').split('pub const PLUGINS: &[Plugin] = &[')[1].split('\n];')[0];
 
-    for (const plugin of registry.split(/\b(?=(?:plugin|alpha|free|paid)\(\s*")/).slice(1)) {
-        const [, key, crate] = plugin.match(/\(\s*"([^"]+)",\s*"([^"]+)"/);
+    // One entry of the list each, with the fields that come before its `..alpha(`.
+    for (const plugin of registry.replace(/^\s*\/\/.*$/gm, '').split(/^ {4}(?=\w+(?: \{|\())/m).slice(1)) {
+        const [, key, crate] = plugin.match(/\b(?:plugin|alpha|free|paid)\(\s*"([^"]+)",\s*"([^"]+)"/);
         const platforms = platformsOf(plugin);
         plugins[key] = PLATFORMS.filter((platform) => plugins[key]?.includes(platform) || platforms.includes(platform));
 
@@ -195,8 +196,9 @@ async function main(tag) {
     if (!tag && existsSync(file)) {
         const recorded = JSON.parse(readFileSync(file, 'utf8')).version;
 
-        // The file stands for apps that people have, so a later page must not change it.
-        if (isReleased(recorded)) {
+        // The file stands for apps that people have, so a later page must not change it. A release
+        // candidate has a tag too, but its minor is still to come.
+        if (!recorded.includes('-') && isReleased(recorded)) {
             throw new Error(
                 `${recorded} is released, so its record stays as it is. Set the next minor version in package.json, or record the release again with \`npm run compat:record -- v${recorded}\`.`,
             );

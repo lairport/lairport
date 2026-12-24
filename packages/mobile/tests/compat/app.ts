@@ -41,6 +41,9 @@ interface Sample {
     without?: string;
 }
 
+/** The error of a call that never ended. */
+export const UNFINISHED = 'The method did not finish.';
+
 /** What a call sent, and how it ended. */
 export interface Outcome {
     accepted: { command: string; args: Args }[];
@@ -632,7 +635,7 @@ export async function runIn(
         outcome.refused.length = 0;
 
         try {
-            const tooLong = new Promise((_, reject) => timers.push(later(() => reject(new Error('The method did not finish.')), 3000)));
+            const tooLong = new Promise((_, reject) => timers.push(later(() => reject(new Error(UNFINISHED)), 3000)));
             outcome.value = await Promise.race([run(page), tooLong]);
         } catch (error) {
             outcome.error = error as Error;
