@@ -13,5 +13,3 @@ export type Auth = {
     /** The signed-in user, or null for a guest. */
     user: User | null;
 };
-
-

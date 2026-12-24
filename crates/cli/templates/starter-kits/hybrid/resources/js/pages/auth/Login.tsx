@@ -19,12 +19,7 @@ export default function Login({ status }: Props) {
         <>
             <Head title="Log in" />
 
-
-            <Form
-                action="/login" method="post"
-                resetOnSuccess={['password']}
-                className="flex flex-col gap-6"
-            >
+            <Form action="/login" method="post" resetOnSuccess={['password']} className="flex flex-col gap-6">
                 {({ processing, errors }) => (
                     <>
                         <div className="grid gap-6">
@@ -62,12 +57,7 @@ export default function Login({ status }: Props) {
                             </div>
 
                             <div className="flex items-center space-x-3">
-                                <Checkbox
-                                    id="remember"
-                                    name="remember"
-                                    tabIndex={3}
-                                    defaultChecked={app}
-                                />
+                                <Checkbox id="remember" name="remember" tabIndex={3} defaultChecked={app} />
                                 <Label htmlFor="remember">Remember me</Label>
                             </div>
 
@@ -93,11 +83,7 @@ export default function Login({ status }: Props) {
                 )}
             </Form>
 
-            {status && (
-                <div className="mb-4 text-center text-sm font-medium text-green-600">
-                    {status}
-                </div>
-            )}
+            {status && <div className="mb-4 text-center text-sm font-medium text-green-600">{status}</div>}
         </>
     );
 }

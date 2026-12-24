@@ -7,10 +7,7 @@ import { AppSidebarHeader } from '@/components/app-sidebar-header';
 import { usePhoneApp } from '@/hooks/use-phone-app';
 import type { AppLayoutProps } from '@/types';
 
-export default function AppSidebarLayout({
-    children,
-    breadcrumbs = [],
-}: AppLayoutProps) {
+export default function AppSidebarLayout({ children, breadcrumbs = [] }: AppLayoutProps) {
     const phone = usePhoneApp();
     const chrome = useNativeChrome();
 

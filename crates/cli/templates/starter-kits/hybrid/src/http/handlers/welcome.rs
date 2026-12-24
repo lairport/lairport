@@ -1,6 +1,6 @@
+use lairport::NativeRequest;
 use laravel::inertia::{self, props};
 use laravel::prelude::*;
-use lairport::NativeRequest;
 
 use crate::http::handlers::auth::sessions;
 

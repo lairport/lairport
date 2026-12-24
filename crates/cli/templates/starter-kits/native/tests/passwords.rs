@@ -5,7 +5,7 @@ use laravel::testing::prelude::*;
 #[laravel::test]
 async fn each_new_password_changes_when_the_user_was_updated(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
-    let mut last = user.updated_at.clone();
+    let mut last = user.updated_at;
 
     for (current, password) in [
         ("password", "first-new-password"),
@@ -23,7 +23,7 @@ async fn each_new_password_changes_when_the_user_was_updated(app: Application) -
             .assert_redirect_to("/settings/password");
         let user = User::find(user.id).await?.expect("still there");
         assert_ne!(user.updated_at, last);
-        last = user.updated_at.clone();
+        last = user.updated_at;
 
         app.get("/settings/password")
             .acting_as(&user)

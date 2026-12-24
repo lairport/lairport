@@ -7,7 +7,9 @@ import { cn } from '@/lib/utils';
 // finger, so its content takes no `fixed bottom-0` or transitions: the drawer places it itself.
 // Put long content in DrawerBody, which scrolls.
 
-const Drawer = (props: Omit<React.ComponentProps<typeof DrawerPrimitive.Drawer>, 'side'>) => <DrawerPrimitive.Drawer side="bottom" {...props} />;
+const Drawer = (props: Omit<React.ComponentProps<typeof DrawerPrimitive.Drawer>, 'side'>) => (
+    <DrawerPrimitive.Drawer side="bottom" {...props} />
+);
 
 const DrawerTrigger = DrawerPrimitive.DrawerTrigger;
 
@@ -33,7 +35,10 @@ function DrawerContent({
                 )}
                 {...props}
             >
-                <DrawerPrimitive.DrawerHandle aria-label="Resize" className="bg-muted mx-auto mt-3 h-1.5 w-12 shrink-0 rounded-full" />
+                <DrawerPrimitive.DrawerHandle
+                    aria-label="Resize"
+                    className="bg-muted mx-auto mt-3 h-1.5 w-12 shrink-0 rounded-full"
+                />
                 {children}
             </DrawerPrimitive.DrawerContent>
         </>
@@ -45,7 +50,13 @@ function DrawerHeader({ className, ...props }: React.ComponentProps<'div'>) {
 }
 
 function DrawerBody({ className, ...props }: React.ComponentProps<'div'>) {
-    return <div data-slot="drawer-body" className={cn('min-h-0 flex-1 overflow-y-auto overscroll-contain px-4', className)} {...props} />;
+    return (
+        <div
+            data-slot="drawer-body"
+            className={cn('min-h-0 flex-1 overflow-y-auto overscroll-contain px-4', className)}
+            {...props}
+        />
+    );
 }
 
 function DrawerFooter({ className, ...props }: React.ComponentProps<'div'>) {
@@ -70,4 +81,14 @@ function DrawerDescription({
     return <DrawerPrimitive.DrawerDescription className={cn('text-muted-foreground text-sm', className)} {...props} />;
 }
 
-export { Drawer, DrawerTrigger, DrawerClose, DrawerContent, DrawerHeader, DrawerBody, DrawerFooter, DrawerTitle, DrawerDescription };
+export {
+    Drawer,
+    DrawerTrigger,
+    DrawerClose,
+    DrawerContent,
+    DrawerHeader,
+    DrawerBody,
+    DrawerFooter,
+    DrawerTitle,
+    DrawerDescription,
+};

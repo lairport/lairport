@@ -20,14 +20,11 @@ export default function Profile() {
             <h1 className="sr-only">Profile settings</h1>
 
             <div className="space-y-6">
-                <Heading
-                    variant="small"
-                    title="Profile"
-                    description="Update your name and email address"
-                />
+                <Heading variant="small" title="Profile" description="Update your name and email address" />
 
                 <Form
-                    action="/settings/profile" method="patch"
+                    action="/settings/profile"
+                    method="patch"
                     options={{
                         preserveScroll: true,
                     }}
@@ -51,10 +48,7 @@ export default function Profile() {
                                     placeholder="Full name"
                                 />
 
-                                <InputError
-                                    className="mt-2"
-                                    message={errors.name}
-                                />
+                                <InputError className="mt-2" message={errors.name} />
                             </div>
 
                             <div className="grid gap-2">
@@ -71,35 +65,27 @@ export default function Profile() {
                                     placeholder="Email address"
                                 />
 
-                                <InputError
-                                    className="mt-2"
-                                    message={errors.email}
-                                />
+                                <InputError className="mt-2" message={errors.email} />
                             </div>
 
                             {user.email_verified_at === null && (
-                                    <div>
-                                        <p className="-mt-4 text-sm text-muted-foreground">
-                                            Your email address is unverified.{' '}
-                                            <Link
-                                                href="/verify-email"
-                                                method="post"
-                                                as="button"
-                                                className="text-foreground underline decoration-neutral-300 underline-offset-4 transition-colors duration-300 ease-out hover:decoration-current! dark:decoration-neutral-500"
-                                            >
-                                                Click here to re-send the
-                                                verification email.
-                                            </Link>
-                                        </p>
-                                    </div>
-                                )}
+                                <div>
+                                    <p className="-mt-4 text-sm text-muted-foreground">
+                                        Your email address is unverified.{' '}
+                                        <Link
+                                            href="/verify-email"
+                                            method="post"
+                                            as="button"
+                                            className="text-foreground underline decoration-neutral-300 underline-offset-4 transition-colors duration-300 ease-out hover:decoration-current! dark:decoration-neutral-500"
+                                        >
+                                            Click here to re-send the verification email.
+                                        </Link>
+                                    </p>
+                                </div>
+                            )}
 
                             <div className="flex items-center gap-4">
-                                <Button
-                                    type="submit"
-                                    disabled={processing}
-                                    data-test="update-profile-button"
-                                >
+                                <Button type="submit" disabled={processing} data-test="update-profile-button">
                                     Save
                                 </Button>
                             </div>

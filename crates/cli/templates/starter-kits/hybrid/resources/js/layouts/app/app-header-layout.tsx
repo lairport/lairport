@@ -6,10 +6,7 @@ import { AppShell } from '@/components/app-shell';
 import { usePhoneApp } from '@/hooks/use-phone-app';
 import type { AppLayoutProps } from '@/types';
 
-export default function AppHeaderLayout({
-    children,
-    breadcrumbs,
-}: AppLayoutProps) {
+export default function AppHeaderLayout({ children, breadcrumbs }: AppLayoutProps) {
     const phone = usePhoneApp();
     const chrome = useNativeChrome();
 

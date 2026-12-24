@@ -12,9 +12,7 @@ const dashboard: BreadcrumbItem = { title: 'Dashboard', href: '/dashboard' };
 export function AppMobileHeader({ breadcrumbs = [] }: { breadcrumbs?: BreadcrumbItem[] }) {
     const { isCurrentUrl } = useCurrentUrl();
     const current = breadcrumbs.at(-1);
-    const parent =
-        breadcrumbs.at(-2) ??
-        (isCurrentUrl(dashboard.href) ? undefined : dashboard);
+    const parent = breadcrumbs.at(-2) ?? (isCurrentUrl(dashboard.href) ? undefined : dashboard);
 
     return (
         <header className="sticky top-0 z-10 grid min-h-12 shrink-0 grid-cols-[1fr_auto_1fr] items-center border-b border-sidebar-border/50 bg-background/95 px-2 backdrop-blur">

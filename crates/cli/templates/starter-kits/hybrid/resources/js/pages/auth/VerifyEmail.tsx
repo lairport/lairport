@@ -24,11 +24,7 @@ export default function VerifyEmail({ status, email }: { status?: string; email:
         <>
             <Head title="Email verification" />
 
-            {status && (
-                <div className="mb-4 text-center text-sm font-medium text-green-600">
-                    {status}
-                </div>
-            )}
+            {status && <div className="mb-4 text-center text-sm font-medium text-green-600">{status}</div>}
 
             <p className="mb-6 text-center text-sm break-words text-muted-foreground">
                 We've sent a verification link to {email}.
@@ -42,21 +38,12 @@ export default function VerifyEmail({ status, email }: { status?: string; email:
             <Form action="/verify-email" method="post" className="space-y-6 text-center">
                 {({ processing }) => (
                     <>
-                        <Button
-                            type="submit"
-                            disabled={processing}
-                            variant="secondary"
-                        >
+                        <Button type="submit" disabled={processing} variant="secondary">
                             {processing && <Spinner />}
                             Resend verification email
                         </Button>
 
-                        <TextLink
-                            href="/logout"
-                            method="post"
-                            as="button"
-                            className="mx-auto block text-sm"
-                        >
+                        <TextLink href="/logout" method="post" as="button" className="mx-auto block text-sm">
                             Log out
                         </TextLink>
                     </>
@@ -68,6 +55,5 @@ export default function VerifyEmail({ status, email }: { status?: string; email:
 
 VerifyEmail.layout = {
     title: 'Email verification',
-    description:
-        'Please verify your email address by clicking on the link we just emailed to you.',
+    description: 'Please verify your email address by clicking on the link we just emailed to you.',
 };
