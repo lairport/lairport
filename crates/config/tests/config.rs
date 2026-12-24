@@ -1194,6 +1194,11 @@ fn the_phones_keep_the_last_good_rules_and_ask_again() {
     }
     assert!(ios_fetch.contains("rules = savedRules(server) ?? builtInRules"), "{ios_fetch}");
     assert!(android_fetch.contains("rules = savedRules(server) ?: builtInRules"), "{android_fetch}");
+    // An app that starts offline has asked already, and must ask again once the server is back.
+    let ios_offline = between(&ios, "    private func followOfflinePage(", "\n    }\n");
+    let android_offline = between(&android, "    private fun followOfflinePage(", "\n    }\n");
+    assert!(ios_offline.contains("rulesAsked = nil"), "{ios_offline}");
+    assert!(android_offline.contains("rulesAsked = null"), "{android_offline}");
 
     // Saved rules are for one server, version, and build.
     assert!(ios.contains(r#"return "\(server.absoluteString) \(version) \(build)""#));

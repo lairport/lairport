@@ -1137,9 +1137,9 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     // From the app's own server: its /.well-known/lairport/path-configuration.json, which
     // lairport-laravel serves from the deployed lairport.toml. Until it answers, the app uses the
     // rules it saved from that server, or the built-in ones. A server that can't be reached, or
-    // sends rules this app can't read, is asked again on a later page, at most every 30 seconds. A
-    // 404 means it has no rules, so the built-in ones apply. An app that picks its server on the
-    // phone starts over with each new server.
+    // sends rules this app can't read, is asked again on a later page, at most every 30 seconds, or
+    // on its first page after the offline page. A 404 means it has no rules, so the built-in ones
+    // apply. An app that picks its server on the phone starts over with each new server.
     // The request has the app's user agent, whose version tells the server which rules to leave out.
     private var rulesServer: URL?
     private var rulesAsking = false
@@ -1403,6 +1403,8 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     // The offline page stands in for the page it returns to, so the tabs, their stacks, and the
     // header stay as they were. Before a page of the server has shown, they are that page's.
     private func followOfflinePage(_ webview: WKWebView) {
+        // The server was away when it was asked for its rules, so its next page asks again.
+        rulesAsked = nil
         refresh.endRefreshing()
         tabTapped = false
         leaveSheet(webview)
@@ -3720,9 +3722,9 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
     // From the app's own server: its /.well-known/lairport/path-configuration.json, which
     // lairport-laravel serves from the deployed lairport.toml. Until it answers, the app uses the
     // rules it saved from that server, or the built-in ones. A server that can't be reached, or
-    // sends rules this app can't read, is asked again on a later page, at most every 30 seconds. A
-    // 404 means it has no rules, so the built-in ones apply. An app that picks its server on the
-    // phone starts over with each new server.
+    // sends rules this app can't read, is asked again on a later page, at most every 30 seconds, or
+    // on its first page after the offline page. A 404 means it has no rules, so the built-in ones
+    // apply. An app that picks its server on the phone starts over with each new server.
     // The request has the page's user agent, whose app version tells the server which rules to
     // leave out.
     private var rulesServer: String? = null
@@ -3991,6 +3993,8 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
     // The offline page stands in for the page it returns to, so the tabs, their stacks, and the
     // header stay as they were. Before a page of the server has shown, they are that page's.
     private fun followOfflinePage(webView: WebView, url: String) {
+        // The server was away when it was asked for its rules, so its next page asks again.
+        rulesAsked = null
         refresh?.isRefreshing = false
         tabTapped = false
         closeSheet()
