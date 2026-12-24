@@ -60,7 +60,7 @@ export default function SettingsLayout({ children }: PropsWithChildren) {
                             <Separator className="my-4" />
                             <Button
                                 variant="ghost"
-                                className="w-full justify-start text-start text-destructive"
+                                className="w-full justify-start text-start text-destructive-foreground"
                                 render={
                                     <Link
                                         href="/logout"
