@@ -321,7 +321,9 @@ import android.widget.FrameLayout
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Shapes
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -351,6 +353,16 @@ import screens.NativeNavigator
 import screens.NativeScreen
 import screens.colors
 import screens.screens as registry
+
+/// The screens' corners, as on the web pages of Lairport's starter kits. A screen can still wrap its
+/// own `MaterialTheme`.
+private val screenShapes = Shapes(
+    extraSmall = RoundedCornerShape(4.dp),
+    small = RoundedCornerShape(8.dp),
+    medium = RoundedCornerShape(10.dp),
+    large = RoundedCornerShape(12.dp),
+    extraLarge = RoundedCornerShape(16.dp),
+)
 
 /// Draws the screen apps/native/android/screens registers for each native page's Inertia
 /// component, with the page's props, over the WebView.
@@ -499,7 +511,7 @@ class LairportScreens(private val activity: Activity) : ScreenHost {
         }
         val shown = shown ?: return
         val navigator = navigator ?: return
-        MaterialTheme(colorScheme = if (shown.night) colors.dark else colors.light) {
+        MaterialTheme(colorScheme = if (shown.night) colors.dark else colors.light, shapes = screenShapes) {
             // UI tests find a control by its `testTag`, as they find a view by its ID.
             Surface(Modifier.fillMaxSize().semantics { testTagsAsResourceId = true }) {
                 val content = @Composable {

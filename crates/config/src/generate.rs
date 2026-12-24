@@ -2144,9 +2144,11 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
         back: { [weak self] in self?.back() },
         reload: { [weak self] only in
             guard let self = self else { return }
-            // On the offline page, a pull tries the server again, as Try again does.
+            // On the offline page, a pull asks the server first, as Try again does. Your own offline
+            // page has no hook for that, so there it opens the page.
             if let to = self.offlinePage() {
-                self.webview?.load(URLRequest(url: to))
+                let quoted = String(data: try! JSONSerialization.data(withJSONObject: [to.absoluteString]), encoding: .utf8)!
+                self.webview?.evaluateJavaScript("window.__lairportRetry ? window.__lairportRetry() : location.assign(\(quoted)[0])")
             } else {
                 let props = String(data: try! JSONSerialization.data(withJSONObject: only), encoding: .utf8)!
                 self.webview?.evaluateJavaScript("window.__lairportReload ? window.__lairportReload(\(props)) : location.reload()")
@@ -4389,11 +4391,12 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
         webView?.let { showSnackbar(it, text, Snackbar.LENGTH_LONG) }
     }
 
-    // On the offline page, a pull tries the server again, as Try again does.
+    // On the offline page, a pull asks the server first, as Try again does. Your own offline page has
+    // no hook for that, so there it opens the page.
     private fun reloadPage(only: List<String>) {
         val webView = webView ?: return
         val to = offlinePage(webView)
-        if (to != null) webView.loadUrl(to)
+        if (to != null) webView.evaluateJavascript("window.__lairportRetry ? window.__lairportRetry() : location.assign(${org.json.JSONObject.quote(to)})", null)
         else webView.evaluateJavascript("window.__lairportReload ? window.__lairportReload(${org.json.JSONArray(only)}) : location.reload()", null)
     }
 

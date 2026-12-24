@@ -27,10 +27,12 @@ const up = { cors: () => Promise.resolve({ status: 200 }), head: refused };
 function open({ reason, server = down, stored = {}, random = 0, now = 0 } = {}) {
     const element = () => Object.assign(new EventTarget(), { textContent: '' });
     const elements = { title: element(), message: element(), retry: element() };
-    const page = { elements, server, stored, left: [], checks: [], requests: [], now };
+    const page = { elements, server, stored, left: [], checks: [], requests: [], told: [], now };
     let timers = [];
     const search = `?to=${encodeURIComponent(to)}${reason ? `&reason=${reason}` : ''}`;
-    const window = new EventTarget();
+    const window = Object.assign(new EventTarget(), {
+        __TAURI_INTERNALS__: { invoke: async (command, args) => { page.told.push([command, { ...args }]); } },
+    });
     const context = createContext({
         window,
         document: { getElementById: (id) => elements[id], documentElement: {} },
@@ -74,6 +76,7 @@ function open({ reason, server = down, stored = {}, random = 0, now = 0 } = {}) 
         page.now = end;
     };
     page.tap = async () => { elements.retry.dispatchEvent(new Event('click')); await page.settle(); };
+    page.pull = async () => { window.__lairportRetry(); await page.settle(); };
     page.online = async () => { window.dispatchEvent(new Event('online')); await page.settle(); };
     page.document = context.document;
     return page;
@@ -168,6 +171,29 @@ test('Try again and a connection that comes back check at once', async () => {
     page.server = up;
     await page.tap();
     assert.deepEqual(page.left, [to]);
+});
+
+test('a pull on a saved screen leaves only once the server answers', async () => {
+    const failed = ['plugin:lairport|visit_failed', { status: 0 }];
+    const page = open();
+    await page.pull();
+    assert.deepEqual([page.checks, page.left, page.told], [[0], [], [failed]]);
+    await page.pass(2);
+    assert.deepEqual([page.checks, page.told], [[0, 2000], [failed]], 'the waits go on, and say nothing');
+    page.server = up;
+    await page.pull();
+    assert.deepEqual([page.left, page.told], [[to], [failed]]);
+});
+
+test('a pull during a check waits for its answer', async () => {
+    let answer;
+    const page = open({ server: { cors: () => new Promise((_, reject) => { answer = reject; }), head: refused } });
+    await page.pass(2);
+    await page.pull();
+    assert.deepEqual([page.checks, page.told], [[2000], []]);
+    answer(new TypeError('Failed to fetch'));
+    await page.settle();
+    assert.deepEqual([page.checks.length, page.told.length], [1, 1]);
 });
 
 test('a page that fails right after a return waits the longest', async () => {

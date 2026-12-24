@@ -6444,6 +6444,40 @@ fn back_shows_a_native_screen_where_the_user_left_it() {
     assert!(forget.contains("screens?.forgetStates()"), "{forget}");
 }
 
+/// A pull on a saved screen opened its page without asking the server first, so each pull that
+/// failed left one more page in Back's history. What the page does then runs in `tests/page`.
+#[test]
+fn a_pull_on_a_saved_screen_asks_the_server_first() {
+    let config = with_screens("com.acme.app");
+    let (android, ios) = (config.android_plugin(), config.ios_plugin());
+    let reload = between(&android, "    private fun reloadPage(", "\n    }\n");
+    assert!(
+        reload.contains(
+            "window.__lairportRetry ? window.__lairportRetry() : location.assign(${org.json.JSONObject.quote(to)})"
+        ),
+        "{reload}"
+    );
+    assert!(!reload.contains("loadUrl"), "{reload}");
+    let reload = between(&ios, "        reload: { [weak self] only in", "\n        },\n");
+    assert!(
+        reload.contains(r"window.__lairportRetry ? window.__lairportRetry() : location.assign(\(quoted)[0])"),
+        "{reload}"
+    );
+    assert!(!reload.contains("load(URLRequest"), "{reload}");
+}
+
+/// Material's corners are rounder than the web pages' and the app's own bars.
+#[test]
+fn compose_screens_have_the_corners_of_the_starter_kits() {
+    let host = with_screens("com.acme.app").android_screens();
+    assert!(host.contains("shapes = screenShapes) {"), "{host}");
+    let shapes = between(&host, "private val screenShapes = Shapes(\n", "\n)\n");
+    let corners = [("extraSmall", 4), ("small", 8), ("medium", 10), ("large", 12), ("extraLarge", 16)];
+    for (size, dp) in corners {
+        assert!(shapes.contains(&format!("    {size} = RoundedCornerShape({dp}.dp),")), "{size} in {shapes}");
+    }
+}
+
 #[test]
 fn a_native_screen_replaces_a_page_and_loads_more() {
     let config = with_screens("com.acme.app");

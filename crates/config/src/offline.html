@@ -48,7 +48,7 @@
     const longest = waits.length - 1;
     let step = 0;
     let answers = 0;
-    let checking = false;
+    let checking = null;
     let timer;
 
     const ask = async (url, options) => {
@@ -73,10 +73,8 @@
 
     // The app is up when its navigation rules answer 200. A proxy that answers for it, or a server
     // without `lairport-laravel`, doesn't let this page read them, so any answer counts then, and
-    // five in a row go back.
-    const check = async (waited = false) => {
-        if (checking) return;
-        checking = true;
+    // five in a row go back. Says whether it went back.
+    const look = async (waited) => {
         clearTimeout(timer);
         const waitedLongest = waited && step === longest;
         let up = false;
@@ -90,13 +88,20 @@
         // A proxy answers all through a deploy, so with `busy` only the longest waits count.
         if (!answered) answers = 0;
         else if (reason !== 'busy' || waitedLongest) answers += 1;
-        if (up || answers >= 5) {
+        const back = up || answers >= 5;
+        if (back) {
             await goBack();
         } else {
             if (waited) step = Math.min(step + 1, longest);
             wait();
         }
-        checking = false;
+        checking = null;
+        return back;
+    };
+    // One at a time: a second one gets the answer of the first.
+    const check = (waited = false) => {
+        checking = checking || look(waited);
+        return checking;
     };
     const wait = () => {
         timer = setTimeout(() => check(true), waits[step] * (1 + Math.random() * 0.3));
@@ -110,6 +115,11 @@
         } catch {}
         wait();
         button.addEventListener('click', () => check());
+        // A pull on a saved native screen. It leaves only once the server answers, so a failed try
+        // stays out of Back's history. Without an answer, the app ends the spinner and says so.
+        window.__lairportRetry = async () => {
+            if (!(await check())) await window.__TAURI_INTERNALS__.invoke('plugin:lairport|visit_failed', { status: 0 });
+        };
         // A connection coming back doesn't mean the server answers, as on a network with no data,
         // so it checks rather than leaving, and starts again from the short waits.
         addEventListener('online', () => {
