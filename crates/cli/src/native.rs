@@ -3,14 +3,61 @@
 //! `lairport.toml`. They are generated and gitignored, so a fresh clone builds the same way. The
 //! desktop app has no generated project; it needs only the icon sizes.
 
+use std::path::Path;
+
 use lairport_config::Config;
 use miette::{Report, Result, miette};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest as _, Sha256};
 
 use crate::artifact::BUILDS_DIR;
 use crate::commands::sync;
 use crate::process::Process;
-use crate::project::Project;
+use crate::project::{Project, cannot_remove, cannot_write};
 use crate::{Platform, tauri, ui};
+
+/// Where an Xcode project goes that is made again. It may hold work of the developer's own.
+const REPLACED_DIR: &str = "target/lairport/replaced";
+
+/// The [`Stamp`] in a generated native project.
+const STAMP: &str = ".lairport-project.json";
+
+/// What a generated native project was made with. Tauri writes these values only when it makes the
+/// project, so another value makes it again.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct Stamp {
+    /// The version of the Tauri CLI, such as `2.13.0`.
+    tauri: String,
+    app_id: String,
+    /// `ios.minimum_version`. `sync` writes Android's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    minimum: Option<String>,
+    /// The SHA-256 of `project.yml` when `xcodegen` last read it for Lairport.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    project: Option<String>,
+}
+
+impl Stamp {
+    fn new(config: &Config, platform: Platform, tauri: Option<String>) -> Self {
+        Self {
+            tauri: tauri.unwrap_or_default(),
+            app_id: config.app.id.clone(),
+            minimum: (platform == Platform::Ios).then(|| config.ios.minimum_version.clone()),
+            project: None,
+        }
+    }
+
+    /// The stamp in `dir`; `None` when it has none, or a damaged one.
+    fn read(dir: &Path) -> Option<Self> {
+        serde_json::from_slice(&std::fs::read(dir.join(STAMP)).ok()?).ok()
+    }
+
+    fn write(&self, dir: &Path) -> Result<()> {
+        let path = dir.join(STAMP);
+        let json = serde_json::to_string(self).expect("a stamp is plain JSON");
+        std::fs::write(&path, json + "\n").map_err(cannot_write(&path))
+    }
+}
 
 /// The generated native project, relative to `apps/native`. The desktop app has none.
 pub fn gen_dir(platform: Platform) -> Option<&'static str> {
@@ -47,30 +94,82 @@ pub fn made_for_another_app(project: &Project, config: &Config) -> bool {
             .any(|path| path.file_name().is_some_and(|name| name == "MainActivity.kt"))
 }
 
-/// Why the generated native project must be made again, if it must.
-fn outdated(project: &Project, config: &Config, platform: Platform) -> Option<&'static str> {
+/// Why the generated native project must be made again, if it must. `tauri` is the version of the
+/// project's Tauri CLI, or `None` when it can't tell.
+fn outdated(project: &Project, config: &Config, platform: Platform, tauri: Option<&str>) -> Option<&'static str> {
+    let dir = project.native_dir().join(gen_dir(platform)?);
+    if !dir.exists() {
+        return None;
+    }
     if calls_other_tauri(project, platform) {
         return Some("calls another Tauri CLI than this project uses");
     }
     // `app.id` changed since it was made: its MainActivity.kt sits under the old ID, so the patch
     // that keeps pages clear of the system bars would be skipped (catalog SET-08).
-    if platform == Platform::Android
-        && project.native_dir().join("gen/android").exists()
-        && !project.native_dir().join(config.android_activity_path()).exists()
-    {
+    if platform == Platform::Android && !project.native_dir().join(config.android_activity_path()).exists() {
         return Some("was made for another app.id");
+    }
+    let Some(stamp) = Stamp::read(&dir) else {
+        return Some("does not say which Tauri CLI version made it");
+    };
+    if stamp.app_id != config.app.id {
+        return Some("was made for another app.id");
+    }
+    if tauri.is_some_and(|version| version != stamp.tauri) {
+        return Some("was made by another Tauri CLI version");
+    }
+    if platform == Platform::Ios && stamp.minimum.as_ref() != Some(&config.ios.minimum_version) {
+        return Some("was made for another ios.minimum_version");
     }
     None
 }
 
-/// The commands `prepare` runs, in order.
-fn commands(project: &Project, config: &Config, platform: Platform) -> Vec<Process> {
-    let mut commands = Vec::new();
-    if let Some(dir) = gen_dir(platform)
-        && (!project.native_dir().join(dir).exists() || outdated(project, config, platform).is_some())
-    {
-        commands.push(tauri::process(project, "init", &[platform.tauri(), "init", "--ci"]));
+/// The version of the project's Tauri CLI, such as `2.13.0`.
+fn tauri_version(project: &Project) -> Option<String> {
+    match tauri::probe(project) {
+        tauri::Probe::Version(text) => text.split_whitespace().last().map(str::to_owned),
+        tauri::Probe::Missing | tauri::Probe::Failed(_) => None,
     }
+}
+
+/// Takes the generated project away, so the next `dev` or `build` makes it again. An Xcode project
+/// moves to [`REPLACED_DIR`] without its build output, and its new folder is returned: before
+/// `[ios.entitlements]`, a change by hand was the only way to add some settings.
+pub fn remove(project: &Project, platform: Platform) -> Result<Option<String>> {
+    let Some(dir) = gen_dir(platform).map(|dir| project.native_dir().join(dir)) else { return Ok(None) };
+    if platform != Platform::Ios {
+        std::fs::remove_dir_all(&dir).map_err(cannot_remove(&dir))?;
+        return Ok(None);
+    }
+    for output in ["build", "Externals"].map(|name| dir.join(name)).iter().filter(|output| output.exists()) {
+        std::fs::remove_dir_all(output).map_err(cannot_remove(output))?;
+    }
+    // An earlier one stays: it may be the one with the developer's changes.
+    let kept = std::iter::once(format!("{REPLACED_DIR}/apple"))
+        .chain((2..).map(|number| format!("{REPLACED_DIR}/apple-{number}")))
+        .find(|kept| !project.path(kept).exists())
+        .expect("one of the names is free");
+    let parent = project.path(REPLACED_DIR);
+    std::fs::create_dir_all(&parent).map_err(cannot_write(&parent))?;
+    std::fs::rename(&dir, project.path(&kept)).map_err(|error| {
+        miette!(
+            code = "native::cannot_move",
+            help = "move it out of the project yourself, or delete it if you changed nothing in it, then try again",
+            "cannot move {} to {kept}: {error}",
+            ui::relative(&dir, &project.root)
+        )
+    })?;
+    Ok(Some(kept))
+}
+
+/// The command that makes the native project.
+fn init(project: &Project, platform: Platform) -> Process {
+    tauri::process(project, "init", &[platform.tauri(), "init", "--ci"])
+}
+
+/// The commands that write every icon size.
+fn icons(project: &Project, config: &Config, platform: Platform) -> Vec<Process> {
+    let mut commands = Vec::new();
     let icon = project.path(&config.icon.source);
     if icon.exists() {
         let icon = icon.display().to_string();
@@ -91,28 +190,34 @@ fn commands(project: &Project, config: &Config, platform: Platform) -> Vec<Proce
     commands
 }
 
-/// Checks the toolchain `platform` needs, runs [`commands`], and syncs again so the new native
-/// project gets `lairport.toml`'s permissions and `icons/icon.png` stays the 1024px source.
-/// Returns [`sync::Plan::unpatched`] for Android.
+/// Checks the toolchain `platform` needs, makes the native project if it is missing or
+/// [`outdated`], and syncs again so it gets `lairport.toml`'s permissions and `icons/icon.png`
+/// stays the 1024px source. Returns [`sync::Plan::unpatched`] for Android.
 pub fn prepare(project: &Project, config: &Config, platform: Platform) -> Result<Vec<String>> {
     check_toolchain(project, platform)?;
-    if let Some(reason) = outdated(project, config, platform)
-        && let Some(dir) = gen_dir(platform)
-    {
+    if let Some(dir) = gen_dir(platform) {
         let dir = project.native_dir().join(dir);
-        let kept = match project.path(BUILDS_DIR).exists() {
-            true => format!(" Your finished builds stay in {BUILDS_DIR}."),
-            false => String::new(),
-        };
-        ui::step(format!(
-            "{} {reason}. Recreating it; it is generated from {}.{kept}",
-            ui::relative(&dir, &project.root),
-            project.config_file()
-        ));
-        std::fs::remove_dir_all(&dir)
-            .map_err(|error| miette!(code = "native::cannot_remove", "cannot remove {}: {error}", dir.display()))?;
+        let tauri = tauri_version(project);
+        if let Some(reason) = outdated(project, config, platform, tauri.as_deref()) {
+            let builds = match project.path(BUILDS_DIR).exists() {
+                true => format!(" Your finished builds stay in {BUILDS_DIR}."),
+                false => String::new(),
+            };
+            let kept = remove(project, platform)?
+                .map(|kept| format!(" The old one is in {kept}, with any changes you made."))
+                .unwrap_or_default();
+            ui::step(format!(
+                "{} {reason}. Recreating it; it is generated from {}.{builds}{kept}",
+                ui::relative(&dir, &project.root),
+                project.config_file()
+            ));
+        }
+        if !dir.exists() {
+            init(project, platform).run(project)?;
+            Stamp::new(config, platform, tauri).write(&dir)?;
+        }
     }
-    for command in commands(project, config, platform) {
+    for command in icons(project, config, platform) {
         command.run(project)?;
     }
     if platform == Platform::Ios {
@@ -120,6 +225,9 @@ pub fn prepare(project: &Project, config: &Config, platform: Platform) -> Result
     }
     let plan = sync::plan(project, config, Some(platform))?;
     sync::write(&plan)?;
+    if platform == Platform::Ios && needs_xcodegen(project, config) {
+        update_xcode_project(project, config, &xcodegen(project))?;
+    }
     Ok(if platform == Platform::Android { plan.unpatched } else { Vec::new() })
 }
 
@@ -139,6 +247,50 @@ pub fn template_changed(project: &Project, unpatched: &[String]) -> Report {
         "Lairport can't add its lines to the Android project from {tauri}: {}",
         unpatched.join("; ")
     )
+}
+
+/// Tauri runs this only when it makes the project, so a file or setting that `sync` adds later
+/// isn't in the Xcode project until it runs again.
+fn xcodegen(project: &Project) -> Process {
+    let mut command =
+        Process::new("xcodegen", "xcodegen", &["generate"], &format!("{}/gen/apple", project.native_dir_name()));
+    command.quiet = true;
+    command
+}
+
+/// Whether the Xcode project lacks the privacy manifest, or was made from another `project.yml`
+/// than the one `sync` writes.
+fn needs_xcodegen(project: &Project, config: &Config) -> bool {
+    let apple = project.native_dir().join("gen/apple");
+    let has_manifest = std::fs::read_dir(&apple).into_iter().flatten().flatten().any(|entry| {
+        std::fs::read_to_string(entry.path().join("project.pbxproj"))
+            .is_ok_and(|text| text.contains("PrivacyInfo.xcprivacy"))
+    });
+    !has_manifest || Stamp::read(&apple).is_none_or(|stamp| stamp.project != project_yml_hash(&apple, config))
+}
+
+/// The SHA-256 of `project.yml` with the values of `lairport.toml`, which it has after a sync.
+fn project_yml_hash(apple: &Path, config: &Config) -> Option<String> {
+    let text = std::fs::read_to_string(apple.join("project.yml")).ok()?;
+    let hash = Sha256::digest(config.patch_ios_project(&text));
+    Some(hash.iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
+/// Runs `xcodegen`, records the `project.yml` it read, and syncs again, because it also writes
+/// `Info.plist` and the entitlements.
+fn update_xcode_project(project: &Project, config: &Config, xcodegen: &Process) -> Result<()> {
+    xcodegen.run(project).map_err(|error| {
+        miette!(
+            code = "native::xcodegen",
+            help = "run `brew install xcodegen`, then try again",
+            "cannot add the privacy manifest and settings to the Xcode project: {error}"
+        )
+    })?;
+    let apple = project.native_dir().join("gen/apple");
+    if let Some(stamp) = Stamp::read(&apple) {
+        Stamp { project: project_yml_hash(&apple, config), ..stamp }.write(&apple)?;
+    }
+    sync::write(&sync::plan(project, config, Some(Platform::Ios))?)
 }
 
 /// The App Store refuses an app icon with an alpha channel, which `tauri icon` keeps from a
@@ -260,14 +412,28 @@ pub fn needs_llvm_tools() -> bool {
 /// What [`prepare`] would do, for `--dry-run`.
 pub fn steps(project: &Project, config: &Config, platform: Platform) -> Vec<String> {
     let mut steps = Vec::new();
-    if let (Some(reason), Some(dir)) = (outdated(project, config, platform), gen_dir(platform)) {
-        steps.push(format!("remove {}/{dir}, which {reason}", project.native_dir_name()));
+    let made = gen_dir(platform).filter(|dir| project.native_dir().join(dir).exists());
+    let reason = made.and_then(|_| outdated(project, config, platform, tauri_version(project).as_deref()));
+    if let (Some(reason), Some(dir)) = (reason, made) {
+        let dir = format!("{}/{dir}", project.native_dir_name());
+        steps.push(match platform {
+            Platform::Ios => format!("move {dir}, which {reason}, to {REPLACED_DIR}"),
+            _ => format!("remove {dir}, which {reason}"),
+        });
     }
     if platform == Platform::Ios && needs_llvm_tools() {
         steps.push("rustup component add llvm-tools".to_owned());
     }
-    steps.extend(commands(project, config, platform).iter().map(Process::display));
+    let makes_project = gen_dir(platform).is_some() && (made.is_none() || reason.is_some());
+    if makes_project {
+        steps.push(init(project, platform).display());
+    }
+    steps.extend(icons(project, config, platform).iter().map(Process::display));
     steps.push("lairport sync".to_owned());
+    if platform == Platform::Ios && (makes_project || needs_xcodegen(project, config)) {
+        steps.push(xcodegen(project).display());
+        steps.push("lairport sync".to_owned());
+    }
     steps
 }
 
@@ -291,5 +457,133 @@ mod icon_tests {
 
         let opaque = flatten(png.get_ref(), [0, 0, 0]).unwrap();
         assert_eq!(flatten(&opaque, [0, 0, 0]), None, "an icon without alpha is left alone");
+    }
+}
+
+#[cfg(test)]
+mod project_tests {
+    use super::*;
+
+    fn config() -> Config {
+        Config::parse(
+            r#"
+            app = { id = "com.acme.app", name = "Acme" }
+            server = { url = "https://acme.com" }
+            ios = { minimum_version = "16.4" }
+            "#,
+            "lairport.toml",
+        )
+        .unwrap()
+    }
+
+    /// An app whose `gen/<platform>` was made with `config` and Tauri CLI 2.13.0.
+    fn made(config: &Config, platform: Platform) -> (tempfile::TempDir, Project, std::path::PathBuf) {
+        let root = tempfile::tempdir().unwrap();
+        let project = Project { root: root.path().into(), package_name: "acme".into() };
+        let dir = project.native_dir().join(gen_dir(platform).unwrap());
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(project.native_dir().join("Cargo.toml"), "[package]\nname = \"acme-native\"\n").unwrap();
+        if platform == Platform::Android {
+            let activity = project.native_dir().join(config.android_activity_path());
+            std::fs::create_dir_all(activity.parent().unwrap()).unwrap();
+            std::fs::write(activity, "").unwrap();
+        }
+        Stamp::new(config, platform, Some("2.13.0".into())).write(&dir).unwrap();
+        (root, project, dir)
+    }
+
+    #[test]
+    fn a_project_is_outdated_when_a_value_tauri_wrote_changes() {
+        let config = config();
+        for platform in [Platform::Ios, Platform::Android] {
+            let (_root, project, dir) = made(&config, platform);
+            let reason = |config: &Config, tauri| outdated(&project, config, platform, tauri);
+            assert_eq!(reason(&config, Some("2.13.0")), None);
+            assert_eq!(reason(&config, None), None, "a CLI that can't tell its version is no reason");
+            assert_eq!(reason(&config, Some("2.14.0")), Some("was made by another Tauri CLI version"));
+
+            let mut other = config.clone();
+            other.app.id = "com.acme.notes".into();
+            assert_eq!(reason(&other, Some("2.13.0")), Some("was made for another app.id"));
+
+            let mut newer = config.clone();
+            newer.ios.minimum_version = "17.0".into();
+            let expected = (platform == Platform::Ios).then_some("was made for another ios.minimum_version");
+            assert_eq!(reason(&newer, Some("2.13.0")), expected);
+
+            for damage in [Some("{"), None] {
+                match damage {
+                    Some(text) => std::fs::write(dir.join(STAMP), text).unwrap(),
+                    None => std::fs::remove_file(dir.join(STAMP)).unwrap(),
+                }
+                let expected = Some("does not say which Tauri CLI version made it");
+                assert_eq!(reason(&config, Some("2.13.0")), expected);
+            }
+            std::fs::remove_dir_all(&dir).unwrap();
+            assert_eq!(reason(&config, Some("2.13.0")), None, "one that isn't there is not outdated");
+        }
+    }
+
+    #[test]
+    fn each_replaced_xcode_project_is_kept() {
+        let config = config();
+        let (_root, project, dir) = made(&config, Platform::Ios);
+        for (kept, own) in [("target/lairport/replaced/apple", "first"), ("target/lairport/replaced/apple-2", "second")]
+        {
+            for output in ["build", "Externals"] {
+                std::fs::create_dir_all(dir.join(output)).unwrap();
+            }
+            std::fs::write(dir.join("Own.swift"), own).unwrap();
+            assert_eq!(remove(&project, Platform::Ios).unwrap().as_deref(), Some(kept));
+            assert!(!dir.exists());
+            assert_eq!(std::fs::read_to_string(project.path(kept).join("Own.swift")).unwrap(), own);
+            assert!(!project.path(kept).join("build").exists() && !project.path(kept).join("Externals").exists());
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn xcodegen_runs_until_the_project_has_the_manifest_and_settings() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let mut config = config();
+        let (_root, project, apple) = made(&config, Platform::Ios);
+        let app = apple.join("acme_iOS");
+        std::fs::create_dir_all(&app).unwrap();
+        std::fs::create_dir_all(apple.join("acme.xcodeproj")).unwrap();
+        std::fs::write(
+            apple.join("project.yml"),
+            "targets:\n  acme_iOS:\n    settings:\n      base:\n        ENABLE_BITCODE: false\n",
+        )
+        .unwrap();
+        // Like xcodegen, it lists the files in the app's folder and writes Info.plist from project.yml.
+        let stub = project.path("xcodegen");
+        std::fs::write(
+            &stub,
+            "#!/bin/sh\nls acme_iOS > acme.xcodeproj/project.pbxproj\necho '<plist version=\"1.0\"><dict/></plist>' > acme_iOS/Info.plist\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut command = xcodegen(&project);
+        command.program = stub.display().to_string();
+        let sync = |config: &Config| sync::write(&sync::plan(&project, config, Some(Platform::Ios)).unwrap()).unwrap();
+
+        sync(&config);
+        assert!(needs_xcodegen(&project, &config));
+        update_xcode_project(&project, &config, &command).unwrap();
+        assert!(!needs_xcodegen(&project, &config));
+        let info: serde_json::Value = plist::from_file(app.join("Info.plist")).unwrap();
+        assert!(info.get("UISupportedInterfaceOrientations").is_some(), "synced after xcodegen: {info}");
+        assert_eq!(outdated(&project, &config, Platform::Ios, Some("2.13.0")), None, "the rest of the stamp stays");
+
+        // A sync of its own doesn't hide the changed project.yml.
+        config.ios.ipad = false;
+        sync(&config);
+        assert!(needs_xcodegen(&project, &config));
+
+        command.program = "/nowhere/xcodegen".into();
+        let error = update_xcode_project(&project, &config, &command).unwrap_err();
+        assert_eq!(error.code().unwrap().to_string(), "native::xcodegen");
+        assert!(needs_xcodegen(&project, &config), "the next build tries again");
     }
 }

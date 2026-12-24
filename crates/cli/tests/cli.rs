@@ -801,6 +801,147 @@ fn a_newer_patch_with_no_changes_writes_nothing() {
     assert_eq!(std::fs::read_to_string(root.join(VERSION_FILE)).unwrap(), RECORD);
 }
 
+/// The parts of the Xcode project that `cargo tauri ios init` makes and `sync` changes, as a run of
+/// `dev ios` over the network leaves them. Returns its folder.
+fn xcode_project(root: &Path) -> PathBuf {
+    let apple = root.join("apps/native/gen/apple");
+    let app = apple.join("acme-app_iOS");
+    std::fs::create_dir_all(&app).unwrap();
+    std::fs::write(
+        apple.join("project.yml"),
+        "name: acme-app\ntargets:\n  acme-app_iOS:\n    type: application\n    settings:\n      base:\n        ENABLE_BITCODE: false\n",
+    )
+    .unwrap();
+    let info = serde_json::json!({
+        "CFBundleVersion": "1",
+        "UILaunchStoryboardName": "LaunchScreen",
+        "FromAPlugin": "theirs",
+        "NSAppTransportSecurity": { "NSAllowsLocalNetworking": true },
+        "NSLocalNetworkUsageDescription": "Loads your app from lairport dev on your computer.",
+    });
+    plist::to_file_xml(app.join("Info.plist"), &info).unwrap();
+    std::fs::write(app.join("acme-app_iOS.entitlements"), "<plist version=\"1.0\">\n<dict/>\n</plist>\n").unwrap();
+    apple
+}
+
+/// Records what `gen/<platform>` was made with, as `dev` and `build` do.
+fn stamp(root: &Path, platform: &str, made_with: serde_json::Value) {
+    let dir = root.join("apps/native/gen").join(platform);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(".lairport-project.json"), made_with.to_string()).unwrap();
+}
+
+fn read_plist(path: &Path) -> serde_json::Value {
+    plist::from_file(path).unwrap()
+}
+
+fn append(path: &Path, text: &str) {
+    let current = std::fs::read_to_string(path).unwrap();
+    std::fs::write(path, current + text).unwrap();
+}
+
+#[test]
+fn sync_merges_the_plists_of_the_xcode_project() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let apple = xcode_project(root);
+    let (info, entitlements) =
+        (apple.join("acme-app_iOS/Info.plist"), apple.join("acme-app_iOS/acme-app_iOS.entitlements"));
+    let toml = root.join("lairport.toml");
+    let plain = std::fs::read_to_string(&toml).unwrap();
+    append(
+        &toml,
+        "\n[ios.info_plist]\nITSAppUsesNonExemptEncryption = false\nUILaunchStoryboardName = \"Own\"\n\n[ios.entitlements]\n\"com.apple.security.application-groups\" = [\"group.com.acme.app\"]\n",
+    );
+    cli(root).arg("sync").assert().success();
+    let written = read_plist(&info);
+    assert_eq!(written["ITSAppUsesNonExemptEncryption"], false);
+    assert_eq!(written["UILaunchStoryboardName"], "Own");
+    assert_eq!(written["FromAPlugin"], "theirs");
+    assert_eq!(written["CFBundleVersion"], "1");
+    assert!(written.get("NSAppTransportSecurity").is_none(), "a store build has no exception of dev's: {written}");
+    assert!(written.get("NSLocalNetworkUsageDescription").is_none(), "{written}");
+    assert_eq!(
+        read_plist(&entitlements),
+        serde_json::json!({ "com.apple.security.application-groups": ["group.com.acme.app"] })
+    );
+    let keys: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(apple.join("lairport-keys.json")).unwrap()).unwrap();
+    assert_eq!(keys["entitlements"], serde_json::json!(["com.apple.security.application-groups"]));
+    cli(root).args(["sync", "--check"]).assert().success();
+
+    // What lairport.toml no longer asks for leaves both files. The template's own key gets its value back.
+    std::fs::write(&toml, plain).unwrap();
+    cli(root).arg("sync").assert().success();
+    let written = read_plist(&info);
+    assert!(written.get("ITSAppUsesNonExemptEncryption").is_none(), "{written}");
+    assert_eq!(written["UILaunchStoryboardName"], "LaunchScreen");
+    assert_eq!(written["FromAPlugin"], "theirs");
+    assert_eq!(read_plist(&entitlements), serde_json::json!({}));
+    cli(root).args(["sync", "--check"]).assert().success();
+
+    std::fs::write(&info, "<<<<<<< HEAD\n").unwrap();
+    cli(root)
+        .arg("sync")
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("sync::invalid_plist"))
+        .stderr(predicate::str::contains("delete apps/native/gen/apple"));
+}
+
+#[test]
+fn sync_copies_the_privacy_manifest_to_the_xcode_project() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let copy = xcode_project(root).join("acme-app_iOS/PrivacyInfo.xcprivacy");
+    let manifest = root.join("apps/native/PrivacyInfo.xcprivacy");
+    cli(root).arg("sync").assert().success();
+    assert_eq!(std::fs::read(&copy).unwrap(), std::fs::read(&manifest).unwrap());
+
+    for file in [&manifest, &copy] {
+        append(file, "<!-- edited -->\n");
+        cli(root).args(["sync", "--check"]).assert().code(1).stderr(predicate::str::contains(
+            file.strip_prefix(root).unwrap().display().to_string().replace('\\', "/"),
+        ));
+        cli(root).arg("sync").assert().success();
+    }
+}
+
+#[test]
+fn ios_ipad_false_builds_for_the_iphone_only() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let project = xcode_project(root).join("project.yml");
+    cli(root).arg("sync").assert().success();
+    assert!(std::fs::read_to_string(&project).unwrap().contains("TARGETED_DEVICE_FAMILY: \"1,2\""));
+    let toml = root.join("lairport.toml");
+    let edited = std::fs::read_to_string(&toml).unwrap().replace("[ios]\n", "[ios]\nipad = false\n");
+    std::fs::write(&toml, edited).unwrap();
+    cli(root).arg("sync").assert().success();
+    assert!(std::fs::read_to_string(&project).unwrap().contains("TARGETED_DEVICE_FAMILY: \"1\""));
+}
+
+#[test]
+fn sync_beside_dev_ios_keeps_the_keys_dev_added() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let info = xcode_project(root).join("acme-app_iOS/Info.plist");
+    let (_, lock) = dev_marker(root, "ios", std::process::id(), &[]);
+    fs4::FileExt::lock(&lock).unwrap();
+    cli(root).arg("sync").assert().success();
+    assert_eq!(read_plist(&info)["NSAppTransportSecurity"]["NSAllowsLocalNetworking"], true);
+    cli(root).args(["sync", "--check"]).assert().success();
+
+    fs4::FileExt::unlock(&lock).unwrap();
+    cli(root).args(["sync", "--check"]).assert().code(1).stderr(predicate::str::contains("Info.plist"));
+    cli(root).arg("sync").assert().success();
+    assert!(read_plist(&info).get("NSAppTransportSecurity").is_none());
+}
+
 #[test]
 fn a_changed_skill_is_out_of_date() {
     const SKILL: &str = ".claude/skills/building-native-apps/SKILL.md";
@@ -1905,6 +2046,7 @@ fn build_dry_run_prepares_the_native_project_then_builds() {
 
     // An Android project generated for `cargo tauri` makes Gradle call cargo, which fails where
     // only @tauri-apps/cli is installed, so it is recreated.
+    stamp(root, "android", serde_json::json!({ "tauri": "2.13.0", "app_id": "com.acme.app" }));
     let task = root.join("apps/native/gen/android/buildSrc/src/main/kotlin");
     std::fs::create_dir_all(&task).unwrap();
     std::fs::write(task.join("BuildTask.kt"), "        val executable = \"\"\"cargo\"\"\";\n").unwrap();
@@ -6091,7 +6233,7 @@ fn an_interrupt_while_ports_are_forwarded_removes_them() {
     let app = laravel_app();
     let root = app.path();
     init(root);
-    fake_program(&root.join("node_modules/.bin/tauri"), "echo 'tauri-cli 2.9.0'\n");
+    fake_program(&root.join("node_modules/.bin/tauri"), "mkdir -p gen/android\necho 'tauri-cli 2.9.0'\n");
     let log = root.join("adb.log");
     // The second forward hangs, as on a phone that was just unplugged.
     fake_program(
@@ -6121,7 +6263,7 @@ fn a_stuck_or_refused_usb_forward_stops_dev_with_a_fix() {
     let app = laravel_app();
     let root = app.path();
     init(root);
-    fake_program(&root.join("node_modules/.bin/tauri"), "echo 'tauri-cli 2.9.0'\n");
+    fake_program(&root.join("node_modules/.bin/tauri"), "mkdir -p gen/android\necho 'tauri-cli 2.9.0'\n");
     for (reverse, why) in [
         ("exec sleep 300", "did not finish within 10 seconds"),
         ("echo 'adb: error: more than one device' >&2; exit 1", "adb: error: more than one device"),
@@ -6154,7 +6296,7 @@ fn usb_forwards_come_back_after_a_reconnect() {
     init(root);
     fake_program(
         &root.join("node_modules/.bin/tauri"),
-        "case \"$*\" in *dev*) exec sleep 300 ;; esac\necho 'tauri-cli 2.9.0'\n",
+        "case \"$*\" in *dev*) exec sleep 300 ;; esac\nmkdir -p gen/android\necho 'tauri-cli 2.9.0'\n",
     );
     // Keeps its forwards in a file, and fails while the phone is `away`.
     let (forwards, away) = (root.join("forwards"), root.join("away"));
@@ -6621,6 +6763,7 @@ fn changing_app_id_remakes_the_android_project() {
     let activity = root.join("apps/native/gen/android/app/src/main/java/com/acme/app/MainActivity.kt");
     std::fs::create_dir_all(activity.parent().unwrap()).unwrap();
     std::fs::write(&activity, "class MainActivity : TauriActivity()\n").unwrap();
+    stamp(root, "android", serde_json::json!({ "tauri": "2.13.0", "app_id": "com.acme.app" }));
     let dry_run = || {
         let mut command = cli(root);
         command.args(["build", "android", "--debug", "--dry-run"]);
@@ -6636,6 +6779,150 @@ fn changing_app_id_remakes_the_android_project() {
         .success()
         .stderr(predicate::str::contains("remove apps/native/gen/android, which was made for another app.id"))
         .stderr(predicate::str::contains("android init --ci"));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_tauri_upgrade_remakes_the_android_project() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let bin = root.join("node_modules/.bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::create_dir_all(root.join("sdk/platform-tools")).unwrap();
+    let install = |version: &str| {
+        let script = format!(
+            r#"#!/bin/sh
+main=gen/android/app/src/main/java/com/acme/app
+case "$*" in
+  --version) echo "tauri-cli {version}" ;;
+  "android init"*) mkdir -p $main && printf 'class MainActivity : TauriActivity() {{\n    super.onCreate(savedInstanceState)\n}}\n' > $main/MainActivity.kt ;;
+  "android build"*) mkdir -p gen/android/app/build/outputs/apk/universal/debug
+    echo debug > gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk ;;
+esac
+"#
+        );
+        std::fs::write(bin.join("tauri"), script).unwrap();
+        std::fs::set_permissions(bin.join("tauri"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    let build = |args: &[&str]| {
+        let mut command = cli(root);
+        command.args(["build", "android", "--debug", "--apk"]).args(args).env("ANDROID_HOME", root.join("sdk"));
+        command.assert().success()
+    };
+    let record = root.join("apps/native/gen/android/.lairport-project.json");
+    let made_with = || std::fs::read_to_string(&record).unwrap();
+
+    install("2.12.1");
+    build(&[]);
+    assert_eq!(made_with(), "{\"tauri\":\"2.12.1\",\"app_id\":\"com.acme.app\"}\n");
+    build(&["--dry-run"]).stderr(predicate::str::contains("android init").not());
+
+    install("2.13.0");
+    build(&["--dry-run"])
+        .stderr(predicate::str::contains("remove apps/native/gen/android, which was made by another Tauri CLI version"))
+        .stderr(predicate::str::contains("android init --ci"));
+    assert!(made_with().contains("2.12.1"), "--dry-run changes nothing");
+    build(&[]).stderr(predicate::str::contains("was made by another Tauri CLI version. Recreating it"));
+    assert!(made_with().contains("2.13.0"));
+
+    // A project from a CLI that wrote no record is made again once.
+    std::fs::remove_file(&record).unwrap();
+    build(&[]).stderr(predicate::str::contains("does not say which Tauri CLI version made it"));
+    build(&[]).stderr(predicate::str::contains("Recreating it").not());
+}
+
+#[test]
+fn an_old_xcode_project_is_kept_aside() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let apple = xcode_project(root);
+    std::fs::create_dir_all(apple.join("build")).unwrap();
+    let dry_run = || cli(root).args(["build", "ios", "--dry-run", "--", "--no-sign"]).assert().success();
+    dry_run()
+        .stderr(predicate::str::contains(
+            "move apps/native/gen/apple, which does not say which Tauri CLI version made it, to target/lairport/replaced",
+        ))
+        .stderr(predicate::str::contains("ios init --ci"))
+        .stderr(predicate::str::contains("cd apps/native/gen/apple && xcodegen generate"));
+    assert!(apple.exists());
+
+    append(&apple.join("project.yml"), "# mine\n");
+    cli(root)
+        .args(["sync", "--fresh"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("Moved apps/native/gen/apple to target/lairport/replaced/apple."));
+    let kept = root.join("target/lairport/replaced/apple");
+    assert!(std::fs::read_to_string(kept.join("project.yml")).unwrap().contains("# mine"));
+    assert!(!apple.exists());
+    assert!(!kept.join("build").exists(), "its build output is not kept");
+    dry_run().stderr(predicate::str::contains("move apps/native/gen/apple").not());
+}
+
+#[test]
+fn a_changed_project_yml_reaches_the_xcode_project() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let apple = xcode_project(root);
+    let toml = std::fs::read_to_string(root.join("lairport.toml")).unwrap();
+    let minimum =
+        toml.lines().find_map(|line| line.strip_prefix("minimum_version = ")).map(|text| text.trim_matches('"'));
+    let hash = |text: &[u8]| -> String {
+        use sha2::Digest as _;
+        sha2::Sha256::digest(text).iter().map(|byte| format!("{byte:02x}")).collect()
+    };
+    cli(root).arg("sync").assert().success();
+    let project = hash(&std::fs::read(apple.join("project.yml")).unwrap());
+    let made_with = serde_json::json!({
+        "tauri": "2.13.0", "app_id": "com.acme.app", "minimum": minimum.unwrap_or("15.0"), "project": project,
+    });
+    stamp(root, "apple", made_with);
+    std::fs::create_dir_all(apple.join("acme-app.xcodeproj")).unwrap();
+    let pbxproj = apple.join("acme-app.xcodeproj/project.pbxproj");
+    let dry_run = || cli(root).args(["build", "ios", "--dry-run", "--", "--no-sign"]).assert().success();
+
+    std::fs::write(&pbxproj, "").unwrap();
+    dry_run().stderr(predicate::str::contains("xcodegen generate"));
+    std::fs::write(&pbxproj, "PrivacyInfo.xcprivacy in Resources").unwrap();
+    dry_run().stderr(predicate::str::contains("xcodegen").not()).stderr(predicate::str::contains("ios init").not());
+
+    std::fs::write(root.join("lairport.toml"), toml.replace("[ios]\n", "[ios]\nipad = false\n")).unwrap();
+    dry_run().stderr(predicate::str::contains("xcodegen generate"));
+    cli(root).arg("sync").assert().success();
+    dry_run().stderr(predicate::str::contains("xcodegen generate"));
+}
+
+#[cfg(unix)]
+#[test]
+fn sync_fresh_removes_gen_and_keeps_tracked_files() {
+    let app = committed_app_with_a_tauri_that("true");
+    let root = app.path();
+    for project in ["android/app/build", "apple/build"] {
+        std::fs::create_dir_all(root.join("apps/native/gen").join(project)).unwrap();
+    }
+    let fresh = || {
+        let mut command = cli(root);
+        command.args(["sync", "--fresh"]);
+        command
+    };
+    fresh().arg("--check").assert().code(2);
+
+    let (_, lock) = dev_marker(root, "android", 4321, &[]);
+    fs4::FileExt::lock(&lock).unwrap();
+    fresh().assert().failure().stderr(predicate::str::contains("sync::dev_running"));
+    assert!(root.join("apps/native/gen/apple").exists() && root.join("apps/native/gen/android").exists());
+    drop(lock);
+
+    fresh().assert().success().stderr(predicate::str::contains(
+        "Removed apps/native/gen/android. The next `lairport dev android` or `lairport build android` makes it again.",
+    ));
+    assert!(!root.join("apps/native/gen/apple").exists() && !root.join("apps/native/gen/android").exists());
+    assert_eq!(git_status(root), "");
 }
 
 #[test]

@@ -11,16 +11,17 @@ use lairport_config::{
 };
 use miette::{Result, miette};
 use semver::Version;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use toml_edit::{Array, DocumentMut, InlineTable, Item, Table, Value, value};
 
 use crate::commands::upgrade;
 use crate::paid;
 use crate::project::{
-    NATIVE_DIR, Project, VERSION_FILE, cannot_read, cannot_write, cli_version, lowest_version, refuse_older_cli,
-    skips_version_check, write_atomic,
+    DevState, NATIVE_DIR, Project, VERSION_FILE, cannot_read, cannot_write, cli_version, lowest_version,
+    refuse_older_cli, skips_version_check, write_atomic,
 };
-use crate::{Platform, SyncArgs, native, overlay, signals, skill, source, split, ui};
+use crate::{Platform, SyncArgs, native, overlay, plist, signals, skill, source, split, ui};
 
 /// The Cargo target table that holds the plugin crates that only build for phones.
 pub const MOBILE_TARGET: &str = r#"cfg(any(target_os = "android", target_os = "ios"))"#;
@@ -52,6 +53,12 @@ const ANDROID_ASSETS_TARGET: &str = "gen/android/app/src/main/assets";
 
 /// The names `sync` copied there last time, outside the folder Gradle packs.
 const ANDROID_ASSETS_RECORD: &str = "gen/android/app/lairport-assets.txt";
+
+/// The keys `sync` wrote in the Xcode project's `Info.plist` and entitlements last time, in `gen/apple`.
+const IOS_KEYS_RECORD: &str = "lairport-keys.json";
+
+/// The `Info.plist` keys `dev ios` adds for an iPhone that loads the app from this computer.
+const DEV_INFO_KEYS: [&str; 2] = ["NSAppTransportSecurity", "NSLocalNetworkUsageDescription"];
 
 /// The file in `apps/native` that lists the app's own commands pages may call.
 const APP_COMMANDS_PERMISSION: &str = "permissions/app-commands.toml";
@@ -298,17 +305,7 @@ fn plan_files(
         }
         files.push((root_gradle, config.patch_android_root_gradle(&current).into_bytes()));
     }
-    // The iOS project names its entitlements after the app: gen/apple/<name>_iOS/<name>_iOS.entitlements.
-    for entry in std::fs::read_dir(dir.join("gen/apple")).into_iter().flatten().flatten() {
-        let folder = entry.path();
-        let Some(name) = folder.file_name().and_then(|name| name.to_str()).filter(|name| name.ends_with("_iOS")) else {
-            continue;
-        };
-        let path = folder.join(format!("{name}.entitlements"));
-        if let Ok(current) = std::fs::read_to_string(&path) {
-            files.push((path, config.patch_ios_entitlements(&current).into_bytes()));
-        }
-    }
+    files.extend(ios_project(project, config)?);
 
     if let Some((name, current)) = vite_config(project) {
         // Gradle writes HTML reports under apps/native/gen, and Vite reloads the page on any HTML change.
@@ -408,6 +405,123 @@ fn plan_files(
         moved_from = recorded;
     }
     Ok(Plan { writes, removals, changes, warnings, unpatched, split, moved_from })
+}
+
+/// The keys `sync` wrote in the Xcode project's property lists last time, so one that
+/// `lairport.toml` no longer asks for can leave them.
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct WrittenKeys {
+    info_plist: Vec<String>,
+    entitlements: Vec<String>,
+}
+
+/// The app's folders in the Xcode project, `gen/apple/<name>_iOS`: one, once
+/// `cargo tauri ios init` has made the project.
+fn ios_folders(project: &Project) -> Vec<PathBuf> {
+    std::fs::read_dir(project.native_dir().join("gen/apple"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.is_dir() && path.to_string_lossy().ends_with("_iOS"))
+        .collect()
+}
+
+/// The files of the Xcode project, with the values of `lairport.toml`.
+fn ios_project(project: &Project, config: &Config) -> Result<Vec<(PathBuf, Vec<u8>)>> {
+    let apple = project.native_dir().join("gen/apple");
+    let mut files = Vec::new();
+    let spec = apple.join("project.yml");
+    if let Ok(current) = std::fs::read_to_string(&spec) {
+        files.push((spec, config.patch_ios_project(&current).into_bytes()));
+    }
+    let record = apple.join(IOS_KEYS_RECORD);
+    let mut previous: WrittenKeys =
+        std::fs::read(&record).ok().and_then(|text| serde_json::from_slice(&text).ok()).unwrap_or_default();
+
+    let mut info = config.info_plist_entries();
+    for (key, default) in template_info_plist() {
+        // Taking the template's own key out would break the app, so it gets its first value back.
+        if previous.info_plist.iter().any(|written| written == key) {
+            info.entry(key.to_owned()).or_insert(default);
+        }
+    }
+    let entitlements = config.ios_entitlements();
+    let written = WrittenKeys {
+        info_plist: info.keys().cloned().collect(),
+        entitlements: entitlements.keys().cloned().collect(),
+    };
+    // Tauri writes the values `dev ios` passes it into Info.plist. They stay while it runs, because
+    // Xcode reads the file again for each build, and must not reach a store build after it.
+    let dev_runs = project.dev_state(Platform::Ios.tauri()) != DevState::Stopped;
+    if dev_runs {
+        info.retain(|key, _| !DEV_INFO_KEYS.contains(&key.as_str()));
+        previous.info_plist.retain(|key| !DEV_INFO_KEYS.contains(&key.as_str()));
+    }
+    let owned_info: &[&str] = if dev_runs { &[] } else { &DEV_INFO_KEYS };
+
+    let folders = ios_folders(project);
+    for folder in &folders {
+        let name = folder.file_name().unwrap_or_default().to_string_lossy();
+        for (path, wanted, previous, owned) in [
+            (folder.join("Info.plist"), &info, &previous.info_plist, owned_info),
+            (folder.join(format!("{name}.entitlements")), &entitlements, &previous.entitlements, &["aps-environment"]),
+        ] {
+            let Ok(current) = std::fs::read(&path) else { continue };
+            let merged = plist::merge(&current, wanted, previous, owned).map_err(|error| {
+                let native = project.native_dir_name();
+                miette!(
+                    code = "sync::invalid_plist",
+                    help = format!("delete {native}/gen/apple, then run `lairport build ios` to make it again"),
+                    "cannot read {} as a property list: {error}",
+                    ui::relative(&path, &project.root)
+                )
+            })?;
+            files.push((path, merged));
+        }
+        files.push((folder.join("PrivacyInfo.xcprivacy"), config.ios_privacy_manifest().into_bytes()));
+    }
+    if !folders.is_empty() {
+        files.push((record, format!("{:#}\n", json!(written)).into_bytes()));
+    }
+    Ok(files)
+}
+
+/// The `Info.plist` keys an app may set that the project `cargo tauri ios init` makes has too, with
+/// the values it gives them. `info_plist_entries` always has the iPhone's orientations.
+fn template_info_plist() -> [(&'static str, serde_json::Value); 6] {
+    [
+        ("CFBundleDevelopmentRegion", json!("$(DEVELOPMENT_LANGUAGE)")),
+        ("CFBundleName", json!("$(PRODUCT_NAME)")),
+        ("LSRequiresIPhoneOS", json!(true)),
+        ("UILaunchStoryboardName", json!("LaunchScreen")),
+        ("UIRequiredDeviceCapabilities", json!(["arm64", "metal"])),
+        (
+            "UISupportedInterfaceOrientations~ipad",
+            json!([
+                "UIInterfaceOrientationPortrait",
+                "UIInterfaceOrientationPortraitUpsideDown",
+                "UIInterfaceOrientationLandscapeLeft",
+                "UIInterfaceOrientationLandscapeRight",
+            ]),
+        ),
+    ]
+}
+
+/// Whether the Xcode project lost the app's own `CFBundleURLTypes`. The deep-link plugin's build
+/// script replaces the whole list with the schemes in `deep_links`, each time Cargo runs it.
+pub fn lost_url_types(project: &Project, config: &Config) -> bool {
+    const KEY: &str = "CFBundleURLTypes";
+    if !config.ios.info_plist.contains_key(KEY) {
+        return false;
+    }
+    let mut wanted = config.info_plist_entries();
+    wanted.retain(|key, _| key == KEY);
+    ios_folders(project).iter().any(|folder| {
+        std::fs::read(folder.join("Info.plist"))
+            .is_ok_and(|current| plist::merge(&current, &wanted, &[], &[]).is_ok_and(|merged| merged != current))
+    })
 }
 
 /// Where the Android project lacks a place that `sync` adds to. Stops when a file has lost the end
@@ -1478,6 +1592,13 @@ pub fn run(cwd: &Path, args: SyncArgs) -> Result<u8> {
     let config = if args.check { project.check()? } else { project.config()? };
     // Only `sync` writes a damaged record again, so here it counts as none.
     let recorded = project.recorded_version().unwrap_or_default();
+    let mut removed = false;
+    if args.fresh {
+        if let Some(recorded) = &recorded {
+            refuse_older_cli(recorded)?;
+        }
+        removed = remove_native_projects(&project)?;
+    }
     let plan = plan_from(&project, &config, None, recorded)?;
     for warning in &plan.warnings {
         ui::warn_once(warning);
@@ -1539,7 +1660,7 @@ pub fn run(cwd: &Path, args: SyncArgs) -> Result<u8> {
     if stale_lock.is_some() && split::prune_lock(&project) {
         ui::success("Took the crates that only the native app uses out of your server's Cargo.lock.");
     }
-    if files.is_empty() {
+    if files.is_empty() && !removed {
         ui::success("Native files are already up to date.");
     }
     for (path, _) in &plan.writes {
@@ -1567,6 +1688,36 @@ fn warn_of_skew(project: &Project) -> bool {
         ui::warn(format!("{}. Run `{fix}`.", skew.sentence()));
     }
     !skews.is_empty()
+}
+
+/// Takes away the generated Xcode and Gradle projects, and says where the next ones come from.
+/// Returns whether there was one.
+fn remove_native_projects(project: &Project) -> Result<bool> {
+    let made: Vec<(Platform, &str)> = [Platform::Ios, Platform::Android]
+        .into_iter()
+        .filter_map(|platform| Some((platform, native::gen_dir(platform)?)))
+        .filter(|(_, dir)| project.native_dir().join(dir).exists())
+        .collect();
+    for (platform, _) in &made {
+        if let DevState::Running(pid) = project.dev_state(platform.tauri()) {
+            return Err(miette!(
+                code = "sync::dev_running",
+                help = "stop it with Ctrl+C in its terminal, then run `lairport sync --fresh` again",
+                "lairport dev (process {pid}) is running the app from {}/gen",
+                project.native_dir_name()
+            ));
+        }
+    }
+    for (platform, dir) in &made {
+        let dir = format!("{}/{dir}", project.native_dir_name());
+        let done = match native::remove(project, *platform)? {
+            Some(kept) => format!("Moved {dir} to {kept}."),
+            None => format!("Removed {dir}."),
+        };
+        let name = platform.tauri();
+        ui::step(format!("{done} The next `lairport dev {name}` or `lairport build {name}` makes it again."));
+    }
+    Ok(!made.is_empty())
 }
 
 #[cfg(test)]

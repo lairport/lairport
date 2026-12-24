@@ -611,6 +611,16 @@ pub fn run(cwd: &Path, args: BuildArgs) -> Result<u8> {
         )?;
     } else {
         build.run_logged(&project, &log)?;
+        if args.platform == Platform::Ios && sync::lost_url_types(&project, &config) {
+            // Cargo keeps the result of the plugin's build script, so it does not run again.
+            // Upstream: not reported yet. Remove when tauri-plugin-deep-link keeps the app's entries.
+            ui::step(
+                "The deep-link plugin's build replaced your CFBundleURLTypes in the Xcode project. Putting them back and building once more...",
+            );
+            sync::write(&sync::plan(&project, &config, Some(args.platform))?)?;
+            build.run_logged(&project, &log)?;
+            check_url_types(&project, &config)?;
+        }
     }
 
     let outputs = match native::gen_dir(args.platform) {
@@ -719,6 +729,21 @@ pub fn run(cwd: &Path, args: BuildArgs) -> Result<u8> {
         updater::say_how_to_publish(&project, &config, &update);
     }
     Ok(0)
+}
+
+/// Stops when the iOS app was built without its own `CFBundleURLTypes`, and puts them back in the
+/// Xcode project for the next build.
+fn check_url_types(project: &Project, config: &Config) -> Result<()> {
+    if !sync::lost_url_types(project, config) {
+        return Ok(());
+    }
+    sync::write(&sync::plan(project, config, Some(Platform::Ios))?)?;
+    Err(miette!(
+        code = "build::lost_url_types",
+        help = "run the same `lairport build ios` again; your entries are back in the Xcode project",
+        "the deep-link plugin's build replaced `CFBundleURLTypes` from [ios.info_plist] in {}, so this app does not open those links",
+        project.config_file()
+    ))
 }
 
 /// Whether a store may get this build: it isn't a debug or development build, everyone can reach
@@ -952,7 +977,7 @@ mod tests {
     use clap::Parser;
     use lairport_config::Config;
 
-    use super::{built_for, bundle_dir, for_one_kind_of_mac, newest, replaced_server};
+    use super::{built_for, bundle_dir, check_url_types, for_one_kind_of_mac, newest, replaced_server};
     use crate::project::Project;
     use crate::{BuildArgs, Cli, Command};
 
@@ -961,6 +986,44 @@ mod tests {
             Command::Build(args) => args,
             _ => unreachable!(),
         }
+    }
+
+    #[test]
+    fn url_types_a_plugins_build_replaced_are_put_back() {
+        let root = tempfile::tempdir().unwrap();
+        let project = Project { root: root.path().into(), package_name: "acme".into() };
+        let config = Config::parse(
+            r#"
+            app = { id = "com.acme.app", name = "Acme" }
+            server = { url = "https://acme.com" }
+            deep_links = { schemes = ["acme"] }
+            ios = { info_plist = { CFBundleURLTypes = [{ CFBundleURLSchemes = ["fb123"] }] } }
+            "#,
+            "lairport.toml",
+        )
+        .unwrap();
+        let folder = project.native_dir().join("gen/apple/acme_iOS");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(project.native_dir().join("Cargo.toml"), "[package]\nname = \"acme-native\"\n").unwrap();
+        let info = folder.join("Info.plist");
+        // As the plugin's build script leaves it: only the schemes of `deep_links`.
+        let schemes = serde_json::json!({ "CFBundleURLTypes": [
+            { "CFBundleURLSchemes": ["acme"], "CFBundleURLName": "$(PRODUCT_BUNDLE_IDENTIFIER).acme" },
+        ] });
+        plist::to_file_xml(&info, &schemes).unwrap();
+
+        let error = check_url_types(&project, &config).unwrap_err();
+        assert_eq!(error.code().unwrap().to_string(), "build::lost_url_types");
+        let types = plist::from_file::<_, serde_json::Value>(&info).unwrap()["CFBundleURLTypes"].clone();
+        assert_eq!(types[0]["CFBundleURLSchemes"][0], "acme");
+        assert_eq!(types[1]["CFBundleURLSchemes"][0], "fb123");
+        check_url_types(&project, &config).unwrap();
+
+        // An app with no entries of its own has none to lose.
+        let mut plain = config.clone();
+        plain.ios.info_plist.clear();
+        plist::to_file_xml(&info, &serde_json::json!({})).unwrap();
+        check_url_types(&project, &plain).unwrap();
     }
 
     #[test]

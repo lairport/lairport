@@ -451,6 +451,7 @@ When Cargo.lock has two versions of laravel-rust, which your server can't compil
 ### Options
 
 * `--check` — Fail if a generated file is out of date, a profile has a problem, or part of the app is from another minor version of Lairport, without writing. For CI
+* `--fresh` — Remove the Xcode and Gradle projects in apps/native/gen, so the next dev or build makes them again, such as after an Xcode or Android SDK update. The Xcode project is kept in target/lairport/replaced
 
 ## `lairport upgrade`
 

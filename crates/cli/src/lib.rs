@@ -18,6 +18,7 @@ mod native;
 mod overlay;
 mod paid;
 mod play;
+mod plist;
 mod process;
 mod project;
 mod signals;
@@ -1140,6 +1141,12 @@ pub struct SyncArgs {
     /// another minor version of Lairport, without writing. For CI.
     #[arg(long)]
     pub check: bool,
+
+    /// Remove the Xcode and Gradle projects in apps/native/gen, so the next dev or build makes
+    /// them again, such as after an Xcode or Android SDK update. The Xcode project is kept in
+    /// target/lairport/replaced.
+    #[arg(long, conflicts_with = "check")]
+    pub fresh: bool,
 }
 
 #[derive(Debug, Subcommand)]
