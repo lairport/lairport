@@ -2,7 +2,7 @@
 # Runs the share check page on a running Android emulator or phone: cancels a link's share sheet,
 # shares a PDF to Messages (or, on a phone without it, Drive or Bluetooth, backing out before
 # anything is sent), and cancels a sheet with two files, one with a file the page wrote in pieces,
-# and one with a 50 MB file by its path, whose copies must be gone a minute later.
+# and one with a 50 MB file by its path and as a MediaFile, whose copies must be gone a minute later.
 # SHARE_TARGETS="Drive Gmail" picks other apps to try. Takes a screenshot of each sheet into out/, and exits non-zero unless every check
 # passes. With tests/visual in the tree,
 # `results.mjs` then compares done.png with its reference for the public screenshot runs.
@@ -152,6 +152,7 @@ wait_for_step 'cancel a large file by its path'
 wait_for_sheet
 screenshot sheet-path
 tour="$(copies Tour.mp4)"
+harbor="$(copies Harbor.mp4)"
 adb shell input keyevent KEYCODE_BACK
 
 for _ in $(seq 1 60); do
@@ -171,5 +172,6 @@ check_deleted() {
 sleep 65
 check_deleted Notes.txt "$pieces"
 check_deleted Tour.mp4 "$tour"
+check_deleted Harbor.mp4 "$harbor"
 cat "$log"
 grep -q '^PASS done 0 failed' "$log" && ! grep -q '^FAIL' "$log"

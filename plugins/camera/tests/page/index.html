@@ -210,8 +210,8 @@ if (android) {
     await step('save a kept photo by its path', async () => {
         const photo = await native.gallery.pickOne({ as: 'path' });
         if (!photo) return [false, 'resolved null'];
-        const saved = await native.gallery.save(photo.path);
-        return [Boolean(saved?.id) && saved.name.endsWith('.jpg'), `${photo.path} ${JSON.stringify(saved)}`];
+        const saved = await native.gallery.save(photo);
+        return [Boolean(saved?.id) && saved?.name === photo.name, `${JSON.stringify(photo)} ${JSON.stringify(saved)}`];
     });
 
     await step('cancel the picker', async () => {

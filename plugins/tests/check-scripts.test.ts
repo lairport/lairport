@@ -38,6 +38,27 @@ describe('the device checks read all that a phone answers', () => {
         expect(early).toEqual([]);
     });
 
+    // The app keeps a photo under a random name, so only the whole `MediaFile` saves it under its own.
+    it('saves the kept photo whole, under its own name', () => {
+        const [, step] = pages['../camera/tests/page/index.html'].match(/'save a kept photo by its path', ([^]*?)\n    \}\);/) ?? [];
+
+        expect(step).toContain('native.gallery.save(photo)');
+        expect(step).toContain('saved?.name === photo.name');
+    });
+
+    it('looks for the copy of the shared MediaFile by the name the page gives it', () => {
+        const [, step] = pages['../share/tests/page/index.html'].match(/'cancel a large file by its path', ([^]*?)\n    \}\);/) ?? [];
+        const [, name] = step?.match(/\bname: '([^']+)'/) ?? [];
+        const script = scripts['../share/tests/check-android'];
+
+        expect(name).toBeTruthy();
+        expect(name).not.toBe('Tour.mp4');
+        for (const copy of ['Tour.mp4', name]) {
+            expect(script).toContain(`$(copies ${copy})`);
+            expect(script).toContain(`check_deleted ${copy} `);
+        }
+    });
+
     it('finds the scripts', () => {
         expect(Object.keys(scripts)).toContain('../keyboard/tests/check-android');
     });

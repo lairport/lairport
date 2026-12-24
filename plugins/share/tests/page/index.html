@@ -95,9 +95,12 @@ async function sharesOnAndroid() {
         return [shared === false, String(shared)];
     });
 
-    // check-android puts the file there before the app starts.
+    // check-android puts the file there before the app starts. It is shared by its path, and as the
+    // `MediaFile` the camera gives, whose name the other app sees in place of the file's own.
     await step('cancel a large file by its path', async () => {
-        const shared = await native.share({ files: ['/data/data/app.lairport.sharecheck/cache/lairport-files/Tour.mp4'] });
+        const path = '/data/data/app.lairport.sharecheck/cache/lairport-files/Tour.mp4';
+        const video = { path, name: 'Harbor.mp4', type: 'video/mp4', size: 50 * 1024 * 1024 };
+        const shared = await native.share({ files: [path, video] });
         return [shared === false, String(shared)];
     });
 }
