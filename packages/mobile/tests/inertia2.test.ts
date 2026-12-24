@@ -15,7 +15,7 @@ interface Asked {
 
 interface Shell {
     __lairportVisit(url: string, options?: Record<string, unknown>): void;
-    __lairportPost(url: string, data: Record<string, unknown>): boolean;
+    __lairportPost(url: string, data: Record<string, unknown>, files?: Record<string, string>[], options?: { replace?: boolean }): boolean;
     __lairportReload(only?: string[]): void;
     __lairportMore(prop: string): void;
     __lairportPage: { url: string; props: Record<string, unknown> };
@@ -44,6 +44,8 @@ let router: Router;
 let shell: Shell;
 let native: typeof import('../src/index').native;
 let dialogs: number;
+/** The entries of the window's history, up to the page shown now. */
+let trail: { href: string; state: unknown }[];
 const unhandled = vi.fn();
 const process = globals.process as Record<'on' | 'off', (event: string, listener: () => void) => void>;
 
@@ -82,8 +84,14 @@ function openWindow(url: string) {
     const enter = (state: unknown, _?: string, to = '') => {
         history.state = structuredClone(state);
         view.location.href = new URL(to, view.location.href).href;
+        trail.push({ href: view.location.href, state: history.state });
     };
-    const history = { state: null as unknown, replaceState: enter, pushState: enter };
+    const replaceState: typeof enter = (...entry) => {
+        trail.pop();
+        enter(...entry);
+    };
+    const history = { state: null as unknown, replaceState, pushState: enter };
+    trail = [{ href: view.location.href, state: null }];
     globals.window = Object.assign(view, { history });
     globals.location = view.location;
     globals.document = Object.assign(new EventTarget(), {
@@ -171,6 +179,8 @@ async function connect(version: Version, url: string) {
 async function start(initialPage: ReturnType<typeof page>) {
     router.init({ initialPage: initialPage as never, resolveComponent: async () => ({}) as never, swapComponent: async () => {} } as Parameters<Router['init']>[0]);
     await settle();
+    // Inertia lives on between the tests, and writes no entry for the page that the last one ended on.
+    trail[0].state ??= { page: initialPage };
 }
 
 async function load(version: Version, url: string, props: Record<string, unknown> = {}, more: Record<string, unknown> = {}) {
@@ -198,6 +208,17 @@ function entry() {
         view.dispatchEvent(Object.assign(new Event('popstate'), { state }));
         await settle();
     };
+}
+
+/** Goes back one entry, as the Back button does. */
+async function goBack() {
+    trail.pop();
+    const { href, state } = trail.at(-1)!;
+    const view = globals.window as EventTarget & { location: URL; history: { state: unknown } };
+    view.location.href = href;
+    view.history.state = state;
+    view.dispatchEvent(Object.assign(new Event('popstate'), { state }));
+    await settle();
 }
 
 /** The owner of an offline request that the page makes now. */
@@ -448,6 +469,67 @@ describe.each<[Version]>([[2], [3]])('with Inertia %i', (version) => {
             expect(requests[1]).toMatchObject({ method: 'get', url: 'https://acme.com/notes' });
             await requests[1].answer(200, page('/notes'), inertia);
             expect(failures()).toEqual([{ status: 419, reason: 'expired' }]);
+        });
+
+        describe('a form that makes a note', () => {
+            const photo = { field: 'photo', name: 'a.png', type: 'image/png', data: btoa('png') };
+            const paths = () => trail.map(({ href }) => new URL(href).pathname);
+            const saved = page('/notes/1', { title: 'Milk' });
+
+            beforeEach(async () => {
+                await answered(page('/notes/create'), () => shell.__lairportVisit('/notes/create'));
+                expect(paths()).toEqual(['/notes', '/notes/create']);
+                requests = [];
+            });
+
+            it.each([
+                ['without files', []],
+                ['with files', [photo]],
+            ])('gives its place to the saved note with `replace`, %s', async (_, files) => {
+                await answered(saved, () => shell.__lairportPost('/notes', { title: 'Milk' }, files, { replace: true }));
+                expect(shell.__lairportPage).toMatchObject({ url: '/notes/1', props: { title: 'Milk' } });
+                expect(paths()).toEqual(['/notes', '/notes/1']);
+                await goBack();
+                expect(shell.__lairportPage).toMatchObject({ url: '/notes', props: { notes: ['a'] } });
+            });
+
+            it.each([
+                ['no options', undefined],
+                ['`replace` off', { replace: false }],
+            ])('stays behind the saved note with %s', async (_, options) => {
+                await answered(saved, () => shell.__lairportPost('/notes', { title: 'Milk' }, [], options));
+                expect(paths()).toEqual(['/notes', '/notes/create', '/notes/1']);
+                await goBack();
+                expect(shell.__lairportPage).toMatchObject({ url: '/notes/create' });
+            });
+
+            it('stays in the history while it fails, and gives its place once the note is saved', async () => {
+                const send = async () => {
+                    expect(shell.__lairportPost('/notes', { title: 'Milk' }, [], { replace: true })).toBe(true);
+                    await settle();
+
+                    return requests.at(-1)!;
+                };
+                const waits = () => expect(paths()).toEqual(['/notes', '/notes/create']);
+
+                await (await send()).answer(200, page('/notes/create', { errors: { title: 'Taken' } }), inertia);
+                expect(shell.__lairportPage).toMatchObject({ url: '/notes/create', props: { errors: { title: 'Taken' } } });
+                waits();
+                await (await send()).answer(500);
+                waits();
+                await (await send()).lose();
+                waits();
+                await (await send()).answer(419);
+                expect(requests.at(-1)).toMatchObject({ method: 'get', url: 'https://acme.com/notes/create' });
+                await requests.at(-1)!.answer(200, page('/notes/create'), inertia);
+                expect(failures().at(-1)).toEqual({ status: 419, reason: 'expired' });
+                waits();
+
+                await (await send()).answer(200, saved, inertia);
+                expect(paths()).toEqual(['/notes', '/notes/1']);
+                await goBack();
+                expect(shell.__lairportPage).toMatchObject({ url: '/notes' });
+            });
         });
 
         it('a visit, a reload and more rows say that they failed', async () => {

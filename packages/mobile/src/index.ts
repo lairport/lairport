@@ -6615,8 +6615,12 @@ interface InertiaVisit {
 
 interface RouterWindow {
     __lairportVisit?: (url: string, options?: Pick<InertiaVisitOptions, 'replace' | 'preserveState' | 'preserveScroll'>) => void;
-    /** Returns `true` when the form starts, and `false` when another one runs or its files are too large. */
-    __lairportPost?: (url: string, data: Record<string, FormValue>, files?: FormFile[]) => boolean;
+    /**
+     * Returns `true` when the form starts, and `false` when another one runs or its files are too large.
+     * With `replace`, the page that answers it takes the form's place in the history, so Back skips the
+     * form. Apps from before 0.14 send no options.
+     */
+    __lairportPost?: (url: string, data: Record<string, FormValue>, files?: FormFile[], options?: Pick<InertiaVisitOptions, 'replace'>) => boolean;
     __lairportReload?: (only?: string[]) => void;
     __lairportMore?: (prop: string) => void;
     __lairportPage?: unknown;
@@ -6833,7 +6837,7 @@ function formSender(router: InertiaRouter, screen: Pick<InertiaRouter, 'visit' |
     };
     router.on('navigate', answered);
 
-    return (url, { _method, ...data }, files = []) => {
+    return (url, { _method, ...data }, files = [], { replace = false } = {}) => {
         if (running) {
             return false;
         }
@@ -6868,6 +6872,7 @@ function formSender(router: InertiaRouter, screen: Pick<InertiaRouter, 'visit' |
                 ? { method: 'post', data: { ...(method !== 'post' && { _method: method }), ...data, ...Object.fromEntries(uploads) }, forceFormData: true }
                 : { method, data }),
             headers: { 'Idempotency-Key': key },
+            ...(replace && { replace }),
             ...kept,
             onStart: () => {
                 running = true;

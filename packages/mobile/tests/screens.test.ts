@@ -13,7 +13,7 @@ interface Sent {
 
 interface Shell {
     __lairportVisit(url: string, options?: Record<string, unknown>): void;
-    __lairportPost(url: string, data: Record<string, unknown>, files?: Array<Record<'field' | 'name' | 'type' | 'data', string>>): boolean;
+    __lairportPost(url: string, data: Record<string, unknown>, files?: Array<Record<'field' | 'name' | 'type' | 'data', string>>, options?: { replace?: boolean }): boolean;
     __lairportReload(only?: string[]): void;
     __lairportMore(prop: string): void;
     __lairportPage: { props: Record<string, unknown>; scrollProps?: Record<string, { nextPage: number | null }> };
@@ -180,6 +180,21 @@ describe('a form of a native screen', () => {
         expect(failures()).toEqual([{ status: 0 }, { status: 0 }]);
         expect(error).toHaveBeenCalledWith('The form for /notes got no answer.', expect.any(Error));
         expect(unhandled).not.toHaveBeenCalled();
+    });
+
+    it('passes `replace` on only when it is set, and keeps its key either way', async () => {
+        const visit = vi.spyOn(router, 'visit');
+        for (const [index, options] of [undefined, { replace: false }, { replace: true }].entries()) {
+            shell.__lairportPost('/notes', { title: 'Milk' }, [], options);
+            await (await sent(index)).lose();
+        }
+
+        const [plain, off, on] = visit.mock.calls.map(([, options]) => options!);
+        expect(plain).not.toHaveProperty('replace');
+        expect(Object.keys(off)).toEqual(Object.keys(plain));
+        expect(on).toMatchObject({ replace: true });
+        expect(requests.map(({ data }) => data)).toEqual(Array(3).fill({ title: 'Milk' }));
+        expect(new Set([key(0), key(1), key(2)]).size).toBe(1);
     });
 
     it('has a new key when what was typed changed', async () => {
