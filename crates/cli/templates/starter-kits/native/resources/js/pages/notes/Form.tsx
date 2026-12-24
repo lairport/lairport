@@ -24,6 +24,8 @@ export default function NoteForm({ note }: Props) {
             <Form
                 action={note ? `/notes/${note.id}` : '/notes'}
                 method={note ? 'put' : 'post'}
+                // A new note takes the form's place, so Back does not open an empty form.
+                options={{ replace: !note }}
                 // A tap on the phone confirms the save; in a browser these do nothing.
                 onSuccess={() => native.haptics.success()}
                 onError={() => native.haptics.error()}

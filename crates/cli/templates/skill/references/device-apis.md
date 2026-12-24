@@ -251,6 +251,8 @@ Native screens are Alpha. `lairport install native-screens` adds the files. Then
 - `navigator` visits, posts forms, and goes back through the WebView, so sessions, redirects, and Back need nothing extra. In Swift, declare it as `@ObservedObject var navigator: NativeNavigator`.
 - Read validation errors from the navigator, not the props: `navigator.error("email")` is the error of one field.
 - End each form with `FormErrors`, naming the fields the screen draws: `FormErrors(navigator, shown: ["email"])` in Swift, `FormErrors(navigator, shown = listOf("email"))` in Kotlin. It shows the errors of other fields, with a button that opens the web page.
+- A failed form shows its message over the page, where a dialog or sheet covers it. In a dialog with a form, show `navigator.failure` too, and call `navigator.clearErrors()` as you open it, so an earlier form's errors are gone.
+- When Back must not return to a form, such as after a new record is saved, pass `replace` to `post`: `replace: true` in Swift, `replace = true` in Kotlin.
 - Keep the web page, and change it with the screen. Browsers, older apps, and props that don't fit all use it.
 - The server leaves a rule with `minimum_version` out for older apps, which then open the web page. The key works on every rule. Deploy `lairport-laravel` 0.14 before you add it, because older servers refuse the file.
 - To add a required field to a form with a native screen, first make it optional on the server and add it to the web page and both screens. Release the app and raise the rule's `minimum_version` to that version. Require the field once every store offers it.

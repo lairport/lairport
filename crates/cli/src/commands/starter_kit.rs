@@ -443,6 +443,18 @@ mod tests {
     }
 
     #[test]
+    fn back_skips_the_form_of_a_new_note_on_the_web_and_both_phones() {
+        for (path, replace) in [
+            ("resources/js/pages/notes/Form.tsx", "options={{ replace: !note }}"),
+            ("apps/native/ios/Screens/NoteFormScreen.swift", "\"body\": text], replace: true)"),
+            ("apps/native/android/screens/NoteFormScreen.kt", "post(\"/notes\", form, replace = true)"),
+        ] {
+            let form = NATIVE.get_file(path).and_then(|file| file.contents_utf8()).unwrap();
+            assert!(form.contains(replace), "{path}");
+        }
+    }
+
+    #[test]
     fn a_web_font_from_any_font_host_loads_later() {
         let fitted = |href: &str| load_fonts_later(&format!(r#"<link rel="stylesheet" href="{href}">"#));
         for href in ["https://fonts.googleapis.com/css2?family=Inter", "https://fonts.bunny.net/css?family=inter"] {
