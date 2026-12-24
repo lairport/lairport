@@ -15,7 +15,7 @@
 //! It registers the `lairport:*` commands and, from `lairport.toml`, serves the files the app and
 //! the operating system fetch from your server. Pages tell the app from a browser with
 //! [`Native`] and [`NativeRequest`]. [`native`] keeps a route to the app, and [`phone`] to the app
-//! on a phone.
+//! on a phone. [`minimum_version`] turns away versions of the app that are too old.
 
 mod commands;
 mod csp;
@@ -26,6 +26,7 @@ pub mod oauth;
 #[cfg(feature = "push")]
 pub mod push;
 mod request;
+mod update;
 
 use std::sync::Arc;
 
@@ -41,6 +42,7 @@ use manifest::Manifest;
 pub use csp::content_security_policy;
 pub use idempotency::idempotent;
 pub use request::{Chrome, Native, NativeRequest, Platform};
+pub use update::minimum_version;
 
 /// Registers the `lairport:*` commands and the routes below, which come from `lairport.toml` at
 /// the application's base path:
@@ -48,6 +50,8 @@ pub use request::{Chrome, Native, NativeRequest, Platform};
 /// - `/.well-known/lairport/path-configuration.json`: the app's navigation rules. The app asks for
 ///   them when it opens, so deploying a change to `[[rules]]` changes installed apps too. A rule
 ///   with a `minimum_version` reaches only the apps that have that version.
+/// - `/.well-known/lairport/update`: a page that asks the user to update the app, with a link to its
+///   store. [`minimum_version`] sends old versions there, and your own pages may link to it.
 /// - `/.well-known/assetlinks.json`: lets `deep_links.hosts` links open the Android app, once
 ///   `deep_links.android_fingerprints` is set.
 /// - `/.well-known/apple-app-site-association`: lets `deep_links.hosts` links open the iOS app,
@@ -84,6 +88,7 @@ impl ServiceProvider for NativeServiceProvider {
         app.instance(App(Arc::clone(&config)));
         app.routing().routes(move |route| {
             route.get("/.well-known/lairport/path-configuration.json", path_configuration);
+            route.get(update::PATH, update::show);
             if config.asset_links().is_some() {
                 route.get("/.well-known/assetlinks.json", asset_links);
             }

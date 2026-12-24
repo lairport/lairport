@@ -275,7 +275,10 @@ async fn keep(
     redirects: Option<Weak<()>>,
 ) -> laravel::Result<Response> {
     let status = response.status();
-    let location = status == StatusCode::CONFLICT && response.headers().contains_key(INERTIA_LOCATION);
+    // `lairport::minimum_version` sends an old app to the update page before the handler runs, so the
+    // form must run after the update.
+    let location = status == StatusCode::CONFLICT
+        && response.headers().get(INERTIA_LOCATION).is_some_and(|location| location != crate::update::PATH);
     let redirect = status.is_redirection() || location;
     let connected = || redirects.as_ref().is_some_and(|connection| connection.strong_count() > 0);
     if !status.is_success() && !(redirect && connected()) {
