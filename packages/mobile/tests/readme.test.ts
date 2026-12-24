@@ -62,8 +62,7 @@ describe('README.md', () => {
     });
 });
 
-// The guide gets its missing rows and types together with `UnsupportedError`.
-describe.skipIf(!guide || !section(guide, 'Exported Types').includes('`UnsupportedError`'))('the JavaScript Adapter guide', () => {
+describe.skipIf(!guide)('the JavaScript Adapter guide', () => {
     it('has every key of native', () => {
         const missing = Object.keys(native).filter((key) => !new RegExp(`\\bnative\\.${key}\\b`).test(guide));
 

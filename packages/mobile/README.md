@@ -157,10 +157,13 @@ try {
 
 Some calls don't throw in an app without them:
 
-- `native.haptics`, `native.screen`, `native.setTheme()`, `native.navigation.reset()`, and `native.forgetPages()` do nothing.
+- `native.haptics`, `native.screen`, `native.setTheme()`, `native.navigation.reset()`, `native.forgetPages()`, and `native.microphone.delete()` do nothing.
 - `native.toast()` and `native.dialog.actionSheet()` show in the page.
 - `native.log` writes to the console.
 - `native.browser.close()`, `native.camera.restored()`, `native.microphone.recordings()`, `native.nfc.available()`, and `native.oauth.pendingResult()` answer as in a browser.
+- `native.share()` still shares text and links. It throws only for files.
+- `native.offline.post()`, `.put()`, `.patch()`, and `.delete()` send the request right away.
+- Listeners, such as `native.keyboard.onChange()`, never call back, and warn in the console.
 
 ### Downloads in the desktop app
 
