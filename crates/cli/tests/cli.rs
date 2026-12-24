@@ -13628,9 +13628,17 @@ fn dev_stops_when_its_reader_has_read_enough() {
     dev.args(["dev", "desktop", "--no-server"]).env_remove("BROADCAST_CONNECTION");
     let (reader, writer) = std::io::pipe().unwrap();
     let mut child = in_background(&dev).stderr(writer).spawn().unwrap();
-    let read = BufReader::new(reader).lines().map(Result::unwrap).any(|line| line.ends_with("working"));
+    let line = BufReader::new(reader)
+        .lines()
+        .map(Result::unwrap)
+        .find(|line| line.ends_with("working") || line.contains("native::desktop_prerequisites"));
+    // Linux needs WebKitGTK for the desktop app, which not every machine that runs the tests has.
+    if line.as_ref().is_some_and(|line| line.contains("native::desktop_prerequisites")) {
+        return;
+    }
+    let read = line.is_some();
     let tauri = process_id(&pid);
-    // `any` dropped the reader, as `head` does after its last line.
+    // `find` dropped the reader, as `head` does after its last line.
     let mut status = None;
     let ended = within(20, || {
         status = child.try_wait().unwrap();
