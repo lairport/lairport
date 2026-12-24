@@ -1,21 +1,12 @@
 package screens
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.autofill.ContentType
-import androidx.compose.ui.unit.dp
 
 /**
  * The password settings page, drawn natively. It sends PUT through `_method`, a wrong password shows
@@ -44,21 +35,18 @@ fun PasswordScreen(props: AccountProps, navigator: NativeNavigator) {
         confirmation = ""
     }
 
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Heading("Update password")
+    SettingsLayout("/settings/password", navigator) {
+        Heading("Update password", "Ensure your account is using a long, random password to stay secure", small = true)
         StatusMessage(props.status)
 
-        FormField(navigator, "current_password", "Current password", current, { current = it }, ContentType.Password)
-        FormField(navigator, "password", "New password", password, { password = it }, ContentType.NewPassword)
-        FormField(
+        PasswordField(navigator, "current_password", "Current password", current, { current = it })
+        PasswordField(navigator, "password", "New password", password, { password = it }, ContentType.NewPassword)
+        PasswordField(
             navigator, "password_confirmation", "Confirm password", confirmation, { confirmation = it },
             ContentType.NewPassword, onDone = ::send,
         )
 
-        SubmitButton(navigator, "Save password", ready, onClick = ::send)
+        SubmitButton(navigator, "Save", enabled = ready, onClick = ::send)
         FormErrors(navigator, shown = listOf("current_password", "password", "password_confirmation"))
     }
 }

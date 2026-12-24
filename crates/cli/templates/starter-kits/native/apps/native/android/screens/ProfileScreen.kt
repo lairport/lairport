@@ -2,19 +2,11 @@ package screens
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -26,7 +18,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
 /**
  * The profile settings page, drawn natively. The name and email start from the shared `auth.user`
@@ -41,50 +36,32 @@ fun ProfileScreen(props: AccountProps, navigator: NativeNavigator) {
 
     fun save() = navigator.post("/settings/profile", mapOf("_method" to "patch", "name" to name, "email" to email))
 
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Heading("Profile")
+    SettingsLayout("/settings/profile", navigator) {
+        Heading("Profile", "Update your name and email address", small = true)
         StatusMessage(props.status)
 
-        FormField(navigator, "name", "Name", name, { name = it }, ContentType.PersonFullName)
+        FormField(navigator, "name", "Name", name, { name = it }, ContentType.PersonFullName, placeholder = "Full name")
         FormField(navigator, "email", "Email address", email, { email = it }, ContentType.Username, onDone = ::save)
         if (props.auth.user.email_verified_at == null) {
-            Text("Your email address is unverified.", style = MaterialTheme.typography.bodySmall)
-            TextButton(onClick = { navigator.post("/verify-email") }, enabled = !navigator.processing) {
-                Text("Resend the verification email")
+            Column {
+                SmallText("Your email address is unverified.")
+                TextLink(
+                    "Click here to re-send the verification email.",
+                    onClick = { navigator.post("/verify-email") },
+                    enabled = !navigator.processing,
+                )
             }
         }
         SubmitButton(navigator, "Save", onClick = ::save)
         FormErrors(navigator, shown = listOf("name", "email", "password"))
 
-        HorizontalDivider()
-        OutlinedButton(onClick = { navigator.visit("/settings/password") }, modifier = Modifier.fillMaxWidth()) { Text("Password") }
-        OutlinedButton(onClick = { navigator.visit("/settings/appearance") }, modifier = Modifier.fillMaxWidth()) { Text("Appearance") }
-        TextButton(
-            onClick = {
-                // The phone keeps the dashboard for offline, and the next user must not see it.
-                navigator.forgetPages()
-                navigator.post("/logout")
-            },
-            enabled = !navigator.processing,
-            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Text("Log out")
-        }
-
-        HorizontalDivider()
-        Heading("Delete account", MaterialTheme.typography.titleMedium)
-        Text("Delete your account and all of its data.", style = MaterialTheme.typography.bodySmall)
-        Button(
-            onClick = { deleting = true },
-            enabled = !navigator.processing,
-            colors = destructiveColors(),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Text("Delete account")
+        Heading("Delete account", "Delete your account and all of its resources", small = true)
+        DangerZone {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("Warning", style = TextStyle(fontSize = 16.sp, fontWeight = FontWeight.Medium), color = MaterialTheme.colorScheme.error)
+                Text("Please proceed with caution, this cannot be undone.", style = TextStyle(fontSize = 14.sp), color = MaterialTheme.colorScheme.error)
+            }
+            AppButton("Delete account", onClick = { deleting = true }, enabled = !navigator.processing, variant = Variant.Destructive)
         }
     }
 
@@ -110,17 +87,26 @@ private fun DeleteAccountDialog(navigator: NativeNavigator, onDismiss: () -> Uni
         onDismissRequest = { if (!navigator.processing) onDismiss() },
         // A dialog is a window of its own, so UI tests need this here too.
         modifier = Modifier.semantics { testTagsAsResourceId = true },
-        title = { Text("Delete your account?") },
+        shape = MaterialTheme.shapes.large,
+        title = {
+            Text(
+                "Are you sure you want to delete your account?",
+                style = TextStyle(fontSize = 18.sp, fontWeight = FontWeight.SemiBold),
+            )
+        },
         text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Enter your password to delete your account and all of its data. This can't be undone.")
-                FormField(navigator, "password", "Password", password, { password = it }, ContentType.Password, showError = sent, onDone = ::send)
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                SmallText(
+                    "Once your account is deleted, all of its resources and data will also be permanently deleted. " +
+                        "Please enter your password to confirm you would like to permanently delete your account.",
+                )
+                PasswordField(navigator, "password", "Password", password, { password = it }, showError = sent, onDone = ::send)
                 if (sent) FormErrors(navigator, shown = listOf("name", "email", "password"))
             }
         },
         confirmButton = {
-            SubmitButton(navigator, "Delete account", password.isNotEmpty(), destructiveColors(), onClick = ::send)
+            SubmitButton(navigator, "Delete account", enabled = password.isNotEmpty(), variant = Variant.Destructive, onClick = ::send)
         },
-        dismissButton = { TextButton(onClick = onDismiss, enabled = !navigator.processing) { Text("Cancel") } },
+        dismissButton = { AppButton("Cancel", onDismiss, enabled = !navigator.processing, variant = Variant.Secondary) },
     )
 }

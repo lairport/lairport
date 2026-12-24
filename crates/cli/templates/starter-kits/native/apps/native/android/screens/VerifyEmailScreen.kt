@@ -1,20 +1,9 @@
 package screens
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.dp
 
 /**
  * The page that asks a new user to verify their email address, drawn natively. The emailed link
@@ -22,30 +11,21 @@ import androidx.compose.ui.unit.dp
  */
 @Composable
 fun VerifyEmailScreen(props: VerifyEmailProps, navigator: NativeNavigator) {
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Heading("Verify your email address")
-        Text("We've sent a verification link to ${props.email}.")
-        StatusMessage(props.status)
-
-        Button(onClick = { navigator.visit("/verify-email") }, modifier = Modifier.fillMaxWidth()) {
-            Text("I've verified my email", textAlign = TextAlign.Center)
-        }
-        SubmitButton(navigator, "Resend verification email", colors = ButtonDefaults.filledTonalButtonColors()) {
+    AuthLayout("Verify your email address", "We've sent a verification link to ${props.email}.", props.status) {
+        AppButton("I've verified my email", onClick = { navigator.visit("/verify-email") }, modifier = Modifier.fillMaxWidth())
+        SubmitButton(navigator, "Resend verification email", Modifier.fillMaxWidth(), variant = Variant.Secondary) {
             navigator.post("/verify-email")
         }
         FormErrors(navigator, shown = emptyList())
 
-        TextButton(
+        TextLink(
+            "Log out",
             onClick = {
                 navigator.forgetPages()
                 navigator.post("/logout")
             },
+            modifier = Modifier.align(Alignment.CenterHorizontally),
             enabled = !navigator.processing,
-        ) {
-            Text("Log out")
-        }
+        )
     }
 }

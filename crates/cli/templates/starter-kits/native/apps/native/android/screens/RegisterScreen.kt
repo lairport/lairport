@@ -1,13 +1,6 @@
 package screens
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -16,7 +9,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.autofill.ContentType
-import androidx.compose.ui.unit.dp
 
 /**
  * The register page, drawn natively. It posts to `/register` like the web form, so a taken email
@@ -38,24 +30,18 @@ fun RegisterScreen(props: StatusProps, navigator: NativeNavigator) {
         )
     }
 
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Heading("Create an account")
-        StatusMessage(props.status)
-
-        FormField(navigator, "name", "Name", name, { name = it }, ContentType.PersonFullName)
-        FormField(navigator, "email", "Email address", email, { email = it }, ContentType.Username)
-        FormField(navigator, "password", "Password", password, { password = it }, ContentType.NewPassword)
-        FormField(
+    AuthLayout("Create an account", "Enter your details below to create your account", props.status) {
+        FormField(navigator, "name", "Name", name, { name = it }, ContentType.PersonFullName, placeholder = "Full name")
+        FormField(navigator, "email", "Email address", email, { email = it }, ContentType.Username, placeholder = "email@example.com")
+        PasswordField(navigator, "password", "Password", password, { password = it }, ContentType.NewPassword)
+        PasswordField(
             navigator, "password_confirmation", "Confirm password", confirmation, { confirmation = it },
             ContentType.NewPassword, onDone = ::send,
         )
 
-        SubmitButton(navigator, "Create account", ready, onClick = ::send)
+        SubmitButton(navigator, "Create account", Modifier.fillMaxWidth(), ready, onClick = ::send)
         FormErrors(navigator, shown = listOf("name", "email", "password", "password_confirmation"))
 
-        TextButton(onClick = { navigator.visit("/login") }) { Text("Already have an account? Log in") }
+        LinkLine("Already have an account?", "Log in", onClick = { navigator.visit("/login") })
     }
 }

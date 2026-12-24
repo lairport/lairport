@@ -14,7 +14,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.ListItem
@@ -81,7 +80,7 @@ fun NotesScreen(props: NotesProps, navigator: NativeNavigator) {
                 Heading("Notes")
                 StatusMessage(props.status)
                 SearchField(props.search.orEmpty(), opening, onType = { opening = false }, navigator)
-                Button(onClick = { open("/notes/create") }, modifier = Modifier.fillMaxWidth()) { Text("New note") }
+                AppButton("New note", onClick = { open("/notes/create") }, modifier = Modifier.fillMaxWidth())
             }
         }
         if (notes.isEmpty()) {
@@ -89,7 +88,7 @@ fun NotesScreen(props: NotesProps, navigator: NativeNavigator) {
         }
         items(notes, key = { it.id }) { note ->
             NoteRow(note.title, note.body) { open("/notes/${note.id}") }
-            HorizontalDivider()
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline)
         }
         if (navigator.hasMore("notes")) {
             item(key = "more") {
@@ -132,6 +131,7 @@ private fun SearchField(search: String, opening: Boolean, onType: () -> Unit, na
         },
         label = { Text("Search notes") },
         singleLine = true,
+        shape = MaterialTheme.shapes.small,
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
         keyboardActions = KeyboardActions(onSearch = {
             keyboard?.hide()

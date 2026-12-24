@@ -23,14 +23,14 @@ fun NoteFormScreen(props: NoteFormProps, navigator: NativeNavigator) {
 
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(24.dp),
     ) {
         Heading(if (note == null) "New note" else "Edit note")
 
         FormField(navigator, "title", "Title", title, { title = it })
         FormField(navigator, "body", "Note", body, { body = it }, multiline = true)
 
-        SubmitButton(navigator, "Save", title.isNotBlank() && body.isNotBlank()) {
+        SubmitButton(navigator, "Save", enabled = title.isNotBlank() && body.isNotBlank()) {
             val form = mapOf("title" to title, "body" to body)
             if (note == null) navigator.post("/notes", form) else navigator.post("/notes/${note.id}", form + ("_method" to "put"))
         }

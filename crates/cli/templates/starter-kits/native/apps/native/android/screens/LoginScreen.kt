@@ -1,18 +1,14 @@
 package screens
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -24,7 +20,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
 /**
  * The login page, drawn natively. It posts to the same `/login` route as the web form, so
@@ -41,15 +40,11 @@ fun LoginScreen(props: StatusProps, navigator: NativeNavigator) {
         if (ready) navigator.post("/login", mapOf("email" to email, "password" to password, "remember" to remember))
     }
 
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Heading("Log in to your account")
-        StatusMessage(props.status)
-
-        FormField(navigator, "email", "Email address", email, { email = it }, ContentType.Username)
-        FormField(navigator, "password", "Password", password, { password = it }, ContentType.Password, onDone = ::send)
+    AuthLayout("Log in to your account", "Enter your email and password below to log in", props.status) {
+        FormField(navigator, "email", "Email address", email, { email = it }, ContentType.Username, placeholder = "email@example.com")
+        PasswordField(navigator, "password", "Password", password, { password = it }, onDone = ::send, action = {
+            TextLink("Forgot your password?", onClick = { navigator.visit("/forgot-password") })
+        })
         Row(
             Modifier
                 .fillMaxWidth()
@@ -59,14 +54,21 @@ fun LoginScreen(props: StatusProps, navigator: NativeNavigator) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             // The whole row is the control, so a tap on the label counts too.
-            Checkbox(checked = remember, onCheckedChange = null)
-            Text("Remember me", Modifier.padding(start = 12.dp))
+            Checkbox(
+                checked = remember,
+                onCheckedChange = null,
+                colors = CheckboxDefaults.colors(uncheckedColor = MaterialTheme.colorScheme.outlineVariant),
+            )
+            Text(
+                "Remember me",
+                Modifier.padding(start = 12.dp),
+                style = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.Medium),
+            )
         }
 
-        SubmitButton(navigator, "Log in", ready, onClick = ::send)
+        SubmitButton(navigator, "Log in", Modifier.fillMaxWidth(), ready, onClick = ::send)
         FormErrors(navigator, shown = listOf("email", "password"))
 
-        TextButton(onClick = { navigator.visit("/forgot-password") }) { Text("Forgot your password?") }
-        TextButton(onClick = { navigator.visit("/register") }) { Text("Create an account") }
+        LinkLine("Don't have an account?", "Sign up", onClick = { navigator.visit("/register") })
     }
 }
