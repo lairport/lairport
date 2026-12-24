@@ -171,7 +171,7 @@ Six paid plugins add features that the free plugins don't cover. They come with 
 | `secure-storage` | Keeps tokens and secrets in the iOS Keychain and the Android Keystore. | Alpha |
 | `offline` | Holds requests made offline on the phone, and sends them once it's back online. | Beta |
 | `sqlite` | A local SQLite database, with migrations. | Beta |
-| `oauth` | Signs people in with an OAuth provider, such as Auth0, Cognito, or Entra ID, in the system browser. | Alpha |
+| `oauth` | Signs people in with an OAuth provider, in the system browser. | Alpha |
 | `privacy-screen` | Hides the app in the app switcher, and locks it after time away or idle. | Alpha |
 
 > **Caution**
@@ -196,40 +196,128 @@ CARGO_REGISTRIES_LAIRPORT_TOKEN=lrm_...
 
 The token alone isn't enough: the `credential-provider` in `.cargo/config.toml` wins over it until the first variable replaces it.
 
-Biometric login needs a fingerprint or a face enrolled on the phone, so a phone with only a PIN can't use it. Show the option only when `available()` on `native.biometricLogin` returns `true`.
-
 ### Secure Storage
 
-The `secure-storage` plugin keeps secrets in the Keychain and the Android Keystore. Store a token once, then read it back on the next launch, using the `native.secureStorage` methods:
+The `secure-storage` plugin keeps small secrets on the phone, in the Keychain on iOS and encrypted with a key in the Android Keystore. Store a value once, then read it back on any later launch, using the `native.secureStorage` methods:
 
 ```ts
-import { native } from '@lairport/core';
+await native.secureStorage.put('door_code', '4821');
 
-await native.secureStorage.put('api_token', { value: token });
+const code = await native.secureStorage.get<string>('door_code');
 
-const saved = await native.secureStorage.get<{ value: string }>('api_token');
-
-await native.secureStorage.forget('api_token');
+await native.secureStorage.forget('door_code');
 ```
+
+This protects a secret from someone who copies the phone's files. It doesn't protect it from your own pages: every script on them can read a plain secret without asking the user, and so can a script that someone injects. Keep long-lived tokens, such as refresh tokens and API tokens, on your server. To keep a login behind Face ID, use [biometric login](#biometric-login) instead.
+
+On Android, the Keystore can fail for a moment. `get` and `put` then reject with the code `keystore_unavailable`, and the stored secret is kept. Try again after a short wait, and don't treat the user as signed out:
+
+```ts title="resources/js/lib/read-secret.ts"
+import { native, NativeError } from '@lairport/core';
+
+/** Reads a secret, and tries again when the phone can't read it for a moment. */
+export async function readSecret(key: string, tries = 3): Promise<string | undefined> {
+    try {
+        return await native.secureStorage.get<string>(key);
+    } catch (error) {
+        if (tries <= 1 || !(error instanceof NativeError) || error.code !== 'keystore_unavailable') {
+            throw error;
+        }
+
+        await new Promise((resolve) => setTimeout(resolve, 500));
+
+        return readSecret(key, tries - 1);
+    }
+}
+```
+
+If the last try fails too, tell the user that the phone can't read the secret now, and offer a button that tries again.
 
 ### Biometric Login
 
-The `biometric-login` plugin signs people back in with Face ID, Touch ID, or a fingerprint. Offer it after a login with "remember me", and check `available()` first, since a phone with only a PIN can't use it:
+The `biometric-login` plugin signs people back in with Face ID, Touch ID, or a fingerprint when their session has ended. It protects the login that "remember me" made, so offer it after a login with that box ticked. Without one, `enable()` rejects. A phone with only a PIN can't use it, so check `available()` first:
 
 ```ts
-// After a login with "remember me":
+// After a login with "remember me". Someone else's login must not stay behind the button:
+if ((await native.biometricLogin.account()) !== user.email) {
+    await native.biometricLogin.disable();
+}
+
 if (await native.biometricLogin.available()) {
-    await native.biometricLogin.enable('Use Face ID to log in to Acme');
+    await native.biometricLogin.enable('Use Face ID to log in to Acme', { account: user.email });
 }
-
-// On the login page:
-if (await native.biometricLogin.login('Log in to Acme')) {
-    router.visit('/dashboard');
-}
-
-// When the user logs out:
-await native.biometricLogin.disable();
 ```
+
+The phone keeps one login, and `account` says whose it is. On your login page, `account()` reads it back, so the button can say "Log in as taylor@example.com":
+
+```tsx title="resources/js/components/biometric-login-button.tsx"
+import { router } from '@inertiajs/react';
+import { native } from '@lairport/core';
+import { useEffect, useState } from 'react';
+
+export default function BiometricLoginButton() {
+    const [enabled, setEnabled] = useState(false);
+    const [account, setAccount] = useState<string | null>(null);
+    const [message, setMessage] = useState<string>();
+
+    useEffect(() => {
+        native.biometricLogin.enabled().then(setEnabled).catch(console.error);
+        native.biometricLogin.account().then(setAccount).catch(console.error);
+    }, []);
+
+    async function logIn() {
+        const { ok, reason } = await native.biometricLogin.loginResult('Log in to Acme', { verify: '/dashboard' });
+
+        if (ok) {
+            router.visit('/dashboard');
+            return;
+        }
+
+        if (reason === 'lockedOut') {
+            setMessage('Too many tries. Log in with your password.');
+        } else if (reason !== 'cancelled') {
+            setMessage("That didn't work. Log in with your password.");
+        }
+
+        // A login that your server refused is forgotten, so the button goes away.
+        setEnabled(await native.biometricLogin.enabled());
+    }
+
+    return (
+        <>
+            {enabled && (
+                <button type="button" onClick={() => logIn().catch(console.error)}>
+                    {account ? `Log in as ${account}` : 'Log in with Face ID or fingerprint'}
+                </button>
+            )}
+            {message && <p>{message}</p>}
+        </>
+    );
+}
+```
+
+The phone can't know that your server has ended a login. Pass `verify` with a page that needs a login, and the app asks your server before it answers. On a `401`, it forgets the login and gives the reason `rejected`. Without an answer, such as when the phone is offline, it keeps the login.
+
+`loginResult()` and `enableResult()` say why a login did not go through. If you only need to know whether it did, `login()` and `enable()` take the same arguments and resolve `true` or `false`. These are the reasons:
+
+| Reason | What happened |
+| --- | --- |
+| `cancelled` | The user closed the prompt. |
+| `notEnabled` | No login is protected on this phone, or it was lost because a new face or fingerprint was enrolled. |
+| `notAvailable` | The phone has no face or fingerprint enrolled, or this isn't the phone app. |
+| `lockedOut` | Too many tries failed, so the phone refuses more for now. |
+| `rejected` | Your server no longer accepts the login. Only `loginResult` with `verify` gives it. |
+| `failed` | Anything else. `message` may hold the phone's own text. |
+
+When the user logs out, forget the login on the phone before you post to your logout route:
+
+```ts
+await native.biometricLogin.disable();
+
+router.post('/logout');
+```
+
+On your server, `auth.logout()` ends the remembered login on every device, so logging out on a laptop also ends the one behind Face ID on the phone. `auth.logout_current_device()` ends only the login of the device that asks. [Staying Logged In on Other Devices](/auth-and-security/#staying-logged-in-on-other-devices) shows how to use it.
 
 ### Privacy Screen
 
@@ -251,16 +339,25 @@ If you would also like the app to lock while it stays open, after a while withou
 await native.privacyScreen.lockAfterIdle(10 * 60);
 ```
 
+Either lock also hides the app in the app switcher, without `enable()`. On Android, `enable()` and both locks block screenshots and screen recordings too, so your users can't take a screenshot of a receipt to send to someone.
+
+A lock needs a PIN or passcode on the phone. Without one there is nothing to ask for, and the app opens unasked.
+
+A locked app stays locked when the user force quits it and opens it again. Passing `null` to `lockAfter` and `lockAfterIdle` turns the locks off for the next time, but it doesn't unlock an app that is locked. Only the user does that. The lock covers the screen, and doesn't end the session on your server.
+
 ### OAuth Sign-In
 
-The `oauth` plugin signs people in with a provider such as Auth0, Cognito, or Entra ID, in the system browser. Name the provider's endpoints and your client ID, then send the identity token to your server. Add a scheme under `[deep_links]` in `lairport.toml` first, so the provider can send people back to the app:
+The `oauth` plugin signs people in with an OAuth provider, in the system browser and with PKCE. Add a scheme under `[deep_links]` in `lairport.toml` first, so the provider can send people back to the app. Then add the address that `native.oauth.redirectUri()` gives, such as `acme://lairport/oauth`, to the provider's allowed callback URLs.
+
+Name the provider's endpoints and your client ID, and post the ID token to your server. The `nonce` is a random value that your server made and shares with the page:
 
 ```ts
 const tokens = await native.oauth.signIn({
     authorizeUrl: 'https://acme.us.auth0.com/authorize',
     tokenUrl: 'https://acme.us.auth0.com/oauth/token',
     clientId: 'k3Yb…',
-    scopes: ['openid', 'profile', 'email', 'offline_access'],
+    scopes: ['openid', 'profile', 'email'],
+    params: { nonce },
 });
 
 if (tokens) {
@@ -268,7 +365,83 @@ if (tokens) {
 }
 ```
 
+> **Caution**
+>
+> Anyone can post to that route. A token that your server decodes but doesn't verify lets anyone log in as anyone.
+
+Your server checks the token with `lairport::oauth::IdTokenVerifier`, which needs the `oauth` feature of `lairport-laravel` in your `Cargo.toml`. It keeps the nonce in the session until a sign-in uses it, so the page can try again. [Verifying a Provider's Sign-In](/auth-and-security/#verifying-a-providers-sign-in) shows the feature, the full handler, and the page.
+
+`signIn` resolves `null` when the user closes the sign-in page, and in a browser and the desktop app, where you sign people in on the web instead.
+
 The provider's endpoints must use `https`. Plain `http` works only for `127.0.0.1` and `localhost` on the phone itself.
+
+#### When the User Leaves the Sign-In
+
+Some people leave the sign-in page to read a code in their email or an authenticator app. On Android, two things can happen then.
+
+If they come back with a tap on your app's icon, Android closes the sign-in page, and the app opens it again from the start. The sign-in goes on, but a code they were sent for the first page may not work anymore.
+
+If Android closes your app in the meantime, the page that called `signIn` is gone. The app finishes the sign-in when the provider sends the user back, up to 10 minutes after it began, and holds the tokens for `pendingResult()`. Call it when your login page mounts, and post the tokens in the same way:
+
+```ts
+useEffect(() => {
+    native.oauth
+        .pendingResult()
+        .then((tokens) => {
+            if (tokens) router.post('/auth/mobile', { id_token: tokens.idToken });
+        })
+        .catch(console.error);
+}, []);
+```
+
+It gives the tokens once, and `null` when there are none. On an iPhone it always resolves `null`.
+
+#### Coming Back Over HTTPS
+
+Some providers accept only `https` callback URLs. Add your server's host to `hosts` under `[deep_links]`, then pass the address on that host as `redirectUri`:
+
+```ts
+const redirectUri = await native.oauth.redirectUri({ https: true });
+
+if (redirectUri) {
+    const tokens = await native.oauth.signIn({ ...provider, redirectUri });
+}
+```
+
+The address is `https://acme.com/lairport/oauth`, on the first of your `hosts` that has no wildcard. Add it to the provider's allowed callback URLs. On an iPhone it needs iOS 17.4 or later, and `signIn` rejects with the code `https_redirect_unsupported` before that.
+
+Deploy your server before a provider sends anyone to that address. It must run version 0.14 or later of `lairport-laravel`, with `oauth = true` under `[plugins]` in its `lairport.toml`. It then serves a page at `/lairport/oauth`, for a phone that opens the address in the browser instead of your app. The page has an "Open the app" link, which finishes the sign-in.
+
+#### Signing Out
+
+Logging out of your app doesn't log the user out at the provider, so the next sign-in may go through without a password. To end the provider's session too, open its logout page with `signOut`, then log out of your app:
+
+```ts
+await native.oauth
+    .signOut({
+        clientId: 'k3Yb…',
+        endSessionUrl: 'https://acme.us.auth0.com/oidc/logout',
+    })
+    .catch(console.error);
+
+router.post('/logout');
+```
+
+The logout page sends people back to the same address as the sign-in. Register it with the provider as an allowed logout URL as well, or the user stays on the provider's page. Pass `redirectUri` here too if you sign in over `https`, and `idToken` if your provider asks for it.
+
+If the page holds a refresh token, pass it as `refreshToken` with the provider's `revocationUrl`, and `signOut` revokes it first. If that fails, it rejects, and the logout page doesn't open. It resolves `false` when the user closes the logout page.
+
+On a phone that people share, don't rely on the logout alone. Ask the provider for the password at each sign-in, with `prompt`:
+
+```ts
+const tokens = await native.oauth.signIn({ ...provider, params: { nonce, prompt: 'login' } });
+```
+
+#### Which Providers Work
+
+The plugin uses the authorization code flow with PKCE, for an app that is registered as a native or public client. We have tested it only against a small provider of our own, and have no recorded test with a real one yet. Try yours in a test app before you depend on it.
+
+It doesn't work with Google directly on Android, because Google doesn't accept a custom scheme there and wants its own sign-in library. Put a broker between them, a provider that offers Google as one of its logins.
 
 ### SQLite
 
@@ -285,6 +458,62 @@ const drafts = await native.db.select('SELECT * FROM drafts ORDER BY id DESC');
 ```
 
 Pages can't attach other database files or write SQLite's own schema tables, so make every schema change with `migrate`.
+
+The database files are not encrypted. They go with the phone's backups, and any script on your app's pages can read all of them, whichever user they belong to. Keep passwords, tokens, and other secrets out of them.
+
+#### A Database for Each User
+
+When people share a phone, give each of them a database of their own. Call `use` with a name, then `migrate`, because a new database is empty. The app goes back to the default database when it restarts, so do both on each page load, before any query:
+
+```ts title="resources/js/lib/database.ts"
+import { native } from '@lairport/core';
+
+const migrations = {
+    '2026_12_04_000000_create_drafts': 'CREATE TABLE drafts (id INTEGER PRIMARY KEY, title TEXT NOT NULL)',
+};
+
+/** Opens the user's database. Await it on each page before the first query. */
+export async function openDatabase(user: { id: number }): Promise<void> {
+    await native.db.use(`user-${user.id}`);
+    await native.db.migrate(migrations);
+}
+```
+
+If `use` rejects, such as in an app you released before Lairport 0.14, the database from before is still in use. Don't run any query then, or one user sees another's rows. `native.db.use(null)` goes back to the default database.
+
+A name may have letters, digits, `-`, and `_`. Two names that differ only in case, such as `user-Ab` and `user-aB`, are one file on a disk that ignores case, as on most Macs, where the iOS Simulator keeps its files. So build names from an ID that doesn't depend on case.
+
+To delete the current database with all its rows, such as at logout, call `wipe`. Rows that your server doesn't have yet are lost, so send them first. The next query opens a new, empty database, so migrate again before it:
+
+```ts
+await native.db.wipe();
+```
+
+#### Changing the Schema Later
+
+Your pages change with each deploy, but the database stays on the phone. If you roll back a deploy, the older pages meet the newer database. So a migration should only add tables, or columns that are nullable or have a default, and the release before it still works. When a column is no longer used, drop it some releases later.
+
+There is no down step. To undo a change, add another migration.
+
+By default, `migrate` ignores migrations that the phone has and the page doesn't, and warns in the console. If your pages can't work with a newer database, pass `newer: 'throw'`, and ask the user to reload:
+
+```ts
+import { native, NewerSchemaError } from '@lairport/core';
+
+export async function migrate(migrations: Record<string, string>): Promise<void> {
+    try {
+        await native.db.migrate(migrations, { newer: 'throw' });
+    } catch (error) {
+        if (error instanceof NewerSchemaError) {
+            await native.toast('This page is out of date. Close the app and open it again.');
+        }
+
+        throw error;
+    }
+}
+```
+
+Foreign keys are on for your queries and off during a migration, so you may rebuild a table without losing the rows that point at it. This also means that `ON DELETE CASCADE` does nothing in a migration. One that deletes a parent row must delete its child rows too, or it is rolled back.
 
 ### Offline Requests
 
