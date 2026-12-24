@@ -467,7 +467,7 @@ fn install(project: &Project, features: &[Feature], dry_run: bool) -> Result<()>
             Feature::NativeScreens => {
                 ui::success(format!("Added {}.", installed.files.join(" and ")));
                 ui::info(format!(
-                    "Register a screen in each for a page's Inertia component, such as `\"Receipts/Show\"`, then add a rule to {config_file}:\n\n    [[rules]]\n    patterns = [\"^/receipts/[^/]+$\"]\n    presentation = \"native\"\n"
+                    "For each page, declare its props, a `Decodable` struct in Swift and a `@Serializable` class in Kotlin, and write a screen that draws them. Register both under the page's Inertia component, such as `\"Receipts/Show\"`, then add a rule to {config_file}:\n\n    [[rules]]\n    patterns = [\"^/receipts/[^/]+$\"]\n    presentation = \"native\"\n"
                 ));
             }
             _ if installed.changes.iter().any(|change| change.starts_with("[plugins]")) => {

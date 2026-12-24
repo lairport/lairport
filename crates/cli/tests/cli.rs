@@ -2218,7 +2218,7 @@ fn commands_outside_a_project_explain_how_to_start() {
         .stderr(predicate::str::contains("project::not_found"));
 }
 
-/// The CLI reference and JSON Schema in docs/reference are generated. The docs site imports them,
+/// The CLI reference, JSON Schema, and plugin table in docs/reference are generated. The docs site imports them,
 /// so this fails when they drift. Regenerate with `UPDATE_DOCS=1 cargo test -p lairport`.
 #[test]
 fn generated_docs_are_up_to_date() {
@@ -2228,7 +2228,8 @@ fn generated_docs_are_up_to_date() {
     schema.push('\n');
 
     let mut stale = Vec::new();
-    for (name, contents) in [("cli.md", cli), ("lairport.schema.json", schema)] {
+    let plugins = lairport_config::plugins_reference();
+    for (name, contents) in [("cli.md", cli), ("lairport.schema.json", schema), ("plugins.md", plugins)] {
         let path = docs.join(name);
         if std::env::var_os("UPDATE_DOCS").is_some() {
             std::fs::create_dir_all(&docs).unwrap();
@@ -2238,6 +2239,34 @@ fn generated_docs_are_up_to_date() {
         }
     }
     assert!(stale.is_empty(), "docs/reference/{stale:?} are out of date; run `UPDATE_DOCS=1 cargo test -p lairport`");
+}
+
+/// The guides name every plugin: the table of plugins and the status page each `[plugins]` key, and
+/// the licensing page each free plugin in `plugins/`.
+#[test]
+fn plugin_docs_match_the_registry() {
+    let repository = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let page = |name: &str| std::fs::read_to_string(repository.join("docs-site/src/content/docs").join(name)).unwrap();
+    let (table, status, licensing) = (page("native-plugins.mdx"), page("status.mdx"), page("licensing.mdx"));
+
+    let mut missing = Vec::new();
+    for key in lairport_config::PLUGINS.iter().map(|plugin| plugin.key) {
+        if !table.lines().any(|line| line.starts_with(&format!("| `{key}` |"))) {
+            missing.push(format!("native-plugins.mdx has no row for `{key}`"));
+        }
+        if !status.contains(&format!("`{key}`")) {
+            missing.push(format!("status.mdx doesn't name `{key}`"));
+        }
+    }
+    for folder in std::fs::read_dir(repository.join("plugins")).unwrap().map(|entry| entry.unwrap().path()) {
+        let name = folder.file_name().unwrap().to_str().unwrap();
+        if folder.join("Cargo.toml").exists() && !licensing.contains(&format!("`{name}`")) {
+            missing.push(format!("licensing.mdx doesn't name `{name}`"));
+        }
+    }
+    missing.sort();
+    missing.dedup();
+    assert!(missing.is_empty(), "in docs-site/src/content/docs:\n{}", missing.join("\n"));
 }
 
 #[test]
@@ -7687,6 +7716,8 @@ route.get("/settings/password", passwords::edit);
         .args(["install", "native-screens"])
         .assert()
         .success()
+        .stderr(predicate::str::contains("Native screens are in alpha"))
+        .stderr(predicate::str::contains("a `Decodable` struct in Swift and a `@Serializable` class in Kotlin"))
         .stderr(predicate::str::contains("presentation = \"native\""));
     let swift = std::fs::read_to_string(root.join("apps/native/ios/Screens/Screens.swift")).unwrap();
     let kotlin = std::fs::read_to_string(root.join("apps/native/android/screens/Screens.kt")).unwrap();

@@ -186,7 +186,7 @@ Writes lairport.toml, the Tauri v2 shell in apps/native, and the crates/shared c
   - `hybrid`:
     shadcn's interface in a WebView, with the native tab bar in place of its sidebar
   - `native`:
-    The hybrid kit, with the dashboard and login as SwiftUI and Compose screens
+    The hybrid kit, with its pages drawn as SwiftUI and Compose screens, and an example resource (alpha)
 
 ## `lairport install`
 
@@ -310,7 +310,7 @@ Checks lairport.toml, the workspace, Rust, the Tauri CLI, Node, and the iOS, And
 
 ### Options
 
-* `--release` — Also check what a store release needs: a production server.url, signing keys, and the store credentials `submit` uses. `doctor desktop --release` on a Mac checks your Developer ID and the notarization key
+* `--release` — Also check what a store release needs: a production server.url, signing keys, and the store credentials `submit` uses. It asks your live server for a page and its link files, and builds your server to list its routes, so a first run can take minutes. `doctor desktop --release` on a Mac also checks your Developer ID and the notarization key
 * `--profile <NAME>` — With --release, check the app this build profile makes, such as staging. Default: production
 * `--fix` — Run the fix of each failure and warning that has one, asking before each, then check again. Without a terminal to ask in, it needs --yes. It lists the fixes you run yourself
 * `-y`, `--yes` — With --fix, run the fixes without asking. The ones you run yourself still don't run
@@ -386,7 +386,7 @@ Creates the Xcode or Gradle project in apps/native/gen if it is missing, generat
   - `linux`:
     The .AppImage, .deb, and .rpm
   - `windows`:
-    The -setup.exe and .msi
+    The -setup.exe
   - `macos`:
     The .dmg, which needs a Mac builder (coming soon)
 
@@ -1008,7 +1008,7 @@ Link your app to the GitHub repo Lairport Cloud builds it from.
 
 Takes the repo as owner/name, else `repo` under [cloud] in lairport.toml, else the checkout's origin remote. The dashboard's New build and automations then build its default branch, or the one --branch names. Lairport's GitHub App must be installed on the repo, and its lairport.toml must have this app's id.
 
-Without [cloud], link adds it, with the automations and environment names Lairport Cloud holds. With it, link creates the automations and environments it lists and asks for each missing value, hidden for secrets; it never removes what only Lairport Cloud has. Link again to change the repo or branch. Needs `lairport login`.
+Without [cloud], link adds it, with the automations and environment names Lairport Cloud holds. With it, link creates the automations and environments it lists and asks for each missing value, hidden for secrets; it never removes what only Lairport Cloud has. A new automation starts with the paths your app is built from, so a push that only changes the website builds nothing. Link again to change the repo or branch. Needs `lairport login`.
 
 **Usage:** `lairport link [OPTIONS] [REPO]`
 

@@ -138,6 +138,33 @@ mod tests {
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
+    #[test]
+    fn the_skill_stays_small() {
+        for (path, text) in files() {
+            let text = std::str::from_utf8(text).unwrap();
+            if path.ends_with("SKILL.md") {
+                assert!(text.len() <= 25_000, "{path} is {} bytes; move a part of it to a reference", text.len());
+            }
+            // Agents load this one for every change to the app.
+            if path.contains("building-native-apps") {
+                let long =
+                    text.lines().filter(|line| line.trim_start().starts_with("- ") && line.chars().count() > 600);
+                assert_eq!(long.collect::<Vec<_>>(), Vec::<&str>::new(), "{path}: split these bullets");
+            }
+        }
+    }
+
+    #[test]
+    fn the_skills_front_matter_is_valid_yaml() {
+        for skill in &SKILLS {
+            let front = skill.text.strip_prefix("---\n").and_then(|text| text.split_once("\n---\n")).unwrap().0;
+            let front =
+                &yaml_rust2::YamlLoader::load_from_str(front).unwrap_or_else(|e| panic!("{}: {e}", skill.name))[0];
+            assert_eq!(front["name"].as_str(), Some(skill.name));
+            assert!(front["description"].as_str().is_some_and(|text| !text.is_empty()), "{}", skill.name);
+        }
+    }
+
     /// The `lairport ...` commands in code spans and at the start of a line in code blocks.
     fn lairport_commands(text: &str) -> Vec<&str> {
         let mut in_block = false;

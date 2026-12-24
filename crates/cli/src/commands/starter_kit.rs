@@ -18,7 +18,8 @@ use crate::{source, ui};
 pub enum StarterKit {
     /// shadcn's interface in a WebView, with the native tab bar in place of its sidebar.
     Hybrid,
-    /// The hybrid kit, with the dashboard and login as SwiftUI and Compose screens.
+    /// The hybrid kit, with its pages drawn as SwiftUI and Compose screens, and an example resource
+    /// (alpha).
     Native,
 }
 

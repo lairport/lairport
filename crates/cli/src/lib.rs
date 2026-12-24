@@ -282,8 +282,9 @@ pub enum Command {
     ///
     /// Without [cloud], link adds it, with the automations and environment names Lairport Cloud
     /// holds. With it, link creates the automations and environments it lists and asks for each
-    /// missing value, hidden for secrets; it never removes what only Lairport Cloud has. Link again
-    /// to change the repo or branch. Needs `lairport login`.
+    /// missing value, hidden for secrets; it never removes what only Lairport Cloud has. A new
+    /// automation starts with the paths your app is built from, so a push that only changes the
+    /// website builds nothing. Link again to change the repo or branch. Needs `lairport login`.
     Link {
         /// The repo, such as acme/notes.
         repo: Option<String>,
@@ -870,8 +871,9 @@ pub struct DoctorArgs {
     pub platform_option: Option<Platform>,
 
     /// Also check what a store release needs: a production server.url, signing keys, and the
-    /// store credentials `submit` uses. `doctor desktop --release` on a Mac checks your Developer
-    /// ID and the notarization key.
+    /// store credentials `submit` uses. It asks your live server for a page and its link files, and
+    /// builds your server to list its routes, so a first run can take minutes. `doctor desktop
+    /// --release` on a Mac also checks your Developer ID and the notarization key.
     #[arg(long)]
     pub release: bool,
 
@@ -1178,7 +1180,7 @@ pub enum ConfigCommand {
 pub enum DesktopTarget {
     /// The .AppImage, .deb, and .rpm.
     Linux,
-    /// The -setup.exe and .msi.
+    /// The -setup.exe.
     Windows,
     /// The .dmg, which needs a Mac builder (coming soon).
     Macos,
@@ -1275,10 +1277,11 @@ fn needs_project(command: &Command) -> bool {
 
 /// The parts of the release in alpha that `command` uses on `host`. Android builds and `submit
 /// android` are stable, and the CLI on Linux and iOS are beta; push notifications on iOS, desktop,
-/// other hosts, the newer paid plugins, and App Store submission are alpha. Only `init` and `doctor`
-/// name the host. `push` is whether the app has push notifications.
+/// other hosts, native screens, the newer paid plugins, and App Store submission are alpha. Only
+/// `init` and `doctor` name the host. `push` is whether the app has push notifications.
 fn alpha_parts(command: &Command, host: &str, push: bool) -> Vec<String> {
     use commands::install::Feature;
+    use commands::starter_kit::StarterKit;
 
     let mut parts = Vec::new();
     let platform = match command {
@@ -1314,10 +1317,12 @@ fn alpha_parts(command: &Command, host: &str, push: bool) -> Vec<String> {
                         parts.push(feature.name().replace('-', " "))
                     }
                     Feature::Oauth => parts.push("OAuth sign-in".to_owned()),
+                    Feature::NativeScreens => parts.push("native screens".to_owned()),
                     _ => {}
                 }
             }
         }
+        Command::Init(args) if args.starter_kit == Some(StarterKit::Native) => parts.push("native screens".to_owned()),
         Command::Devices => parts.push("`lairport devices`".to_owned()),
         Command::Screenshot(_) => parts.push("`lairport screenshot`".to_owned()),
         Command::Verify(_) => parts.push("`lairport verify`".to_owned()),
@@ -1348,7 +1353,8 @@ fn ios_push(command: &Command, cwd: &std::path::Path) -> bool {
 fn alpha_warning(parts: &[String]) -> Option<String> {
     let (last, rest) = parts.split_last()?;
     let list = if rest.is_empty() { last.clone() } else { format!("{} and {last}", rest.join(", ")) };
-    let verb = if rest.is_empty() && !last.starts_with("push notifications") { "is" } else { "are" };
+    let plural = ["push notifications", "native screens"].iter().any(|part| last.starts_with(part));
+    let verb = if rest.is_empty() && !plural { "is" } else { "are" };
     let mut sentence = format!("{list} {verb} in alpha, so expect rough edges.");
     if !sentence.starts_with("iOS") && !sentence.starts_with('`') {
         sentence[..1].make_ascii_uppercase();
@@ -1634,6 +1640,11 @@ mod tests {
             warning("Linux", &["install", "secure-storage"]).as_deref(),
             Some("Secure storage is in alpha, so expect rough edges.")
         );
+        for args in [&["install", "native-screens"][..], &["init", "--starter-kit=native"]] {
+            let expected = "Native screens are in alpha, so expect rough edges.";
+            assert_eq!(warning("Linux", args).as_deref(), Some(expected), "{args:?}");
+        }
+        assert_eq!(warning("Linux", &["init", "--starter-kit"]), None, "the hybrid kit");
         assert_eq!(
             warning("macOS", &["submit", "ios"]).as_deref(),
             Some("Store submission on iOS is in alpha, so expect rough edges.")
