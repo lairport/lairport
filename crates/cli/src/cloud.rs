@@ -24,7 +24,7 @@ use crate::commands::release::with_profile;
 use crate::commands::submit::{confirm_release, play_track, release_steps, warn_about_media};
 use crate::http::Progress;
 use crate::play::Release;
-use crate::project::{PRODUCTION, Project, cannot_read, cannot_write};
+use crate::project::{NATIVE_DIR, PRODUCTION, Project, cannot_read, cannot_write, member_dirs, workspace_path};
 use crate::{DesktopTarget, Platform, ui};
 
 /// Above this size, warn that the project is unusually large. The cloud enforces the plan's limit.
@@ -706,43 +706,17 @@ fn check_uncommitted(root: &Path, submit: bool, allow_dirty: bool) -> Result<boo
     ui::answer(cliclack::confirm("Send them to Google Play as they are?").initial_value(false).interact())
 }
 
-/// Before anything is uploaded or charged, checks what a cloud build can't fix: a `path`
-/// dependency outside the app, which the upload leaves behind, and paid plugins on a plan that
-/// doesn't include them. The cloud serves the paid plugins to the account that builds.
+/// Before anything is uploaded or charged, checks what a cloud build can't fix: a path outside the
+/// app, which the upload leaves behind, and paid plugins on a plan that doesn't include them. The
+/// cloud serves the paid plugins to the account that builds.
 fn check_sources(project: &Project, config: &Config) -> Result<()> {
-    let root = std::fs::canonicalize(&project.root).map_err(cannot_read(&project.root))?;
-    let mut outside = Vec::new();
-    for manifest in ["Cargo.toml", "apps/native/Cargo.toml", "crates/shared/Cargo.toml"] {
-        let file = project.root.join(manifest);
-        let Ok(doc) = std::fs::read_to_string(&file).unwrap_or_default().parse::<toml::Table>() else { continue };
-        let dir = file.parent().unwrap_or(&project.root);
-        let mut tables: Vec<&toml::Table> = ["dependencies", "build-dependencies"]
-            .iter()
-            .filter_map(|key| doc.get(*key).and_then(|v| v.as_table()))
-            .collect();
-        if let Some(targets) = doc.get("target").and_then(|v| v.as_table()) {
-            for target in targets.values().filter_map(|v| v.as_table()) {
-                tables.extend(
-                    ["dependencies", "build-dependencies"]
-                        .iter()
-                        .filter_map(|k| target.get(*k).and_then(|v| v.as_table())),
-                );
-            }
-        }
-        for (name, dep) in tables.into_iter().flatten() {
-            let Some(path) = dep.get("path").and_then(|v| v.as_str()) else { continue };
-            let inside = std::fs::canonicalize(dir.join(path)).is_ok_and(|full| full.starts_with(&root));
-            if !inside {
-                outside.push(format!("{name} ({path}, in {manifest})"));
-            }
-        }
-    }
+    let outside = outside_paths(project)?;
     if !outside.is_empty() {
         return Err(miette!(
             code = "cloud::path_outside_app",
             help = "a cloud build gets only this app's folder; depend on these from a registry, or move them inside the app",
             "{} outside the app, so the cloud build can't find {}: {}",
-            if outside.len() == 1 { "a path dependency points" } else { "path dependencies point" },
+            if outside.len() == 1 { "a Cargo path points" } else { "Cargo paths point" },
             if outside.len() == 1 { "it" } else { "them" },
             outside.join(", ")
         ));
@@ -770,6 +744,145 @@ fn check_sources(project: &Project, config: &Config) -> Result<()> {
     })?;
     ui::info(format!("Your plan includes the paid plugins, so the cloud build downloads {}.", paid.join(", ")));
     Ok(())
+}
+
+/// Each path in the app's `Cargo.toml` files that leaves its folder, and so the upload. It reads the
+/// root, every workspace member, `apps/native`, and the crates inside the app they reach by path.
+/// Fails when one of them inherits from a workspace around the app.
+fn outside_paths(project: &Project) -> Result<Vec<String>> {
+    let root = std::fs::canonicalize(&project.root).map_err(cannot_read(&project.root))?;
+    let read = |dir: &Path| std::fs::read_to_string(dir.join("Cargo.toml")).ok()?.parse::<toml::Table>().ok();
+    let native = root.join(NATIVE_DIR);
+    let own_native = project.native_workspace();
+    // Cargo skips an excluded folder that only a glob in `members` matches.
+    let named = project.workspace_members();
+    let excluded = |dir: &str| project.workspace_excludes(dir) && !named.iter().any(|member| member == dir);
+
+    let mut members = project.workspace_member_dirs();
+    members.retain(|dir| !excluded(dir));
+    if own_native {
+        members.extend(native_members(&native));
+    }
+    let mut outside = Vec::new();
+    // Each crate to read, and whether Cargo reads its dev-dependencies, as it does for a member.
+    let mut crates = vec![(root.clone(), true), (native.clone(), true)];
+    for member in members {
+        match std::fs::canonicalize(root.join(&member)) {
+            Ok(dir) if dir.starts_with(&root) => crates.push((dir, true)),
+            Ok(_) => outside.push(format!("{member} (a workspace member)")),
+            // Cargo names a missing member itself.
+            Err(_) => {}
+        }
+    }
+
+    let mut next = 0;
+    while let Some((dir, member)) = crates.get(next).cloned() {
+        next += 1;
+        let Some(doc) = read(&dir) else { continue };
+        let file = ui::relative(&dir.join("Cargo.toml"), &root);
+        // The folder of the workspace this crate inherits from.
+        let workspace = if doc.contains_key("workspace") {
+            &dir
+        } else if own_native && dir.starts_with(&native) {
+            &native
+        } else {
+            &root
+        };
+        let inherited = read(workspace).and_then(|mut doc| doc.remove("workspace"));
+        if inherited.is_none() && project.enclosing_workspace().is_some() && inherits(&doc) {
+            return Err(miette!(
+                code = "cloud::app_in_larger_workspace",
+                help = format!(
+                    "in {file}, replace each `workspace = true` with the value itself, or build on this machine without `--cloud`"
+                ),
+                "this app uses its parent workspace's Cargo.toml, which isn't uploaded (`workspace = true` in {file})"
+            ));
+        }
+
+        let mut dependencies: Vec<_> =
+            dependencies(&doc, member).into_iter().map(|(name, dependency)| (name, dependency, true)).collect();
+        if dir == root || (own_native && dir == native) {
+            dependencies.extend(patches(&doc).into_iter().map(|(name, patch)| (name, patch, false)));
+        }
+        for (name, dependency, joins) in dependencies {
+            // `workspace = true` takes the path from the workspace's own Cargo.toml.
+            let (dependency, from) = if is_inherited(dependency) {
+                let shared = inherited.as_ref().and_then(|workspace| workspace.get("dependencies")?.get(name));
+                let Some(shared) = shared else { continue };
+                (shared, workspace)
+            } else {
+                (dependency, &dir)
+            };
+            let Some(path) = dependency.get("path").and_then(toml::Value::as_str) else { continue };
+            match std::fs::canonicalize(from.join(path)) {
+                Ok(found) if found.starts_with(&root) => {
+                    if !crates.iter().any(|(dir, _)| *dir == found) {
+                        // Cargo makes a path dependency in the workspace's folder a member, but not a patch.
+                        let member = joins && !excluded(&ui::relative(&found, &root));
+                        crates.push((found, member));
+                    }
+                }
+                _ => {
+                    let file = ui::relative(&from.join("Cargo.toml"), &root);
+                    let path = format!("{name} ({path}, in {file})");
+                    if !outside.contains(&path) {
+                        outside.push(path);
+                    }
+                }
+            }
+        }
+    }
+    Ok(outside)
+}
+
+/// The members of the native app's own workspace, relative to the app's root.
+fn native_members(native: &Path) -> Vec<String> {
+    let doc = std::fs::read_to_string(native.join("Cargo.toml")).ok().and_then(|text| text.parse::<toml::Table>().ok());
+    let members = doc.as_ref().and_then(|doc| doc.get("workspace")?.get("members")?.as_array());
+    let members = members.into_iter().flatten().filter_map(|member| member.as_str().map(workspace_path)).collect();
+    member_dirs(native, members).into_iter().map(|member| format!("{NATIVE_DIR}/{member}")).collect()
+}
+
+/// Every dependency in a `Cargo.toml`, those under `[target]` included.
+fn dependencies(doc: &toml::Table, dev: bool) -> Vec<(&str, &toml::Value)> {
+    let targets = doc.get("target").and_then(toml::Value::as_table);
+    let targets = targets.into_iter().flat_map(|targets| targets.values()).filter_map(toml::Value::as_table);
+    let kinds: &[&str] = if dev {
+        &["dependencies", "build-dependencies", "dev-dependencies"]
+    } else {
+        &["dependencies", "build-dependencies"]
+    };
+    std::iter::once(doc)
+        .chain(targets)
+        .flat_map(|table| kinds.iter().filter_map(|kind| table.get(*kind)?.as_table()))
+        .flatten()
+        .map(|(name, dependency)| (name.as_str(), dependency))
+        .collect()
+}
+
+/// Every crate under `[patch]` and `[replace]`, which Cargo reads in a workspace's root only.
+fn patches(doc: &toml::Table) -> Vec<(&str, &toml::Value)> {
+    let sources = doc.get("patch").and_then(toml::Value::as_table);
+    let sources = sources.into_iter().flat_map(|sources| sources.values());
+    sources
+        .chain(doc.get("replace"))
+        .filter_map(toml::Value::as_table)
+        .flatten()
+        .map(|(name, patch)| (name.as_str(), patch))
+        .collect()
+}
+
+/// Whether a value in a `Cargo.toml` is `{ workspace = true }`.
+fn is_inherited(value: &toml::Value) -> bool {
+    value.get("workspace").and_then(toml::Value::as_bool) == Some(true)
+}
+
+/// Whether a crate takes a dependency, its lints or a `[package]` value from its workspace.
+fn inherits(doc: &toml::Table) -> bool {
+    let package = doc.get("package").and_then(toml::Value::as_table);
+    doc.get("lints").is_some_and(is_inherited)
+        || package.is_some_and(|package| package.values().any(is_inherited))
+        || dependencies(doc, true).into_iter().any(|(_, dependency)| is_inherited(dependency))
 }
 
 /// The apps whose credentials a cloud build uses: the one it makes, which a profile can give its own
@@ -1559,7 +1672,7 @@ fn uncommitted(root: &Path) -> std::result::Result<usize, String> {
 
 /// What a Git command prints in `dir`, and nothing outside a checkout. In a checkout that Git can't
 /// read, the first line of its error.
-fn git_output(dir: &Path, args: &[&str]) -> std::result::Result<Vec<u8>, String> {
+pub(crate) fn git_output(dir: &Path, args: &[&str]) -> std::result::Result<Vec<u8>, String> {
     let why = match std::process::Command::new("git").args(args).current_dir(dir).output() {
         Ok(out) if out.status.success() => return Ok(out.stdout),
         Ok(out) => String::from_utf8_lossy(&out.stderr).lines().next().unwrap_or("it gave no reason").to_owned(),
@@ -2049,7 +2162,8 @@ mod tests {
     use std::io::Read as _;
     use std::path::Path;
 
-    use super::{Sources, pack};
+    use super::{Sources, outside_paths, pack};
+    use crate::project::Project;
 
     /// The tarball of the app at `root`, and each file it leaves out with the reason.
     fn packed(root: &Path) -> (Vec<u8>, Vec<(String, &'static str)>) {
@@ -2356,5 +2470,114 @@ mod tests {
         write(dir.path(), &[(".gitignore", "*\n")]);
         git(dir.path(), &["init", "--quiet"]);
         assert_eq!(entries(&packed(root).0), [".gitignore", "Cargo.toml"]);
+    }
+
+    /// What `outside_paths` finds for the app in `app`, inside a temporary folder with `files`. The
+    /// folder also has a crate next to the app, `ui`.
+    fn outside(files: &[(&str, &str)]) -> miette::Result<Vec<String>> {
+        let dir = tempfile::tempdir().unwrap();
+        write(dir.path(), &[("ui/Cargo.toml", "[package]\nname = \"ui\"\n")]);
+        write(dir.path(), files);
+        outside_paths(&Project::find(&dir.path().join("app")).unwrap())
+    }
+
+    const SERVER: &str = "[package]\nname = \"app\"\n[dependencies]\nlaravel-rust = \"0.5\"\n";
+
+    #[test]
+    fn outside_paths_reads_every_dependency_table() {
+        let root = format!(
+            "{SERVER}form = {{ workspace = true }}\ninside = {{ path = \"crates/inside\" }}\n\
+             [dev-dependencies]\ntesting = {{ path = \"../ui\" }}\n\
+             [target.'cfg(unix)'.dev-dependencies]\nunix = {{ path = \"../ui\" }}\n\
+             [workspace]\nmembers = [\"apps/native\", \"crates/*\", \"../ui\"]\nexclude = [\"crates/old\"]\n\
+             [workspace.dependencies]\nform = {{ path = \"../ui\" }}\nunused = {{ path = \"../ui\" }}\n\
+             [patch.crates-io]\npatched = {{ path = \"../ui\" }}\nfork = {{ path = \"vendor/fork\" }}\n\
+             [replace]\n\"replaced:1.0.0\" = {{ path = \"../ui\" }}\n"
+        );
+        let found = outside(&[
+            ("app/Cargo.toml", &root),
+            // Inherits the same path, which is named once.
+            ("app/apps/native/Cargo.toml", "[package]\nname = \"native\"\n[dependencies]\nform.workspace = true\n"),
+            // Not a member by name: Cargo reaches it through the path in crates/inside.
+            ("app/crates/inside/Cargo.toml", "[dependencies]\ndeeper = { path = \"../../deeper\" }\n"),
+            ("app/deeper/Cargo.toml", "[build-dependencies]\ncodegen = { path = \"../../ui\" }\n"),
+            // Cargo reads neither an excluded crate nor the dev-dependencies of a patch.
+            ("app/crates/old/Cargo.toml", "[dependencies]\nold = { path = \"../../../ui\" }\n"),
+            ("app/vendor/fork/Cargo.toml", "[dev-dependencies]\nfork-tests = { path = \"../fork-tests\" }\n"),
+        ])
+        .unwrap();
+        assert_eq!(
+            found,
+            [
+                "../ui (a workspace member)",
+                "form (../ui, in Cargo.toml)",
+                "testing (../ui, in Cargo.toml)",
+                "unix (../ui, in Cargo.toml)",
+                "patched (../ui, in Cargo.toml)",
+                "replaced:1.0.0 (../ui, in Cargo.toml)",
+                "codegen (../../ui, in deeper/Cargo.toml)",
+            ]
+        );
+    }
+
+    #[test]
+    fn outside_paths_reads_a_virtual_workspaces_server() {
+        let found = outside(&[
+            ("app/lairport.toml", ""),
+            ("app/Cargo.toml", "[workspace]\nmembers = [\"server\", \"apps/native\"]\n"),
+            (
+                "app/server/Cargo.toml",
+                "[package]\nname = \"server\"\n[dependencies]\nlaravel-rust = \"0.5\"\nui = { path = \"../../ui\" }\n",
+            ),
+        ]);
+        assert_eq!(found.unwrap(), ["ui (../../ui, in server/Cargo.toml)"]);
+    }
+
+    #[test]
+    fn outside_paths_reads_a_split_apps_native_workspace() {
+        let found = outside(&[
+            (
+                "app/Cargo.toml",
+                &format!("{SERVER}[workspace]\nmembers = [\"crates/shared\"]\nexclude = [\"apps/native\"]\n"),
+            ),
+            ("app/crates/shared/Cargo.toml", "[package]\nname = \"shared\"\n"),
+            (
+                "app/apps/native/Cargo.toml",
+                "[package]\nname = \"native\"\n[dependencies]\nshared = { path = \"../../crates/shared\" }\nui.workspace = true\n\
+                 [workspace]\nmembers = [\"extra\"]\n[workspace.dependencies]\nui = { path = \"../../../ui\" }\n\
+                 [patch.crates-io]\npatched = { path = \"../../../ui\" }\n",
+            ),
+            ("app/apps/native/extra/Cargo.toml", "[dev-dependencies]\nextra-ui = { path = \"../../../../ui\" }\n"),
+        ]);
+        assert_eq!(
+            found.unwrap(),
+            [
+                "ui (../../../ui, in apps/native/Cargo.toml)",
+                "patched (../../../ui, in apps/native/Cargo.toml)",
+                "extra-ui (../../../../ui, in apps/native/extra/Cargo.toml)",
+            ]
+        );
+    }
+
+    #[test]
+    fn outside_paths_refuses_an_app_that_inherits_from_a_larger_workspace() {
+        let parent = ("Cargo.toml", "[workspace]\nmembers = [\"app\", \"app/apps/native\"]\n");
+        for inherited in [
+            "[dependencies]\nserde.workspace = true\n",
+            "[package]\nversion.workspace = true\n",
+            "[lints]\nworkspace = true\n",
+        ] {
+            let error =
+                outside(&[parent, ("app/Cargo.toml", SERVER), ("app/apps/native/Cargo.toml", inherited)]).unwrap_err();
+            assert_eq!(error.code().unwrap().to_string(), "cloud::app_in_larger_workspace");
+            assert!(error.help().unwrap().to_string().starts_with("in apps/native/Cargo.toml, replace each"));
+            assert!(error.to_string().contains("`workspace = true` in apps/native/Cargo.toml"), "{error}");
+        }
+        // Nothing of the parent's is used, or the app has its own workspace.
+        assert!(outside(&[parent, ("app/Cargo.toml", SERVER)]).unwrap().is_empty());
+        let own =
+            format!("{SERVER}[workspace]\nmembers = [\"apps/native\"]\n[workspace.dependencies]\nserde = \"1\"\n");
+        let native = ("app/apps/native/Cargo.toml", "[dependencies]\nserde.workspace = true\n");
+        assert!(outside(&[parent, ("app/Cargo.toml", &own), native]).unwrap().is_empty());
     }
 }
