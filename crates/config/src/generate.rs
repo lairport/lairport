@@ -6999,6 +6999,9 @@ dependencies {{
             .filter_map(|plugin| Some((plugin.guard?, self.platforms_of(plugin))))
             .collect();
         source.push_str(&guards_rs(&guarded, &self.network.hosts));
+        if source.contains(QUEUED_LINES) {
+            source.push_str(QUEUED_RS);
+        }
         let hosts: Vec<String> = self.hosts_in_app().iter().map(|host| format!("{host:?}")).collect();
         let commands: String = self
             .open_commands(commands)
@@ -7079,13 +7082,83 @@ dependencies {{
 /// `only`. A guarded plugin takes two lines, because one can be too long for rustfmt.
 fn register_line(plugin: &crate::Plugin, only: &str) -> String {
     let init = plugin.init;
+    // No other plugin looks for a folder before its command runs.
+    let on_android = only.is_empty() || only.contains("mobile") || only.contains("android");
+    let queued = if plugin.key == "fs" && on_android { QUEUED_LINES } else { "" };
     match plugin.guard {
         Some(guard) => format!(
-            "{only}    let plugin = {init};\n{only}    let builder = builder.plugin(guarded(plugin, {guard}));\n"
+            "{only}    let plugin = {init};\n{queued}{only}    let builder = builder.plugin(guarded(plugin, {guard}));\n"
         ),
         None => format!("{only}    let builder = builder.plugin({init});\n"),
     }
 }
+
+/// Puts [`QUEUED_RS`] around a plugin on Android.
+const QUEUED_LINES: &str = "    #[cfg(target_os = \"android\")]\n    let plugin = queued(plugin);\n";
+
+/// The wrapper in `src/plugins.rs` for a plugin that needs the main thread before its command runs.
+/// Tauri holds the lock of all plugins while a page's call starts, and the main thread takes it for
+/// each page that finishes loading, so each could wait for the other and the app would freeze.
+const QUEUED_RS: &str = r#"
+#[cfg(target_os = "android")]
+use queued::queued;
+
+/// Answers a plugin's calls from pages on a thread of its own, one after the other. The first call
+/// looks for the folders of the plugin's scope on the main thread, which a page that has just loaded
+/// can keep waiting for the call to end.
+#[cfg(target_os = "android")]
+mod queued {
+    use std::error::Error;
+    use std::sync::mpsc::{self, Sender};
+    use std::sync::{Arc, Mutex, PoisonError};
+
+    use serde_json::Value;
+    use tauri::ipc::Invoke;
+    use tauri::plugin::Plugin;
+    use tauri::{AppHandle, Runtime};
+
+    /// The plugin's name, the plugin, and the way its calls go to its thread.
+    pub struct Queued<P, R: Runtime>(&'static str, Arc<Mutex<P>>, Sender<Invoke<R>>);
+
+    pub fn queued<P: Plugin<R> + 'static, R: Runtime>(plugin: P) -> Queued<P, R> {
+        let name = plugin.name();
+        let plugin = Arc::new(Mutex::new(plugin));
+        let (calls, waiting) = mpsc::channel::<Invoke<R>>();
+        let answers = plugin.clone();
+        std::thread::spawn(move || {
+            for invoke in waiting {
+                let command = invoke.message.command().to_owned();
+                let resolver = invoke.resolver.clone();
+                let mut plugin = answers.lock().unwrap_or_else(PoisonError::into_inner);
+                if !plugin.extend_api(invoke) {
+                    resolver.reject(format!("Command {command} not found"));
+                }
+            }
+        });
+        Queued(name, plugin, calls)
+    }
+
+    /// The plugin does nothing else on Android, such as when a page loads.
+    impl<P: Plugin<R>, R: Runtime> Plugin<R> for Queued<P, R> {
+        fn name(&self) -> &'static str {
+            self.0
+        }
+
+        fn initialize(&mut self, app: &AppHandle<R>, config: Value) -> Result<(), Box<dyn Error>> {
+            let mut plugin = self.1.lock().unwrap_or_else(PoisonError::into_inner);
+            plugin.initialize(app, config)
+        }
+
+        fn extend_api(&mut self, invoke: Invoke<R>) -> bool {
+            if let Err(unsent) = self.2.send(invoke) {
+                let stopped = format!("The {} plugin stopped.", self.0);
+                unsent.0.resolver.reject(stopped);
+            }
+            true
+        }
+    }
+}
+"#;
 
 /// The wrapper in `src/plugins.rs` around each plugin with a [`crate::Plugin::guard`].
 /// It forwards every method of `tauri::plugin::Plugin` but the two for a script that runs in pages.
@@ -8869,7 +8942,9 @@ mod tests {
     #[test]
     fn the_wrapper_is_already_formatted() {
         for width in [100, 120] {
-            assert_eq!(rustfmt(GUARDED_RS.trim_start(), width), GUARDED_RS.trim_start(), "at max_width = {width}");
+            for wrapper in [GUARDED_RS, QUEUED_RS] {
+                assert_eq!(rustfmt(wrapper.trim_start(), width), wrapper.trim_start(), "at max_width = {width}");
+            }
         }
     }
 

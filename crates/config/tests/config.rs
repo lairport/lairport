@@ -6069,6 +6069,21 @@ fn a_plugin_says_what_else_it_needs() {
     assert!(Config::parse(&both, "lairport.toml").is_ok());
 }
 
+/// Tauri holds a lock while a call starts, and `fs` asks the main thread for `$DOCUMENT` then. The
+/// main thread takes the same lock for each page that finishes loading.
+#[test]
+fn a_page_that_opens_a_file_as_it_loads_does_not_freeze_android() {
+    let source = |plugins: &str| {
+        Config::parse(&format!("{MINIMAL}\n[plugins]\n{plugins}\n"), "lairport.toml").unwrap().plugins_rs()
+    };
+    let queued = "    #[cfg(target_os = \"android\")]\n    let plugin = queued(plugin);\n";
+    let files = source("fs = true");
+    assert!(files.contains(&format!("{queued}    let builder = builder.plugin(guarded(plugin, guards::fs));\n")));
+    assert!(files.contains("\nmod queued {"), "{files}");
+    let none = source("store = true");
+    assert!(!none.contains("queued"), "{none}");
+}
+
 #[test]
 fn nfc_brings_its_entitlement() {
     const FORMATS: &str = "com.apple.developer.nfc.readersession.formats";
