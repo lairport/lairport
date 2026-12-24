@@ -36,13 +36,15 @@ const KIT_NAMES = {
     huis: 'huis, an open source household app',
     'dont-text-them': 'dont-text-them, an open source game',
 };
-const PLATFORMS = ['ios', 'ios-ipad', 'android', 'android-cloud', 'android-server', 'desktop-macos', 'desktop-windows', 'desktop-linux'];
+const PLATFORMS = ['ios', 'ios-ipad', 'android', 'android-cloud', 'android-server', 'android-previous', 'android-upgrade', 'desktop-macos', 'desktop-windows', 'desktop-linux'];
 const PLATFORM_NAMES = {
     ios: 'iOS simulator',
     'ios-ipad': 'iOS simulator, iPad',
     android: 'Android emulator',
     'android-cloud': 'Android · cloud build',
     'android-server': 'Android · deployed server',
+    'android-previous': 'Android · new pages, last release\'s app',
+    'android-upgrade': 'Android · app upgraded from the last release',
     'desktop-macos': 'macOS desktop',
     'desktop-windows': 'Windows desktop',
     'desktop-linux': 'Linux desktop',

@@ -423,6 +423,8 @@ test('a step taken again starts from the page that the steps before it opened', 
     assert.deepEqual(stepsBefore([{ visit: '/a' }, { fill: { name: 'Apples' } }, { query: '' }], 2), [{ visit: '/a' }, { server: 'up' }]);
     // Nor in a plan that also says where a step leaves the page.
     assert.deepEqual(stepsBefore([{ visit: '/a' }, { fill: { name: 'Apples' } }, { click: 'B', at: '/b' }, { query: '' }], 2), [{ visit: '/a' }, { server: 'up' }]);
+    // The app opens again after its upgrade, and keeps none of the older one's history.
+    assert.deepEqual(stepsBefore([{ visit: '/a' }, { upgrade: true }, { visit: '/b' }, { visit: '/c' }], 3), [{ visit: '/b' }, { server: 'up' }]);
     // A screenshot taken before stays as it was.
     assert.deepEqual(stepsBefore([{ visit: '/a', screen: 'a' }, { click: 'B' }], 1), [{ server: 'up' }, { visit: '/a' }]);
 });

@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# Upgrades an app from make-released-app to this checkout, as a developer does after a release:
+# commits it, adds a command to apps/native/src/lib.rs, runs `lairport upgrade`, and checks that the
+# versions moved, that the native files match, and that the edit is still there. The app then builds
+# with this checkout's lairport crate and @lairport/core, as neither may be published yet.
+#
+#   tests/starter-kits/make-released-app hybrid /tmp/released-app
+#   tests/starter-kits/upgrade-app /tmp/released-app
+#
+# Build the app's APK before this, for run.mjs's android-previous and android-upgrade.
+set -euo pipefail
+
+dir="$(cd "${1:?usage: upgrade-app <dir>}" && pwd)"
+here="$(cd "$(dirname "$0")" && pwd)"
+repo="$(git -C "$here" rev-parse --show-toplevel)"
+lairport="${LAIRPORT:-$repo/target/debug/lairport}"
+[[ -x "$lairport" ]] || (cd "$repo" && cargo build -q -p lairport)
+version="$("$lairport" --version | awk '{ print $2 }')"
+minor="${version%.*}"
+. "$here/kits.sh"
+
+fail() { echo "$1" >&2; exit 1; }
+
+cd "$dir"
+[[ ! -e .git ]] || fail "$dir is a Git repository already. Make the app again with make-released-app."
+git init -q
+git add -A
+git -c user.name=Taylor -c user.email=taylor@example.com -c commit.gpgsign=false commit -qm "The app before its upgrade"
+
+# A command of the developer's own. The visual check asks each app whether it has it.
+lib=apps/native/src/lib.rs
+perl -0pi -e 's/(tauri::Builder::default\(\)\))/$1\n        .invoke_handler(tauri::generate_handler![upgrade_check])/; $_ .= "\n#[tauri::command]\nfn upgrade_check() {}\n"' "$lib"
+grep -q 'generate_handler!\[upgrade_check\]' "$lib" || fail "Couldn't add a command to $lib. Update this script."
+cp "$lib" "$(git rev-parse --git-dir)/edited-lib.rs"
+
+# In place before the upgrade: it runs `cargo update`, which would look for this version on crates.io.
+! grep -q '^\[patch' Cargo.toml || fail "The app's Cargo.toml has a [patch] already. Make the app with make-released-app."
+printf '\n[patch.crates-io]\nlairport-laravel = { path = "%s/crates/laravel" }\n' "$repo" >> Cargo.toml
+"$lairport" upgrade --no-install
+
+# What names this version: a requirement such as "0.14", or "^0.14.0".
+names() { # file, the line's pattern
+    local line
+    line="$(grep -E "$2" "$1" || echo "no line for it")"
+    grep -qE "[\"^= ]${minor//./\\.}([.\" ]|\$)" <<< "$line" || fail "$1 doesn't name Lairport $minor after the upgrade: $line"
+}
+names Cargo.toml 'package = "lairport-laravel"'
+names package.json '"@lairport/core"'
+workflow=.github/workflows/lairport.yml
+if grep -qF 'cargo install lairport --version "$(cat apps/native/.lairport-version)" --locked' "$workflow"; then
+    [[ "$(cat apps/native/.lairport-version)" == "$minor".* ]] || fail "apps/native/.lairport-version holds $(cat apps/native/.lairport-version), not Lairport $minor."
+else
+    fail "$workflow doesn't install the version in apps/native/.lairport-version after the upgrade."
+fi
+
+# The lock file can hold the published crate of the same version, which Cargo would keep.
+cargo update --quiet lairport-laravel
+! grep -qF '[[patch.unused]]' Cargo.lock || fail "Cargo.toml asks for another lairport-laravel than crates/laravel has."
+install_core
+
+"$lairport" sync --check
+cmp "$lib" "$(git rev-parse --git-dir)/edited-lib.rs" || fail "The upgrade changed $lib, which is the developer's."
+echo "Upgraded the app in $dir to Lairport $version."

@@ -14,6 +14,8 @@ const script = (name) => join(import.meta.dirname, name);
 const matrix = (...args) => JSON.parse(run(process.execPath, script('matrix.mjs'), ...args).stdout);
 const pairs = (list) => list.map(({ kit, platform }) => `${kit}/${platform}`);
 
+const workflow = readFileSync(join(import.meta.dirname, '../../.github/workflows/starter-kits.yml'), 'utf8');
+
 const linux = { kit: 'hybrid', platform: 'desktop-linux' };
 const macos = { kit: 'hybrid', platform: 'desktop-macos' };
 const screen = (status) => ({ name: 'home', label: 'Home', status });
@@ -100,14 +102,16 @@ test('the nightly runs both iOS jobs, and no macOS or Windows desktop', () => {
     assert.deepEqual(pairs(matrix(...nightly, '--expected')), listed);
 });
 
+const upgrade = ['hybrid/android-previous', 'hybrid/android-upgrade'];
+
 test('dev, the weekly run and a run by hand expect the cloud build and the deployed server', () => {
     for (const args of [['push', 'refs/heads/dev'], ['schedule', 'refs/heads/main', '0 5 * * 1'], ['workflow_dispatch', 'refs/heads/main']]) {
         const screens = pairs(matrix(...args));
         assert.ok(screens.includes('hybrid/desktop-macos') && !screens.includes('hybrid/android-cloud'));
-        assert.deepEqual(pairs(matrix(...args, '--expected')), [...screens, 'hybrid/android-cloud', 'hybrid/android-server']);
+        assert.deepEqual(pairs(matrix(...args, '--expected')), [...screens, ...upgrade, 'hybrid/android-cloud', 'hybrid/android-server']);
     }
     for (const ref of ['refs/heads/main', 'refs/heads/native-screens']) {
-        assert.deepEqual(matrix('push', ref, '--expected'), matrix('push', ref));
+        assert.deepEqual(pairs(matrix('push', ref, '--expected')), [...pairs(matrix('push', ref)), ...upgrade]);
     }
 });
 
@@ -117,6 +121,15 @@ test('dev also runs the hybrid kit on an iPad, with results of its own', (t) => 
     const { summary, problems } = report(t, [{ ...ipad, screens: [screen('pass')] }], [{ kit: 'hybrid', platform: 'ios' }, ipad]);
     assert.match(summary, /\| Kit \| iOS simulator \| iOS simulator, iPad \|/);
     assert.equal(problems('missing').stdout, '::error::Hybrid starter kit · iOS simulator did not run.\n');
+});
+
+test('the upgraded app has two results, from one job', (t) => {
+    const expected = matrix('push', 'refs/heads/dev', '--expected').filter((job) => upgrade.includes(`${job.kit}/${job.platform}`));
+    const { summary, problems } = report(t, [{ ...expected[0], screens: [screen('pass')] }], expected);
+    assert.match(summary, /\| Kit \| Android · new pages, last release's app \| Android · app upgraded from the last release \|\n/);
+    assert.equal(problems('missing').stdout, '::error::Hybrid starter kit · Android · app upgraded from the last release did not run.\n');
+    const job = workflow.slice(workflow.indexOf('\n  upgrade:\n'), workflow.indexOf('\n  cloud:\n'));
+    for (const { platform } of expected) assert.ok(job.includes(`--platform ${platform} `), platform);
 });
 
 test('a run by hand on an older iOS runs the hybrid and native kits on it, and nothing else', (t) => {
@@ -129,8 +142,6 @@ test('a run by hand on an older iOS runs the hybrid and native kits on it, and n
     assert.match(summary, /\| Kit \| iOS 16\.4 simulator \|\n/);
     assert.equal(problems('missing').stdout, '::error::Native starter kit · iOS 16.4 simulator did not run.\n');
 });
-
-const workflow = readFileSync(join(import.meta.dirname, '../../.github/workflows/starter-kits.yml'), 'utf8');
 
 test('the gallery is made when an app could not be made', () => {
     const job = workflow.slice(workflow.indexOf('\n  report:\n'));

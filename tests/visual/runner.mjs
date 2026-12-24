@@ -21,7 +21,7 @@ export async function recreateActivity(device, proxy) {
 }
 
 // These start the app again, which clears its history.
-const starts = (step) => step.restart || step.cold || step.rtl !== undefined;
+const starts = (step) => step.restart || step.upgrade || step.cold || step.rtl !== undefined;
 
 // The steps that bring a relaunched app, with its server up, back to where the step at `index` found
 // it: the pages visited since the app last started, for their history, and then every step from the

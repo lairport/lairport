@@ -42,11 +42,5 @@ if [[ -n "${LARAVEL_RUST_BRANCH:-}" ]]; then
     perl -pi -e 's/^laravel-rust = \{ version = "[^"]*"/laravel-rust = { version = ">=0.2"/' Cargo.toml
 fi
 init_app --no-install
-# A packed tarball installs as the published package does. A `file:` link would load the
-# package's own development copies of React and Inertia, and React refuses to run twice.
-(cd "$repo/packages/mobile" && { [[ -d node_modules ]] || npm ci --silent; } && npm pack --silent --pack-destination "$dir" > /dev/null)
-tarball="$(ls "$dir"/lairport-core-*.tgz)"
-TARBALL="$tarball" perl -pi -e 's|"\@lairport/core": ".*?"|"\@lairport/core": "file:$ENV{TARBALL}"|' package.json
-grep -q "file:$tarball" package.json
-npm install --silent
+install_core
 echo "Made the $kit app in $dir."

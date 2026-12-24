@@ -1,5 +1,5 @@
-# Sourced by make-app and make-released-app, which set `kit`, `dir` and `lairport` first. make-app
-# lists the kits.
+# Sourced by make-app, make-released-app and upgrade-app. The first two set `kit`, `dir` and
+# `lairport` first, and make-app lists the kits.
 
 laravel="${LARAVEL:-$(command -v laravel || echo "$HOME/.laravel/bin/laravel")}"
 
@@ -80,4 +80,17 @@ init_app() {
     # A deep link scheme, so the screenshot check can open pages from links, and a host, so the iPhone
     # build has an entitlement to keep.
     grep -q '^\[deep_links\]' lairport.toml || printf '\n[deep_links]\nschemes = ["lairportcheck"]\nhosts = ["example.com"]\n' >> lairport.toml
+}
+
+# Installs this checkout's @lairport/core in the current folder, the app's.
+install_core() {
+    local repo tarball
+    repo="$(git -C "$here" rev-parse --show-toplevel)"
+    # A packed tarball installs as the published package does. A `file:` link would load the
+    # package's own development copies of React and Inertia, and React refuses to run twice.
+    (cd "$repo/packages/mobile" && { [[ -d node_modules ]] || npm ci --silent; } && npm pack --silent --pack-destination "$dir" > /dev/null)
+    tarball="$(ls "$dir"/lairport-core-*.tgz)"
+    TARBALL="$tarball" perl -pi -e 's|"\@lairport/core": ".*?"|"\@lairport/core": "file:$ENV{TARBALL}"|' package.json
+    grep -q "file:$tarball" package.json
+    npm install --silent
 }

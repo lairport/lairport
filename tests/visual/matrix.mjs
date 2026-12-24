@@ -3,7 +3,7 @@
 // has no result.
 //
 //   node tests/visual/matrix.mjs push refs/heads/dev              # the screens job's matrix
-//   node tests/visual/matrix.mjs push refs/heads/dev --expected   # those, the cloud build and the deployed server
+//   node tests/visual/matrix.mjs push refs/heads/dev --expected   # those, the upgraded app, the cloud build and the deployed server
 //   node tests/visual/matrix.mjs schedule refs/heads/main '0 7 * * *'
 //   node tests/visual/matrix.mjs workflow_dispatch refs/heads/dev --ios-runtime 16.4   # only that iOS
 import { parseArgs } from 'node:util';
@@ -35,6 +35,13 @@ const everything = [
     { kit: 'hybrid', platform: 'desktop-windows', name: 'Windows desktop', os: WINDOWS },
 ];
 
+// The upgrade job's app, made with the last release. Each push and the weekly run have
+// it, and the nightly doesn't.
+const upgraded = [
+    { kit: 'hybrid', platform: 'android-previous', name: "Android, the last release's app", os: LINUX },
+    { kit: 'hybrid', platform: 'android-upgrade', name: 'Android, upgraded from the last release', os: LINUX },
+];
+
 // The cloud build and the deployed server need this repository's cloud account: on each push to
 // dev, in main's weekly run, and by hand on either branch.
 function usesCloud(event, ref, schedule, repository) {
@@ -59,11 +66,13 @@ if (runtime && !/^\d+(\.\d+)+$/.test(runtime)) {
 
 // An older iOS draws the pages differently, so its results have a name of their own.
 const older = (kit) => ({ ...ios(kit), platform: `ios-${runtime}`, name: `iOS ${runtime} simulator` });
-const screens = runtime ? [older('hybrid'), older('native')] : event === 'schedule' && schedule === NIGHTLY ? nightly : everything;
+const isNightly = event === 'schedule' && schedule === NIGHTLY;
+const screens = runtime ? [older('hybrid'), older('native')] : isNightly ? nightly : everything;
+const upgrade = runtime || isNightly ? [] : upgraded;
 const cloud = !runtime && usesCloud(event, ref, schedule, process.env.GITHUB_REPOSITORY ?? 'lairport/lairport')
     ? [
           { kit: 'hybrid', platform: 'android-cloud', name: 'Android cloud build', os: LINUX },
           { kit: 'hybrid', platform: 'android-server', name: 'Android, deployed server', os: LINUX },
       ]
     : [];
-console.log(JSON.stringify(args.expected ? [...screens, ...cloud] : screens));
+console.log(JSON.stringify(args.expected ? [...screens, ...upgrade, ...cloud] : screens));

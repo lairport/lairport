@@ -33,16 +33,38 @@ const whereScript = (origin, nonce) => `<script${nonce}>setInterval(() => fetch(
   body: JSON.stringify({ at: location.pathname + location.search, scroll: Math.round(scrollY), text: document.body.innerText,
     typed: Object.fromEntries([...document.querySelectorAll('input[name]')].map((field) => [field.name, field.value])) }) }).catch(() => {}), 500)</script>`;
 
+// Reports each promise that a page leaves rejected, which a user never sees and a test easily misses.
+const rejectionScript = (origin, nonce) => `<script${nonce}>addEventListener('unhandledrejection', ({ reason }) => fetch('${origin}/__lairport/rejection', { method: 'POST', keepalive: true,
+  body: JSON.stringify({ at: location.pathname, message: String(reason?.message ?? reason) }) }).catch(() => {}))</script>`;
+
+// A page that calls the app's native side through the @lairport/core that the app's own pages use.
+// tests/starter-kits/upgrade-app adds the command `upgrade_check`, which an app from before it lacks.
+const nativePage = (scripts) => `<!doctype html><html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>Native calls</title>
+<script src="/__lairport/driver.js"></script>${scripts}</head><body><main></main><script type="module">
+import { native } from '/__lairport/core.js';
+const say = (text) => document.querySelector('main').append(Object.assign(document.createElement('p'), { textContent: text }));
+say('upgrade_check: ' + (native.supports('upgrade_check') ? 'in this app.' : 'not in this app.'));
+// Neither call may fail. The second asks the plugin itself, since an app without haptics does nothing.
+await native.haptics.impact();
+await window.__TAURI_INTERNALS__.invoke('plugin:haptics|impact_feedback', { style: 'medium' });
+say('Haptics: played by the app.');
+await native.toast('Saved.');
+say('Toast: ' + (document.querySelector('[data-lairport-toast]') ? 'drawn in the page.' : 'shown by the app.'));
+</script></body></html>`;
+
 // Starts the proxy on `port`, in front of the Laravel server on `serverPort` or the deployed one at
 // `upstreamUrl`. `publicUrl` is the address the app loads when it isn't the proxy's own. With
 // `tls`, `{ port, cert, key }`, it also answers HTTPS there. With `where`, each page keeps saying
-// where it is. With `controlPort`, the pages take their commands and report there, so they can still
-// do both while the server is away.
-export async function startProxy({ port, serverPort, publicUrl = null, upstreamUrl = null, tls = null, where = false, controlPort = null, log = () => {} }) {
+// where it is. With `watchRejections`, each says which promises it left rejected. `core` is the file of
+// @lairport/core for the page of native calls. With `controlPort`, the pages take their commands
+// and report there, so they can still do both while the server is away.
+export async function startProxy({ port, serverPort, publicUrl = null, upstreamUrl = null, tls = null, where = false, watchRejections = false, core = null, controlPort = null, log = () => {} }) {
     const control = controlPort ? `http://127.0.0.1:${controlPort}` : '';
     const driver = readFileSync(new URL('../../crates/cli/verify/driver.js', import.meta.url), 'utf8')
         .replace(/(fetch\(['`])(\/__lairport\/)/g, (_, call, path) => `${call}${control}${path}`);
     const reports = [];
+    const rejections = [];
     const commands = [];
     let waiting = [];
     let currentPage = null;
@@ -62,6 +84,8 @@ export async function startProxy({ port, serverPort, publicUrl = null, upstreamU
 
     const check = {
         reports,
+        // The promises that pages left rejected, but for those while a fault was set, which can be its own.
+        rejections,
         secrets,
         pageLoads,
         // Right to left: each page gets dir="rtl", as an app in Arabic or Hebrew would set it.
@@ -161,11 +185,31 @@ export async function startProxy({ port, serverPort, publicUrl = null, upstreamU
         }
     }
 
+    // The inline scripts that every page gets.
+    const pageScripts = (nonce) => `${watchRejections ? rejectionScript(control, nonce) : ''}${where ? whereScript(control, nonce) : ''}`;
+
     const handle = (request, response) => {
         // With a port of its own for these, the page calls them from another origin.
         if (control && request.url.startsWith('/__lairport/')) response.setHeader('access-control-allow-origin', '*');
         if (request.url === '/__lairport/insets') {
             return response.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }).end(insetsPage);
+        }
+        if (request.url === '/__lairport/native') {
+            return response.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }).end(nativePage(pageScripts('')));
+        }
+        if (core && request.url === '/__lairport/core.js') {
+            return response.writeHead(200, { 'content-type': 'text/javascript', 'cache-control': 'no-store' }).end(readFileSync(core));
+        }
+        if (request.url === '/__lairport/rejection') {
+            let body = '';
+            request.on('data', (chunk) => (body += chunk));
+            request.on('end', () => {
+                const { at, message } = JSON.parse(body);
+                log(`Unhandled rejection on ${at}: ${message}`);
+                if (!faults.length) rejections.push(`${at}: ${message}`);
+                response.writeHead(204).end();
+            });
+            return;
         }
         if (request.url === '/__lairport/driver.js') {
             return response.writeHead(200, { 'content-type': 'text/javascript', 'cache-control': 'no-store' }).end(driver);
@@ -278,7 +322,7 @@ export async function startProxy({ port, serverPort, publicUrl = null, upstreamU
                     // A built kit's policy blocks an inline script without the nonce of that page.
                     const [, value] = /'nonce-([^']+)'/.exec(replyHeaders['content-security-policy']) ?? [];
                     const nonce = value ? ` nonce="${value}"` : '';
-                    const tag = `${check.rtl ? `<script${nonce}>document.documentElement.dir = "rtl";</script>` : ''}<script src="/__lairport/driver.js"></script>${where ? whereScript(control, nonce) : ''}`;
+                    const tag = `${check.rtl ? `<script${nonce}>document.documentElement.dir = "rtl";</script>` : ''}<script src="/__lairport/driver.js"></script>${pageScripts(nonce)}`;
                     if (upstreamUrl) {
                         page = page.replaceAll(upstreamUrl.origin, '');
                         if (request.method === 'GET') check.lastProps = pageProps(page);

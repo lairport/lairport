@@ -9,6 +9,10 @@
 // address that reaches the proxy, such as a tunnel's or a name for 127.0.0.1 with TLS_CERT and
 // TLS_KEY set; pass that address as --url.
 //
+// android-previous checks an app from an earlier release against the pages of --app, as after a
+// deploy: --bundle is that older APK. android-upgrade starts in the older APK, --previous, and
+// installs --bundle over it part way, signed in. tests/starter-kits/upgrade-app makes --app for both.
+//
 // ios-ipad is the iOS app on an iPad, and ios-16.4 on that version of iOS. --simulator <udid> names the
 // simulator, for when more than one is booted.
 //
@@ -42,6 +46,8 @@ const { values: args } = parseArgs({
         kit: { type: 'string' },
         app: { type: 'string' },
         bundle: { type: 'string' },
+        // The older APK that android-upgrade starts in.
+        previous: { type: 'string' },
         out: { type: 'string' },
         port: { type: 'string', default: '8000' },
         // The public address the app loads, such as a tunnel's, when it isn't the proxy's.
@@ -54,17 +60,22 @@ const { values: args } = parseArgs({
 });
 for (const name of ['platform', 'kit', 'app', 'bundle', 'out']) {
     if (!args[name]) {
-        console.error(`usage: run.mjs --platform <android|android-cloud|ios|ios-ipad|ios-<version>|desktop-macos|desktop-linux|desktop-windows> --kit <kit> --app <dir> --bundle <apk, .app, or binary> --out <dir>`);
+        console.error(`usage: run.mjs --platform <android|android-cloud|android-previous|android-upgrade|ios|ios-ipad|ios-<version>|desktop-macos|desktop-linux|desktop-windows> --kit <kit> --app <dir> --bundle <apk, .app, or binary> [--previous <apk>] --out <dir>`);
         process.exit(2);
     }
 }
 
 const platform = args.platform;
+if ((platform === 'android-upgrade') !== Boolean(args.previous)) {
+    console.error('android-upgrade needs the older APK as --previous <apk>, and no other platform takes one.');
+    process.exit(2);
+}
 const app = resolve(args.app);
 const out = resolve(args.out);
 const port = Number(args.port);
-// A cloud build is the release build of the same app, so it must look like the emulator's.
-const references = join(here, 'references', args.kit, platform === 'android-cloud' ? 'android' : platform);
+// A cloud build is the release build of the same app, and an older app shows the same pages, so both
+// must look like the emulator's.
+const references = join(here, 'references', args.kit, platform.startsWith('android-') ? 'android' : platform);
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
 
@@ -135,6 +146,8 @@ const proxy = await startProxy({
     publicUrl,
     upstreamUrl,
     where: plan.some((step) => step.at !== undefined),
+    watchRejections: plan.some((step) => step.rejections),
+    core: join(app, 'node_modules/@lairport/core/dist/index.js'),
     controlPort,
     tls: tlsPort && { port: tlsPort, cert: readFileSync(process.env.TLS_CERT), key: readFileSync(process.env.TLS_KEY) },
     log,
@@ -193,7 +206,7 @@ const platforms = {
             adb('reverse', `tcp:${port}`, `tcp:${port}`);
             if (controlPort) adb('reverse', `tcp:${controlPort}`, `tcp:${controlPort}`);
             if (tlsPort) adb('reverse', `tcp:${tlsPort}`, `tcp:${tlsPort}`);
-            adb('install', '-r', args.bundle);
+            adb('install', '-r', args.previous ?? args.bundle);
             adb('shell', 'settings', 'put', 'global', 'hide_error_dialogs', '1');
             adb('shell', 'cmd', 'uimode', 'night', 'no');
             adb('shell', 'settings', 'put', 'global', 'sysui_demo_allowed', '1');
@@ -203,6 +216,13 @@ const platforms = {
         },
         stop() {
             adb('shell', 'am', 'force-stop', appId);
+        },
+        // Installs the new app over the older one, as a store does while the app is off the screen.
+        // Android refuses it when the two are signed with different keys.
+        async upgrade() {
+            adb('shell', 'input', 'keyevent', 'KEYCODE_HOME');
+            await sleep(2000);
+            run('adb', ['install', '-r', args.bundle]);
         },
         // A connection to a port that `adb reverse` carries always opens, also with nothing behind
         // it, so a server that refuses connections must lose its port on the device too.
@@ -389,6 +409,9 @@ for (const name of Object.keys(windowShot)) {
 }
 // The release APK Lairport Cloud built, on the same emulator.
 platforms['android-cloud'] = platforms.android;
+// An app from an earlier release, and one that is upgraded.
+platforms['android-previous'] = platforms.android;
+platforms['android-upgrade'] = platforms.android;
 const device = platform.startsWith('ios-') ? platforms.ios : platforms[platform];
 if (!device) {
     log(`No support for ${platform} yet.`);
@@ -522,6 +545,7 @@ try {
     // The steps this run leaves out.
     const skips = (step) => (step.only && !platform.startsWith(step.only))
         || (dark && !device.dark && step.dark === undefined)
+        || (step.needs && !existsSync(join(app, step.needs)))
         || (step.phone && platform.startsWith('desktop'))
         || (step.debug && platform === 'android-cloud')
         || (step.upstream && !upstreamUrl)
@@ -542,6 +566,12 @@ try {
             device.stop();
             await sleep(1000);
             device.launch();
+        }
+        if (step.upgrade) {
+            await device.upgrade();
+            const after = reports.length;
+            device.launch();
+            landed = await nextReport(after, 240);
         }
         if (step.textSize !== undefined) {
             if (!device.textSize) return;
@@ -613,6 +643,11 @@ try {
                 check(step.label, false, 'a page from each new activity', 'no page, so Android may not have made the activity again');
                 return;
             }
+        }
+        if (step.rejections) {
+            const { rejections } = proxy;
+            check(step.label, rejections.length === 0, 'none', rejections.length ? rejections.join('; ') : 'none');
+            return;
         }
         if (step.secrets) {
             const text = device.logs?.() ?? '';

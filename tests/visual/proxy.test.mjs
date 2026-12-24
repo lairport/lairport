@@ -43,3 +43,24 @@ test('a fault with a pattern breaks only the paths that match it', async (t) => 
     proxy.clearFaults();
     assert.equal(await status('/build/assets/Profile-BAF7N2Tj.js'), 200);
 });
+
+test('a rejection on a page is kept, but for one while a fault is set', async (t) => {
+    const proxy = await startProxy({ port: 0, serverPort: 1, watchRejections: true });
+    t.after(() => proxy.close());
+    const reject = (message) =>
+        fetch(`http://127.0.0.1:${proxy.port}/__lairport/rejection`, { method: 'POST', body: JSON.stringify({ at: '/dashboard', message }) });
+    await reject('plugin:lairport|new not allowed. Command not found');
+    proxy.fault({ path: '/login', status: 500 });
+    await reject('Failed to fetch');
+    assert.deepEqual(proxy.rejections, ['/dashboard: plugin:lairport|new not allowed. Command not found']);
+});
+
+test('the page of native calls watches for rejections and says where it is', async (t) => {
+    const proxy = await startProxy({ port: 0, serverPort: 1, where: true, watchRejections: true, core: import.meta.filename });
+    t.after(() => proxy.close());
+    const get = async (path) => (await fetch(`http://127.0.0.1:${proxy.port}/__lairport/${path}`)).text();
+    const page = await get('native');
+    assert.match(page, /unhandledrejection/);
+    assert.match(page, /__lairport\/where/);
+    assert.match(await get('core.js'), /the page of native calls/);
+});

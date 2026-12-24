@@ -30,7 +30,10 @@
 //   nativeSelected: 'Notes'        the tab bar's selected tab, or null for a page without a tab bar
 //   nativeHidden: ['Close']        a screen reader finds no native control or text with this name
 // A step with `only: 'ios'`, `only: 'android'` or `only: 'desktop'` runs there alone. `restart: true`
-// closes the app and starts it again.
+// closes the app and starts it again. `upgrade: true` installs the new app over the older one that
+// android-upgrade starts in, and opens it. One with `needs: '<file>'` runs only in an app that has
+// that file, as an app from an earlier release keeps the pages its kit had then.
+// `rejections: true` checks that no page so far left a promise rejected.
 // These break the server on purpose, at the proxy in front of it:
 //   fault: { path: '/login', method: 'POST', status: 500, headers: {} }
 //                                  each request to the path gets this answer. In place of `status`,
@@ -45,6 +48,9 @@
 //   requests: { method: 'POST', path: '/login', equals: 1 }
 //                                  how many requests came since the last `fault`
 const user = { name: 'Ada Lovelace', email: 'ada@example.com', password: 'cleared-for-takeoff' };
+
+// The hybrid kit's screen for a page that breaks, new in Lairport 0.14.
+const ERROR_SCREEN = 'resources/js/components/error-boundary.tsx';
 
 const firstPage = [
     { visit: '/', screen: 'first-page', label: 'First page', expect: '.' },
@@ -235,6 +241,12 @@ export const plans = {
         },
         // Registering sends a verification link; the check marks the email verified instead.
         { sql: `update users set email_verified_at = now() where email = '${user.email}'` },
+        // Until here android-upgrade ran the older app.
+        { only: 'android-upgrade', upgrade: true, at: '/dashboard', label: 'The new app, installed over the old one, opens still signed in' },
+        { only: 'android-upgrade', visit: '/__lairport/native', at: '/__lairport/native', pageText: 'upgrade_check: in this app.', label: 'The new app says it has the command the upgrade added' },
+        { only: 'android-previous', visit: '/__lairport/native', at: '/__lairport/native', pageText: 'upgrade_check: not in this app.', label: 'An older app says it lacks a command added since' },
+        { only: 'android-previous', at: '/__lairport/native', pageText: 'Haptics: played by the app.', label: 'An older app plays haptics for new pages' },
+        { only: 'android-previous', at: '/__lairport/native', pageText: 'Toast: shown by the app.', label: 'An older app shows toasts for new pages' },
         { visit: '/dashboard', screen: 'dashboard', label: 'Dashboard, with the native header and tab bar', expect: '^/dashboard$' },
         { visit: '/settings/profile', screen: 'settings', label: 'Settings', expect: '^/settings/profile$' },
         // Update: the profile form saves to the server.
@@ -253,13 +265,13 @@ export const plans = {
         { phone: true, fill: { email: user.email, password: user.password } },
         // After a deploy, an open page can ask for a script that is gone. This is the first step that
         // opens Appearance, whose script the WebView keeps once it has it. A deployed
-        // server can have an older kit.
-        { local: true, visit: '/settings/profile' },
-        { local: true, fault: { path: /^\/build\/assets\/Appearance-.*\.js$/, status: 404 } },
-        { local: true, click: 'Appearance', at: '/settings/profile', loads: 1, pageText: 'Update your name and email address', label: 'A page whose script is gone loads the app again' },
-        { local: true, click: 'Appearance', at: '/settings/profile', loads: 0, pageText: 'Something went wrong', label: 'The second time, the app shows its error screen' },
-        { local: true, phone: true, nativeTap: 'Settings', at: '/settings/profile', loads: 1, pageText: 'Update your name and email address', label: 'The tab of the page before it opens that page again' },
-        { local: true, only: 'desktop', click: 'Try again', at: '/settings/profile', loads: 1, pageText: 'Update your name and email address', label: 'Try again opens the page before it again' },
+        // server can have an older kit, and so can an upgraded app.
+        { local: true, needs: ERROR_SCREEN, visit: '/settings/profile' },
+        { local: true, needs: ERROR_SCREEN, fault: { path: /^\/build\/assets\/Appearance-.*\.js$/, status: 404 } },
+        { local: true, needs: ERROR_SCREEN, click: 'Appearance', at: '/settings/profile', loads: 1, pageText: 'Update your name and email address', label: 'A page whose script is gone loads the app again' },
+        { local: true, needs: ERROR_SCREEN, click: 'Appearance', at: '/settings/profile', loads: 0, pageText: 'Something went wrong', label: 'The second time, the app shows its error screen' },
+        { local: true, needs: ERROR_SCREEN, phone: true, nativeTap: 'Settings', at: '/settings/profile', loads: 1, pageText: 'Update your name and email address', label: 'The tab of the page before it opens that page again' },
+        { local: true, needs: ERROR_SCREEN, only: 'desktop', click: 'Try again', at: '/settings/profile', loads: 1, pageText: 'Update your name and email address', label: 'Try again opens the page before it again' },
         { local: true, faultClear: true },
         { dark: true },
         { visit: '/dashboard', screen: 'dashboard-dark', label: 'Dashboard in dark mode', expect: '^/dashboard$' },
@@ -301,6 +313,7 @@ export const plans = {
         { upstream: true, visit: '/login' },
         { upstream: true, fill: { email: user.email, password: user.password } },
         { upstream: true, visit: '/dashboard', expectPath: '/login', label: 'Deleting the account removes the user on the server' },
+        { only: 'android-previous', rejections: true, label: 'No page raised an unhandled rejection in an older app' },
     ],
 
     // The hybrid kit's pages, with login, register, the dashboard, and the settings pages drawn as
