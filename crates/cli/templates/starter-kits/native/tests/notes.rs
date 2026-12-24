@@ -227,3 +227,22 @@ async fn deleting_the_account_deletes_its_notes(app: Application) -> laravel::Re
     app.assert_model_exists(&kept).await;
     Ok(())
 }
+
+#[laravel::test]
+async fn the_dashboard_has_the_titles_of_your_last_notes(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let notes = Note::factory().count(6).for_(Note::user, &user).create().await?;
+    Note::factory().create().await?;
+
+    app.get("/dashboard")
+        .acting_as(&user)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("Dashboard")
+        .has_count("notes", 5)
+        // The app keeps this page on the phone, so the text of a note stays out of it.
+        .equals("notes.0", json!({ "id": notes[5].id, "title": notes[5].title }))
+        .equals("notes.4.id", notes[1].id);
+    Ok(())
+}

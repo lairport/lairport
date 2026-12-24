@@ -38,6 +38,14 @@ fun VerifyEmailScreen(props: VerifyEmailProps, navigator: NativeNavigator) {
         }
         FormErrors(navigator, shown = emptyList())
 
-        TextButton(onClick = { navigator.post("/logout") }, enabled = !navigator.processing) { Text("Log out") }
+        TextButton(
+            onClick = {
+                navigator.forgetPages()
+                navigator.post("/logout")
+            },
+            enabled = !navigator.processing,
+        ) {
+            Text("Log out")
+        }
     }
 }

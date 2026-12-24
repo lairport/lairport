@@ -41,6 +41,7 @@ fun Heading(text: String, style: TextStyle = MaterialTheme.typography.headlineSm
  * A text field for one field of a form, with its validation error from the last form sent. The
  * content type picks the keyboard, hides a password, and lets a password manager fill the field in.
  * The keyboard's Next key moves to the next field. Give the last one `onDone`, which sends the form.
+ * A field with `multiline` grows with its text, and the key starts a new line there.
  */
 @Composable
 fun FormField(
@@ -51,6 +52,7 @@ fun FormField(
     onValueChange: (String) -> Unit,
     contentType: ContentType? = null,
     readOnly: Boolean = false,
+    multiline: Boolean = false,
     onDone: (() -> Unit)? = null,
 ) {
     val error = navigator.error(field)
@@ -65,14 +67,19 @@ fun FormField(
         value = value,
         onValueChange = onValueChange,
         label = { Text(label) },
-        singleLine = true,
+        singleLine = !multiline,
+        minLines = if (multiline) 6 else 1,
         readOnly = readOnly,
         isError = error != null,
         supportingText = error?.let { { Text(it) } },
         visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
         keyboardOptions = KeyboardOptions(
             keyboardType = keyboardType,
-            imeAction = if (onDone == null) ImeAction.Next else ImeAction.Done,
+            imeAction = when {
+                multiline -> ImeAction.Default
+                onDone == null -> ImeAction.Next
+                else -> ImeAction.Done
+            },
         ),
         keyboardActions = KeyboardActions(onDone = {
             defaultKeyboardAction(ImeAction.Done)
@@ -107,6 +114,13 @@ fun SubmitButton(
         Text(label, textAlign = TextAlign.Center)
     }
 }
+
+/** The colors of a button that deletes something, for [SubmitButton] and `Button`. */
+@Composable
+fun destructiveColors() = ButtonDefaults.buttonColors(
+    containerColor = MaterialTheme.colorScheme.error,
+    contentColor = MaterialTheme.colorScheme.onError,
+)
 
 /** The message a handler flashed with `.with("status", ...)`, when there is one. */
 @Composable

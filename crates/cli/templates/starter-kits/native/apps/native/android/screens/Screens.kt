@@ -38,12 +38,15 @@ val colors = ScreenColors(
  * the composable that draws it.
  */
 val screens = mapOf<String, NativeScreen>(
-    "Dashboard" to screen<AccountProps> { props, navigator -> DashboardScreen(props, navigator) },
+    "Dashboard" to screen<DashboardProps> { props, navigator -> DashboardScreen(props, navigator) },
     "auth/Login" to screen<StatusProps> { props, navigator -> LoginScreen(props, navigator) },
     "auth/Register" to screen<StatusProps> { props, navigator -> RegisterScreen(props, navigator) },
     "auth/ForgotPassword" to screen<StatusProps> { props, navigator -> ForgotPasswordScreen(props, navigator) },
     "auth/ResetPassword" to screen<ResetPasswordProps> { props, navigator -> ResetPasswordScreen(props, navigator) },
     "auth/VerifyEmail" to screen<VerifyEmailProps> { props, navigator -> VerifyEmailScreen(props, navigator) },
+    "notes/Index" to screen<NotesProps> { props, navigator -> NotesScreen(props, navigator) },
+    "notes/Show" to screen<NoteProps> { props, navigator -> NoteScreen(props, navigator) },
+    "notes/Form" to screen<NoteFormProps> { props, navigator -> NoteFormScreen(props, navigator) },
     "settings/Profile" to screen<AccountProps> { props, navigator -> ProfileScreen(props, navigator) },
     "settings/Password" to screen<StatusProps> { props, navigator -> PasswordScreen(props, navigator) },
     "settings/Appearance" to screen<StatusProps> { props, navigator -> AppearanceScreen(props, navigator) },
