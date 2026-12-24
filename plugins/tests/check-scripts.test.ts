@@ -15,6 +15,20 @@ describe('the check apps', () => {
         expect(script).toMatch(new RegExp(`^"\\$here/../../tests/use-plugins" "\\$PWD" .*\\b${path.split('/')[1]}\\b`, 'm'));
         expect(script).not.toContain('apps/native/Cargo.toml');
     });
+
+    // `lairport build` makes a project without its stamp again, and the changed listener is lost.
+    it('stamps the Android project of the covered keyboard app before it changes it', () => {
+        const script = makers['../keyboard/tests/make-app'];
+        const [made, stamped, changed] = [
+            'tauri android init',
+            '> apps/native/gen/android/.lairport-project.json',
+            "perl -pi -e 's|^(\\s*)super",
+        ].map((step) => script.indexOf(step));
+
+        expect(made).toBeGreaterThan(-1);
+        expect(stamped).toBeGreaterThan(made);
+        expect(changed).toBeGreaterThan(stamped);
+    });
 });
 
 describe('the device checks read all that a phone answers', () => {

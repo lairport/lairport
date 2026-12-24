@@ -90,6 +90,45 @@ describe('the plugin packages send the commands the native code takes', () => {
         expect(most).toBe(1);
     });
 
+    describe('when a picked file cannot be read', () => {
+        const refusal = { message: 'The file could not be read: No such file.', code: 'unreadable' };
+        const picking = (broken: string[]) =>
+            core.invoke.mockImplementation(async (command: string, args: { id: string }) => {
+                if (command === 'plugin:lairport-camera|pick') {
+                    const saved = ['1', '2', '3'].map((id) => ({ id, name: `${id}.jpg`, type: 'image/jpeg' }));
+
+                    return [...saved, { name: '4.jpg', error: '"4.jpg" could not be saved.' }];
+                }
+                if (broken.includes(args.id)) {
+                    throw refusal;
+                }
+
+                return command === 'plugin:lairport-camera|keep' ? { name: `${args.id}.jpg` } : [104, 105];
+            });
+
+        it.each(['file', 'path'] as const)('gives the others, and tells onFailed once, as a %s', async (as) => {
+            picking(['2']);
+            const onFailed = vi.fn();
+            const files: { name: string }[] = await (as === 'path' ? camera.pick({ as, onFailed }) : camera.pick({ as, onFailed }));
+
+            expect(files.map((file) => file.name)).toEqual(['1.jpg', '3.jpg']);
+            expect(onFailed).toHaveBeenCalledExactlyOnceWith([
+                { name: '4.jpg', message: '"4.jpg" could not be saved.' },
+                { name: '2.jpg', message: `"2.jpg" could not be opened. ${refusal.message}` },
+            ]);
+        });
+
+        it('throws when none can be read, without onFailed', async () => {
+            picking(['1', '2', '3']);
+            const onFailed = vi.fn();
+            const error = await camera.pick({ onFailed }).catch((error: unknown) => error);
+
+            expect(error).toBeInstanceOf(camera.CameraError);
+            expect(error).toMatchObject(refusal);
+            expect(onFailed).not.toHaveBeenCalled();
+        });
+    });
+
     it('keeps a photo or video on the phone and gives its path, without reading it', async () => {
         const kept = { path: '/data/cache/lairport-files/camera/1-a.mp4', name: 'a.mp4', type: 'video/mp4', size: 9 };
         core.invoke.mockImplementation(async (command: string) =>

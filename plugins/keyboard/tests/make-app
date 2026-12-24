@@ -60,6 +60,9 @@ if [[ "$mode" == covered ]]; then
     # A build writes Lairport's inset listener to MainActivity again, so another one after it
     # takes its place rather than removing it.
     (cd apps/native && ../../node_modules/.bin/tauri android init --ci > /dev/null)
+    # Without this stamp a build makes the project again, and the change below is lost.
+    version="$(node_modules/.bin/tauri --version)"
+    echo "{\"tauri\":\"${version##* }\",\"app_id\":\"app.lairport.keyboardcheck\"}" > apps/native/gen/android/.lairport-project.json
     activity=apps/native/gen/android/app/src/main/java/app/lairport/keyboardcheck/MainActivity.kt
     perl -pi -e 's|^(\s*)super\.onCreate\(savedInstanceState\)\n|$&$1androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(findViewById(android.R.id.content)) { _, insets -> insets }\n|' "$activity"
     grep -q '{ _, insets -> insets }' "$activity"

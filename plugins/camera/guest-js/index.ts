@@ -121,13 +121,13 @@ export interface PickOptions {
      */
     keepLocation?: boolean;
     /**
-     * Called with the photos and videos that could not be saved, when others were. When none could
-     * be saved, `pick` throws `unreadable` instead.
+     * Called once with the photos and videos that could not be saved or opened, when others were.
+     * When none could be, `pick` throws `unreadable` instead.
      */
     onFailed?: (failed: FailedFile[]) => void;
 }
 
-/** A photo or video the user picked that could not be saved. */
+/** A photo or video the user picked that could not be saved or opened. */
 export interface FailedFile {
     name: string;
     /** Why, as a sentence that names the file. */
@@ -168,29 +168,47 @@ interface Failed {
     error: string;
 }
 
+/**
+ * The files the command saved, as `File`s, or by their paths. Those that can't be opened go to
+ * `onFailed` with those that were not saved, and it throws only when none can.
+ */
 async function media(
     command: string,
     { as, onFailed, ...options }: { as?: 'file' | 'path' } & Pick<PickOptions, 'onFailed'> & { multiple?: boolean },
 ): Promise<(File | MediaFile)[]> {
     const list = await call<(Saved | Failed)[]>(command, { options: { ...options, failures: true } });
     const saved = list.filter((item): item is Saved => 'id' in item);
-    const failed = list.filter((item): item is Failed => 'error' in item);
-    const files = [];
-
-    if (failed.length > 0) {
-        onFailed?.(failed.map(({ name, error }) => ({ name, message: error })));
-    }
+    const failed: FailedFile[] = list
+        .filter((item): item is Failed => 'error' in item)
+        .map(({ name, error }) => ({ name, message: error }));
+    const files: (File | MediaFile)[] = [];
+    const errors: unknown[] = [];
 
     // One at a time, so memory holds a second copy of one file only.
     for (const { id, name, type } of saved) {
-        if (as === 'path') {
-            files.push(await call<MediaFile>('keep', { id }));
-        } else {
-            // An ArrayBuffer, or a list of numbers where the WebView can't send raw bytes.
-            const bytes = await call<ArrayBuffer | number[]>('read', { id });
+        try {
+            if (as === 'path') {
+                files.push(await call<MediaFile>('keep', { id }));
+            } else {
+                // An ArrayBuffer, or a list of numbers where the WebView can't send raw bytes.
+                const bytes = await call<ArrayBuffer | number[]>('read', { id });
 
-            files.push(new File([new Uint8Array(bytes)], name, { type }));
+                files.push(new File([new Uint8Array(bytes)], name, { type }));
+            }
+        } catch (error) {
+            const reason = error instanceof Error ? error.message : String(error);
+
+            errors.push(error);
+            failed.push({ name, message: `"${name}" could not be opened. ${reason}` });
         }
+    }
+
+    if (errors.length > 0 && files.length === 0) {
+        throw errors[0];
+    }
+
+    if (failed.length > 0) {
+        onFailed?.(failed);
     }
 
     return files;
