@@ -5,13 +5,13 @@
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
-use lairport_config::Config;
+use lairport_config::{Config, DESKTOPS, Os};
 use miette::{Result, miette};
 use owo_colors::{AnsiColors, OwoColorize, Stream::Stderr};
 use serde_json::json;
@@ -20,8 +20,11 @@ use crate::android::{self, Device};
 use crate::commands::{devices, sync};
 use crate::http::agent_waiting;
 use crate::process::{Cause, Log, Process, QUERY_LIMIT, output_within, read_lines, shell_quote, stop};
-use crate::project::{DevMarker, DevState, KEY_GENERATE, Project, host, local_url, refuse_credentials};
-use crate::tauri::PackageManager;
+use crate::project::{
+    DevMarker, DevState, KEY_GENERATE, Project, cannot_write, host, local_url, on_this_machine, refuse_credentials,
+    write_atomic,
+};
+use crate::tauri::{self, BUILD_DIR, PackageManager, Probe};
 use crate::tunnel::{Provider, Tunnel};
 use crate::{DevArgs, Platform, ios, signals, ui};
 
@@ -72,6 +75,12 @@ impl Endpoints {
     /// Whether only this machine reaches the servers. A tunnel and `adb reverse` connect from it.
     fn private(&self) -> bool {
         self.public_url.is_some() || [LOOPBACK, "localhost", "::1"].contains(&self.host.as_str())
+    }
+
+    /// Whether a phone loads the app over plain http from this machine's address on the network.
+    fn http_over_network(&self) -> bool {
+        let url = self.app_url();
+        url.starts_with("http://") && !on_this_machine(&url)
     }
 
     /// The address the servers listen on: only this machine's own, unless a device reaches them
@@ -410,32 +419,35 @@ fn finish(
         // and Android's WebView and WKWebView drop Set-Cookie on those responses, so sessions
         // and CSRF tokens never stuck and every form POST failed its CSRF check.
         let origin = [format!("{url}/*")];
-        let dev = match platform {
-            Platform::Desktop => config.desktop_capability("dev", &origin),
-            _ => config.capability("dev", &origin),
+        let (os, built) = match platform {
+            Platform::Ios => (Os::Ios, config.ios_tauri_config()),
+            Platform::Android => (Os::Android, config.tauri_config()),
+            Platform::Desktop => (desktop_os(), config.desktop_tauri_config(desktop_os().name())),
         };
-        let capabilities = vec![json!("mobile"), json!("desktop"), dev];
-        // The whole window, since `--config` replaces the list: the desktop app keeps its size.
-        let mut window = config.main_window();
+        let mut capabilities = config.tauri_config()["app"]["security"]["capabilities"].take();
+        // Only the system it builds: Tauri refuses a permission of a plugin that isn't in the app.
+        capabilities.as_array_mut().expect("a list of names").extend(config.capabilities("dev", &origin, &[os]));
+        // Tauri merges `--config` after tauri.<os>.conf.json and replaces the whole list of windows,
+        // so this starts from the window a build has.
+        let mut window = built["app"]["windows"][0].clone();
         window["url"] = json!(format!("{url}{}", config.server.start_path));
-        if platform == Platform::Desktop {
-            window["userAgent"] = json!(config.desktop_user_agent(std::env::consts::OS));
-        }
         let mut overrides = json!({
             "app": {
                 "windows": [window],
                 "security": { "capabilities": capabilities },
             },
         });
-        // Tauri merges tauri.<os>.conf.json after `--config`, so on the desktop the window keeps
-        // its `start_path` URL, which dev resolves against `devUrl`. The desktop WebView loads
-        // `devUrl` directly, without the phones' protocol and its dropped cookies.
+        // The Tauri CLI opens the desktop app only once `devUrl` answers. The desktop WebView loads
+        // it directly, without the phones' protocol and its dropped cookies.
         if platform == Platform::Desktop {
             overrides["build"] = json!({ "devUrl": url });
         }
-        let mut tauri = crate::tauri::process(project, platform.tauri(), &platform.tauri_args("dev"));
+        if platform == Platform::Ios && endpoints.http_over_network() {
+            overrides["bundle"] = json!({ "iOS": { "infoPlist": dev_info_plist(project) } });
+        }
+        let mut tauri = tauri::process(project, platform.tauri(), &platform.tauri_args("dev"));
         if args.platforms.len() > 1 {
-            crate::tauri::apart(&mut tauri, project, platform.tauri());
+            tauri::apart(&mut tauri, project, platform.tauri());
         }
         tauri.args.extend(match platform {
             Platform::Ios => tauri_devices.ios.take(),
@@ -447,6 +459,45 @@ fn finish(
         processes.push(tauri);
     }
     (endpoints, processes)
+}
+
+/// The system the desktop app is built for: this computer's.
+fn desktop_os() -> Os {
+    DESKTOPS.iter().copied().find(|os| os.name() == std::env::consts::OS).unwrap_or(Os::Linux)
+}
+
+/// The `Info.plist` entries an iPhone needs to load the app from this computer, which Tauri merges
+/// into the Xcode project's. `sync` takes them out again after `dev`.
+fn dev_info_plist(project: &Project) -> PathBuf {
+    project.path(BUILD_DIR).join("dev-ios.plist")
+}
+
+/// Stops when the app's Tauri doesn't know `bundle.iOS.infoPlist`: its CLI and its build script
+/// refuse a setting they don't know. A missing CLI is reported later, with how to install it.
+fn require_info_plist_support(project: &Project) -> Result<()> {
+    if let Probe::Version(text) = tauri::probe(project)
+        && tauri::cli_version(&text).is_some_and(|version| version < (2, 9))
+    {
+        return Err(miette!(
+            code = "dev::old_tauri",
+            help = format!(
+                "run `{}`, then `cargo update -p tauri-utils` in {}",
+                PackageManager::detect(&project.root).add_dev(),
+                project.native_dir_name()
+            ),
+            "`lairport dev ios` over your network needs Tauri CLI 2.9 or later; this app has {}",
+            text.split_whitespace().last().unwrap_or_default()
+        ));
+    }
+    let old = |version: &String| semver::Version::parse(version).is_ok_and(|v| (v.major, v.minor) < (2, 8));
+    if let Some(version) = project.native_locked("tauri-utils").into_iter().map(|(version, _)| version).find(old) {
+        return Err(miette!(
+            code = "dev::old_tauri",
+            help = format!("run `cargo update -p tauri-utils` in {}", project.native_dir_name()),
+            "`lairport dev ios` over your network needs tauri-utils 2.8 or later; this app has {version}"
+        ));
+    }
+    Ok(())
 }
 
 /// The `dev:*` scripts the app's `dev` script runs, such as `concurrently "npm run dev:server" …`,
@@ -811,6 +862,10 @@ pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
         (None, None, own) => own.as_deref(),
     };
     let (endpoints, processes) = plan(&project, &config, &args, &wanted, public_url, ios.as_ref())?;
+    let ios_over_network = args.platforms.contains(&Platform::Ios) && endpoints.http_over_network();
+    if ios_over_network {
+        require_info_plist_support(&project)?;
+    }
     let url = endpoints.app_url();
     let open = match config.server.start_path.as_str() {
         "/" => url.clone(),
@@ -848,6 +903,11 @@ pub fn run(cwd: &Path, args: DevArgs) -> Result<u8> {
     }
     for &platform in &args.platforms {
         crate::native::prepare(&project, &config, platform)?;
+    }
+    if ios_over_network {
+        let path = dev_info_plist(&project);
+        std::fs::create_dir_all(project.path(BUILD_DIR)).map_err(cannot_write(&path))?;
+        write_atomic(&path, config.dev_info_plist()).map_err(cannot_write(&path))?;
     }
     if !args.no_server {
         if endpoints.public_url.is_none()

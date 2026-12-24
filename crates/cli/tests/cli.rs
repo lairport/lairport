@@ -2363,6 +2363,14 @@ esac
         .stderr(predicate::str::contains("tauri android dev lrm_test --config"));
 }
 
+/// The `--config` that `lairport dev` with these arguments passes to Tauri, from a dry run.
+fn dev_overrides(root: &Path, args: &[&str]) -> serde_json::Value {
+    let output = cli(root).arg("dev").args(args).arg("--dry-run").env_remove("BROADCAST_CONNECTION").output().unwrap();
+    let text = String::from_utf8(output.stderr).unwrap();
+    let config = text.split_once("--config '").unwrap_or_else(|| panic!("no --config in {text}")).1;
+    serde_json::from_str(config.split_once("'\n").unwrap().0).unwrap()
+}
+
 /// Writes a stand-in for Xcode's `xcrun`, for `LAIRPORT_XCRUN`, which lists these connected iPhones
 /// and these simulators, by name, UDID, and state. An iPhone isn't paired when its UDID starts with
 /// `UNPAIRED`. It notes each call in `xcrun.log` beside it.
@@ -2491,6 +2499,124 @@ fn dev_ios_uses_the_connected_iphone_or_asks_which() {
             "2 iPhones are connected: \"Sam's iPhone\" (00008110-BB), 'Jane\u{2019}s iPhone' (00008110-AA)",
         ))
         .stderr(predicate::str::contains("--device \"Sam's iPhone\""));
+}
+
+#[test]
+fn dev_ios_lets_an_iphone_load_the_app_over_the_network() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let network = dev_overrides(root, &["ios", "--host", "192.168.1.20"]);
+    let path = Path::new(network["bundle"]["iOS"]["infoPlist"].as_str().unwrap());
+    assert!(path.is_absolute() && path.ends_with("target/mobile-build/dev-ios.plist"), "{path:?}");
+    assert!(!path.exists(), "a dry run writes nothing");
+
+    // This computer's own addresses and https need no exception, and only iOS has the setting.
+    for private in [
+        &["ios", "--host", "127.0.0.1"][..],
+        &["ios", "--tunnel"],
+        &["ios", "--url", "https://dev.acme.com"],
+        &["android", "--host", "192.168.1.20"],
+    ] {
+        assert!(dev_overrides(root, private).get("bundle").is_none(), "{private:?}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn dev_ios_over_the_network_needs_a_tauri_that_reads_the_plist() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let bin = root.join("node_modules/.bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let install = |version: &str| {
+        let tauri = bin.join("tauri");
+        std::fs::write(&tauri, format!("#!/bin/sh\necho 'tauri-cli {version}'\n")).unwrap();
+        std::fs::set_permissions(&tauri, std::fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    let lock = |version: &str| {
+        let text = format!("version = 4\n\n[[package]]\nname = \"tauri-utils\"\nversion = \"{version}\"\n");
+        std::fs::write(root.join("Cargo.lock"), text).unwrap();
+    };
+    let dev = |host: &str| {
+        cli(root).args(["dev", "ios", "--dry-run", "--host", host]).env_remove("BROADCAST_CONNECTION").assert()
+    };
+
+    install("2.8.4");
+    dev("192.168.1.20")
+        .code(1)
+        .stderr(predicate::str::contains("dev::old_tauri"))
+        .stderr(predicate::str::contains("needs Tauri CLI 2.9 or later; this app has 2.8.4"))
+        .stderr(predicate::str::contains("npm install --save-dev @tauri-apps/cli@^2"));
+    dev("127.0.0.1").success();
+
+    install("2.9.0");
+    lock("2.7.0");
+    dev("192.168.1.20")
+        .code(1)
+        .stderr(predicate::str::contains("dev::old_tauri"))
+        .stderr(predicate::str::contains("needs tauri-utils 2.8 or later; this app has 2.7.0"))
+        .stderr(predicate::str::contains("cargo update -p tauri-utils"));
+    lock("2.8.0");
+    dev("192.168.1.20").success();
+}
+
+#[test]
+fn dev_opens_the_window_and_uses_the_capabilities_of_a_build() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let read = |file: &str| -> serde_json::Value {
+        serde_json::from_str(&std::fs::read_to_string(root.join("apps/native").join(file)).unwrap()).unwrap()
+    };
+    let os = std::env::consts::OS;
+    let check = |platform: &str, names: &[&str]| {
+        let config = dev_overrides(root, &[platform, "--host", "127.0.0.1"]);
+        let capabilities = config["app"]["security"]["capabilities"].as_array().unwrap();
+        let (files, own): (Vec<_>, Vec<_>) = capabilities.iter().cloned().partition(serde_json::Value::is_string);
+        assert_eq!(serde_json::json!(files), read("tauri.conf.json")["app"]["security"]["capabilities"]);
+        for name in names {
+            assert!(files.iter().any(|file| file == name), "{name}: {files:?}");
+        }
+        assert_eq!(own.len(), 1, "one capability for the one system dev builds: {own:?}");
+        assert_eq!(own[0]["platforms"].as_array().unwrap().len(), 1);
+        assert_eq!(own[0]["remote"]["urls"], serde_json::json!(["http://127.0.0.1:8080/*"]));
+
+        // `--config` replaces the list of windows, so it must hold all of the build's window.
+        let file = match platform {
+            "ios" => "tauri.ios.conf.json".to_owned(),
+            "desktop" => format!("tauri.{os}.conf.json"),
+            _ => "tauri.conf.json".to_owned(),
+        };
+        let mut window = read(&file)["app"]["windows"][0].clone();
+        window["url"] = "http://127.0.0.1:8080/".into();
+        assert_eq!(config["app"]["windows"][0], window, "{platform}");
+        own[0].clone()
+    };
+
+    check("ios", &["mobile", "desktop"]);
+    let ios = dev_overrides(root, &["ios", "--host", "127.0.0.1"]);
+    assert!(ios["app"]["windows"][0]["userAgent"].as_str().unwrap().contains("(ios;"), "{ios}");
+    check("android", &["mobile", "desktop"]);
+    let desktop = dev_overrides(root, &["desktop"]);
+    assert_eq!(desktop["app"]["windows"][0]["create"], false);
+    check("desktop", &["mobile", "desktop"]);
+
+    // Touch ID is only on macOS, which has a file of its own, and the connect page has one too.
+    let toml = root.join("lairport.toml");
+    let config = std::fs::read_to_string(&toml).unwrap();
+    let config = config.replace(
+        "[plugins]\n",
+        "[permissions]\nbiometrics = \"Open the app with Touch ID.\"\n\n[plugins]\nbiometric = true\n",
+    );
+    let config = config.replace("[server]\n", "[server]\npreview = true\n");
+    std::fs::write(&toml, config).unwrap();
+    cli(root).arg("sync").assert().success();
+    let own = check("desktop", &["mobile", "desktop", "macos", "connect"]).to_string();
+    assert_eq!(own.contains("biometric"), os == "macos", "{own}");
 }
 
 #[cfg(unix)]
@@ -2707,7 +2833,6 @@ fn the_desktop_app_runs_and_builds_with_the_same_commands() {
         .stderr(predicate::str::contains("APP_URL=http://127.0.0.1:8080 npm run dev:server"))
         .stderr(predicate::str::contains(tauri_in_build_dir("dev --config")))
         .stderr(predicate::str::contains(r#""url":"http://127.0.0.1:8080/","width":1200"#))
-        .stderr(predicate::str::contains(r#""platforms":["linux","macOS","windows"]"#))
         .stderr(predicate::str::contains("init").not());
     cli(root)
         .args(["dev", "desktop", "--device", "Pixel 9", "--dry-run"])
