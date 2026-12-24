@@ -108,6 +108,8 @@ When it finishes, the command lists the installers it wrote. Each system gets it
 
 On macOS, the command writes a `.dmg` and an `.app`. On Windows, it writes a `.msi` and a `-setup.exe`. On Linux, it writes a `.deb`, an `.rpm`, and an `.AppImage`, along with a `PKGBUILD` that installs the app on Arch Linux when you run `makepkg -si` in its folder.
 
+On Linux, keep spaces out of the path of an `.AppImage`. Outside GNOME and KDE, links can't open an app at a path with a space. An app with a space in its name gets such a file name, so rename the file before you share it.
+
 The command builds for the system and the kind of processor you run it on, and its last lines name both, such as `macOS (Apple silicon)` or `Windows (x64)`. So build on each system you ship to. Desktop apps are not uploaded to a store. The `submit` command explains that and stops, so share the installers from your own website or from GitHub Releases.
 
 ### Building for Every Mac

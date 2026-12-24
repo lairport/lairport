@@ -130,7 +130,7 @@ This release ties offline requests to the user who made them, limits what a scri
 
 - Native screens, in alpha: a `[[rules]]` entry with `presentation = "native"` shows your own SwiftUI or Compose screen for a page, drawn from the props its Inertia handler already sends. Each visit is still an Inertia visit, so the session, redirects, validation errors, the header, the tabs, and Back need no API. A page with no screen, or with props that don't fit, opens as the web page. `lairport install native-screens` adds the two files that list your screens, and `lairport doctor` checks them. See [Native Screens](https://docs.lairport.app/native-screens/).
 - A screen declares its props as a type, `screen<ReceiptProps>` in Kotlin and `screen(ReceiptProps.self)` in Swift. Its `navigator` visits, posts forms with files up to 10 MB in total, reloads some props, loads the next page of an `inertia::scroll` list, replaces a page, and says why a form failed. `FormErrors` shows the errors of fields the screen doesn't draw, with a button that opens the web page.
-- `save_offline = true` on a rule keeps a native page's props on the phone, so its screen opens without a connection: the last 50 pages, for 7 days at most, deleted when the user logs out. With the `offline` plugin, a form on such a screen waits on the phone and goes out later. A form with files, or on a page that doesn't share `auth.user`, asks the user to connect first.
+- `save_offline = true` on a rule keeps a native page's props on the phone, so its screen opens without a connection: the last 50 pages, for 7 days at most, deleted when the user logs out. With the `offline` plugin, a form on such a screen waits on the phone and goes out later. A form with files, or on a page that names no user, with `auth.user` or `native.offline.as()`, asks the user to connect first.
 - `minimum_version` on a rule names the oldest version of your app that gets it, so you can deploy a rule for a new screen before everyone has updated.
 - `lairport init --starter-kit=native` starts an app with native screens for login, registration, password reset, email verification, the dashboard, the settings, and notes, a small example of a real feature with its model, handlers, search, and tests.
 
@@ -162,7 +162,7 @@ This release ties offline requests to the user who made them, limits what a scri
 - `native.offline.retry(id)`, `clear()`, and `as(user)`. A queued result has a `reason`, a request has an `owner`, and `sync()` and `onSync()` name the request that blocks the others.
 - `as: 'path'` in `native.camera` and `native.gallery` keeps a photo or video on the phone, to upload by its path, so a long video no longer has to fit in memory. `native.camera.restored()` gives back what the user took when Android closed your app behind the camera, and `checkPermissions()`, `requestPermissions()`, and `onFailed` are new.
 - `native.files.download()` and `upload()` take a `signal` to cancel, and `download()` takes `resume` and `overwrite`. `native.files.delete()` deletes one of the app's files. The new `lairport-transfer` plugin, which any Tauri 2 app can use, does the work.
-- `native.share()` takes files by path or name. `native.microphone.recordings()` and `delete()` manage the recordings the phone still has.
+- `native.share()` takes files by path or name. It and `native.gallery.save()` also take what `as: 'path'` gives, and keep its `name`. `native.microphone.recordings()` and `delete()` manage the recordings the phone still has.
 - `native.browser.open()` takes `toolbarColor` and `colorScheme`, and `native.browser.close()` closes the page on iOS.
 - `native.screen.keepAwake()` and `allowSleep()`, `native.push.registerWith('/devices')`, a `timeout` for `native.scanner.scan()`, and Touch ID in the Mac app with `native.biometrics`.
 - `native.biometrics.verify()`, `native.biometricLogin.enableResult()`, and `loginResult()` say why a check failed. `native.biometricLogin.login()` can check the login with your server, and `account()` names whose login it is.
@@ -279,6 +279,9 @@ This release ties offline requests to the user who made them, limits what a scri
 
 #### The CLI
 
+- `lairport doctor` accepts a server that takes the paid plugins from a folder that `cargo vendor` made.
+- The rules that `lairport init --starter-kit=native` writes pass the app's own `npm run check`.
+- The Android workflow also runs for a change in `lang/`. In an app you already have, add `lang/**` to the `paths` of `.github/workflows/lairport-android.yml`.
 - `lairport submit android --build 8 --dry-run` no longer sends the build. `lairport submit` no longer uploads a staging, debug, or development build because it is the newest file, and store builds stop when `server.url` is any local or private address.
 - `lairport build --profile staging` puts your files back when it ends, so a staging app ID is no longer committed by accident. An interrupted write no longer leaves half a file.
 - `lairport init` works in a project that has its own `crates/shared`, and never writes in it. `init --force` and `--starter-kit` no longer replace work you haven't committed.

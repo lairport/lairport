@@ -525,7 +525,7 @@ Permission prompts, such as the reason your app gives for using the camera, can'
 
 ## Following the Phone's Text Size
 
-Many people set larger text in their phone's settings. The text of your pages follows that setting on both phones, with no work from you. On an iPhone it grows and shrinks with Dynamic Type, between 80 and 200 percent. On Android it follows the font size in the system's settings.
+Many people set larger text in their phone's settings. The text of your pages follows that setting on both phones, with no work from you. On an iPhone it grows and shrinks with Dynamic Type, between 80 and 200 percent. On Android it follows the font size in the system's settings. On an iPad, only the header and the tab bar follow the setting, and the text of your pages keeps its size.
 
 Only the text changes, not the widths and heights around it, so a tight layout can cut large text off. Your styles can read the size as `--lairport-text-scale`, which is `1.3` for text that is 30 percent larger. Use it to give the text more room, with `1` as the default for browsers:
 
