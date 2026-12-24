@@ -2203,6 +2203,7 @@ dependencies = [
  "jsonwebtoken",
  "lairport-config",
  "laravel-rust",
+ "percent-encoding",
  "reqwest",
  "serde",
  "serde_json",

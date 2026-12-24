@@ -2,9 +2,9 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use lairport::{Native, NativeRequest as _, NativeServiceProvider, Platform};
+use lairport::{Native, NativeRequest, NativeServiceProvider, Platform};
 use laravel::Application;
-use laravel::http::Request;
+use laravel::http::{Json, Request};
 use laravel::testing::prelude::*;
 use serde_json::json;
 
@@ -99,6 +99,44 @@ fn the_marker_names_the_lairport_version() {
 
     assert_eq!(Native::from_user_agent(ANDROID).lairport_version, None);
     assert_eq!(Native::from_user_agent("Mozilla/5.0 Lairport/1.2.0 (ios; tabs)").lairport_version, None);
+}
+
+#[test]
+fn the_marker_says_whether_the_header_takes_a_pages_buttons() {
+    let actions = |parts: &str| {
+        let native = Native::from_user_agent(&format!("Mozilla/5.0 Lairport/1.2.0 (ios; {parts})"));
+        native.chrome.map(|chrome| chrome.actions)
+    };
+    assert_eq!(actions("header; tabs; actions; lairport/0.14.0"), Some(true));
+    assert_eq!(actions("header; tabs; lairport/0.14.0"), Some(false));
+    assert_eq!(actions("none; lairport/0.14.0"), Some(false));
+}
+
+/// An application's own type, written against 0.13, when the trait had these three methods.
+struct Visit(Native);
+
+impl NativeRequest for Visit {
+    fn is_native_app(&self) -> bool {
+        self.0.is_app
+    }
+
+    fn native_platform(&self) -> Option<Platform> {
+        self.0.platform
+    }
+
+    fn native_app_version(&self) -> Option<String> {
+        self.0.version.clone()
+    }
+}
+
+#[test]
+fn a_type_with_the_three_methods_of_0_13_answers_the_newer_ones() {
+    for (user_agent, phone, at_least) in [(ANDROID, true, true), (DESKTOP, false, true), (BROWSER, false, false)] {
+        let visit = Visit(Native::from_user_agent(user_agent));
+        assert_eq!(visit.is_phone_app(), phone, "{user_agent}");
+        assert_eq!(visit.native_app_at_least("1.2.0"), at_least, "{user_agent}");
+        assert!(!visit.native_app_at_least("1.10.0"), "{user_agent}");
+    }
 }
 
 #[test]
@@ -211,6 +249,123 @@ async fn the_phone_middleware_refuses_the_desktop_app_and_a_browser() {
 async fn an_application_without_an_app_serves_no_native_routes() {
     let app = app(env!("CARGO_MANIFEST_DIR"));
     app.get("/.well-known/lairport/path-configuration.json").await.assert_status(404);
+}
+
+const CHROME: &str = r#"
+[header]
+
+[[tabs]]
+title = "Home"
+path = "/dashboard"
+icon = "home"
+
+[[tabs]]
+title = "Chat"
+path = "/chat"
+icon = "chat"
+
+[[tabs]]
+title = "Notes"
+path = "/my notes"
+icon = "edit"
+
+[[rules]]
+patterns = ["^/chat", "^/my notes/old$"]
+header = false
+
+[[rules]]
+patterns = ["^/teams/new$"]
+presentation = "modal"
+
+[[rules]]
+patterns = ["^/dashboard$"]
+header = false
+minimum_version = "2.0.0"
+"#;
+const FULL: &str = "Mozilla/5.0 (iPhone) Lairport/1.2.0 (ios; header; tabs; actions; lairport/0.14.0)";
+
+/// The `chrome` that every page gets, as JSON, from an app with this base path.
+async fn page_chrome(app: &Application, path: &str, user_agent: &str) -> serde_json::Value {
+    let response = app.get(path).header("user-agent", user_agent).await;
+    response.assert_ok();
+    response.json()["chrome"].clone()
+}
+
+fn pages(folder: PathBuf) -> Application {
+    Application::configure()
+        .for_testing(folder)
+        .with_providers(|providers| {
+            providers.add(NativeServiceProvider);
+        })
+        .with_routing(|routing, _| {
+            routing.routes(|route| {
+                let native = async |request: Request| Json(Native::from(&request));
+                for path in ["/dashboard", "/chat", "/chat/{id}", "/login", "/teams/new", "/{notes}/old"] {
+                    route.get(path, native);
+                }
+            });
+        })
+        .create()
+}
+
+#[tokio::test]
+async fn the_chrome_is_that_of_the_current_page() {
+    let app = pages(folder("page-chrome", &[ACME, CHROME].concat()));
+    let all = json!({ "header": true, "tabs": true, "actions": true });
+    let only_tabs = json!({ "header": false, "tabs": true, "actions": false });
+    let no_tabs = json!({ "header": true, "tabs": false, "actions": true });
+    for (path, expected) in [
+        ("/dashboard", &all),
+        ("/chat", &only_tabs),
+        ("/chat?room=1", &only_tabs),
+        ("/chat/7", &only_tabs),
+        ("/%63hat/old", &only_tabs),
+        ("/my%20notes/old", &only_tabs),
+        // The page is /login, whatever its query names.
+        ("/login?next=/chat", &no_tabs),
+        // The sheet has its own bar.
+        ("/teams/new", &all),
+    ] {
+        assert_eq!(&page_chrome(&app, path, FULL).await, expected, "{path}");
+    }
+
+    // The page adds nothing that the installed app does not have.
+    let tabs = "Mozilla/5.0 (iPhone) Lairport/1.2.0 (ios; tabs)";
+    assert_eq!(page_chrome(&app, "/teams/new", tabs).await, only_tabs);
+    assert_eq!(
+        page_chrome(&app, "/dashboard", DESKTOP).await,
+        json!({ "header": false, "tabs": false, "actions": false })
+    );
+    for unreported in [ANDROID, BROWSER] {
+        assert_eq!(page_chrome(&app, "/dashboard", unreported).await, json!(null), "{unreported}");
+    }
+}
+
+#[tokio::test]
+async fn a_rule_for_a_newer_app_leaves_an_older_apps_chrome() {
+    let app = pages(folder("newer-page-chrome", &[ACME, CHROME].concat()));
+    assert_eq!(page_chrome(&app, "/dashboard", FULL).await["header"], true);
+    let newer = FULL.replace("1.2.0", "2.0.0");
+    let chrome = page_chrome(&app, "/dashboard", &newer).await;
+    assert_eq!(chrome, json!({ "header": false, "tabs": true, "actions": false }));
+}
+
+#[tokio::test]
+async fn without_a_file_the_marker_decides_the_chrome() {
+    let app = pages(empty_folder("no-file-chrome"));
+    let all = json!({ "header": true, "tabs": true, "actions": true });
+    assert_eq!(page_chrome(&app, "/login", FULL).await, all);
+
+    // An application may read the marker without the provider.
+    let app = Application::configure()
+        .for_testing(empty_folder("no-provider-chrome"))
+        .with_routing(|routing, _| {
+            routing.routes(|route| {
+                route.get("/login", async |request: Request| Json(Native::from(&request)));
+            });
+        })
+        .create();
+    assert_eq!(page_chrome(&app, "/login", FULL).await, all);
 }
 
 /// A folder with this `lairport.toml`, for an app's base path.
