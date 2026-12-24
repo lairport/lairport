@@ -19,13 +19,24 @@ export function ErrorScreen({
                 <p className="text-sm text-muted-foreground">{description}</p>
             </div>
             <div className="flex flex-wrap justify-center gap-3">
-                <Button onClick={() => location.reload()}>Try again</Button>
+                <Button onClick={tryAgain}>Try again</Button>
                 <Button variant="outline" onClick={() => location.assign('/')}>
                     Home
                 </Button>
             </div>
         </main>
     );
+}
+
+// WebKit remembers a script that failed to load and doesn't ask for it again, even on a reload, so
+// the page's scripts are fetched anew first.
+async function tryAgain() {
+    const scripts = performance.getEntriesByType('resource').map((entry) => entry.name);
+    const fresh = scripts
+        .filter((url) => new URL(url).pathname.endsWith('.js'))
+        .map((url) => fetch(url, { cache: 'reload' }));
+    await Promise.allSettled(fresh);
+    location.reload();
 }
 
 /** Shows the error screen when a page throws while it renders, or when its script doesn't load. */
