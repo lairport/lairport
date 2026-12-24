@@ -167,9 +167,6 @@ mod phone {
     }
 
     #[derive(Deserialize)]
-    struct Finished {}
-
-    #[derive(Deserialize)]
     struct Close {
         closed: bool,
     }
@@ -186,7 +183,8 @@ mod phone {
         webview
             .state::<Native<R>>()
             .0
-            .run_mobile_plugin_with_webview_async::<Finished>(&webview, "open", page)
+            // iOS answers nothing and Android an empty object.
+            .run_mobile_plugin_with_webview_async::<Value>(&webview, "open", page)
             .await
             .map(|_| ())
             .map_err(rejected)
