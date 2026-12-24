@@ -6,9 +6,24 @@
 
 - Run `lairport auth status --json`. `paid_plugins` says whether this machine can download them.
 - Tell the user before you enable one with `lairport install <plugin>`.
-- Cargo then reads the registry for the whole workspace, so the server's own build needs it too. Where `lairport` isn't installed, such as on Laravel Cloud, tell the user to set both of these in the server's environment before they deploy:
+
+## The app's own workspace
+
+With a paid plugin on, `lairport sync` gives `apps/native` its own Cargo workspace and `Cargo.lock`, so the server builds without the registry. `lairport install` and `lairport upgrade` run it for you.
+
+- Commit the changes to the root `Cargo.toml` and `Cargo.lock`, and all of `apps/native`, with its `Cargo.lock` and `.cargo/config.toml`.
+- Run Cargo for the app in its folder: `cd apps/native && cargo check`, or `cargo test`. From the root, Cargo finds neither the package nor the registry. `cargo test -p shared` still runs at the root.
+- `apps/native` can't use `workspace = true`, because it inherits nothing from the server's workspace.
+- When something ties the two together, such as a `[patch]` in the root `Cargo.toml`, `sync` leaves `apps/native` where it is and warns why. The server's build then reads the registry too.
+
+## Servers and CI
+
+A machine that downloads the plugins without `lairport login` needs an API token with the `registry` scope, "Paid plugins only" in the dashboard. Ask the user to make it.
+
+- In CI that has `lairport`, such as `.github/workflows/lairport.yml`, set it as the secret `LAIRPORT_CLOUD_TOKEN`.
+- Where `lairport` isn't installed, such as on Laravel Cloud, set both of these. A server needs them only when `apps/native` stays in its workspace:
   - `CARGO_REGISTRIES_LAIRPORT_CREDENTIAL_PROVIDER=cargo:token`
-  - `CARGO_REGISTRIES_LAIRPORT_TOKEN`, a read-only API token from the dashboard
+  - `CARGO_REGISTRIES_LAIRPORT_TOKEN`, the token
 
 ## Secure storage
 

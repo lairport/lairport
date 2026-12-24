@@ -9,7 +9,8 @@
 
 ## Options and results
 
-- `--login <email> --password <password>` (or `LAIRPORT_VERIFY_PASSWORD`) logs in on `/login` first, or on the page in `--login-path /auth/sign-in`. `--dark` checks every page in dark mode too, on a phone or in Chrome, and warns when a page stays light. The desktop app follows the system's appearance.
+- `--login <email>` with the password in the `LAIRPORT_VERIFY_PASSWORD` environment variable logs in on `/login` first, or on the page in `--login-path /auth/sign-in`. `--dark` checks every page in dark mode too, on a phone or in Chrome, and warns when a page stays light. The desktop app follows the system's appearance.
+- Don't pass `--password`: it shows in the process list and the shell history.
 - Screenshots, the server log, the device log, and `results.json` go to `target/lairport/verify/<target>`. Read the screenshots to see the page as the user would. With `--json`, the pages and their problems come back on stdout.
 
 ## Without a phone
