@@ -83,12 +83,13 @@ Then add a variant to `resources/css/app.css` that styles that attribute:
 
 With this variant in place, a class such as `app:h-11` gives a control a 44-point touch target on a phone and leaves it alone on the web.
 
-Fourth, let one layout choose the navigation. In your main layout, such as `resources/js/layouts/app/app-sidebar-layout.tsx`, read the native chrome with `useNativeChrome()`. When the native shell draws tabs, the layout leaves out the sidebar. When it draws a header too, the layout leaves out its own header:
+Fourth, let one layout choose the navigation. In your main layout, such as `resources/js/layouts/app/app-sidebar-layout.tsx`, test the platform in the `native` prop. On a phone, the layout leaves out the sidebar. When `useNativeChrome()` says that the native shell draws a header on this page, the layout leaves out its own header too:
 
 ```tsx
+const platform = usePage().props.native?.platform;
 const chrome = useNativeChrome();
 
-if (chrome.tabs) {
+if (platform === 'ios' || platform === 'android') {
     return (
         <div className="flex min-h-svh flex-col bg-background">
             {!chrome.header && <AppMobileHeader breadcrumbs={breadcrumbs} />}
@@ -106,7 +107,7 @@ The hybrid starter kit already has all four changes, so you can read them workin
 
 ## Desktop Apps Use the Sidebar
 
-The desktop app doesn't send the phone's user-agent marker, so `useNativeChrome()` reports no tabs there. Your layout therefore shows the same sidebar as the web, with no extra code. The desktop app still reaches your Tauri commands and the device APIs that work on a computer, as [Desktop Apps](/desktop-apps/) describes.
+The desktop app reports `macos`, `windows`, or `linux` as its platform, and draws no native header or tabs. The layout above therefore shows the same sidebar as the web there, with no extra code. The desktop app still reaches your Tauri commands and the device APIs that work on a computer, as [Desktop Apps](/desktop-apps/) describes.
 
 ## Shipping Web and App Changes
 

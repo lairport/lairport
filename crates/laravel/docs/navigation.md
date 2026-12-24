@@ -27,11 +27,15 @@ path = "/settings"
 icon = "settings"
 ```
 
-The `icon` is one of these built-in names: `bell`, `book`, `bookmark`, `calendar`, `camera`, `cart`, `chart`, `chat`, `folder`, `heart`, `home`, `inbox`, `list`, `map`, `money`, `plus`, `search`, `settings`, `star`, `user`, and `wallet`. Each one maps to an SF Symbol on iOS and a Material Symbol on Android. If one platform needs a different symbol, set `sf_symbol` or `material_icon`, which override `icon` on that platform only. On iOS, `sf_symbol` may be any SF Symbol. On Android, the app ships only the built-in icons' Material Symbols, so `material_icon` must be one of those, such as `payments` or `account_balance_wallet`; for another name, the tab shows its `icon`, and `lairport sync` warns you.
+The `icon` is one of these built-in names: `bell`, `book`, `bookmark`, `calendar`, `camera`, `cart`, `chart`, `chat`, `check`, `edit`, `filter`, `folder`, `heart`, `home`, `inbox`, `list`, `map`, `money`, `plus`, `search`, `settings`, `share`, `star`, `trash`, `user`, and `wallet`. Each one maps to an SF Symbol on iOS and a Material Symbol on Android. If one platform needs a different symbol, set `sf_symbol` or `material_icon`, which override `icon` on that platform only. On iOS, `sf_symbol` may be any SF Symbol. On Android, the app ships only the built-in icons' Material Symbols, so `material_icon` must be one of those, such as `payments` or `account_balance_wallet`; for another name, the tab shows its `icon`, and `lairport sync` warns you.
 
 A tab bar needs two to five tabs, and each tab needs its own `path`. `lairport config check` reports either problem with the line to fix.
 
-The tab bar shows only on pages under a tab's `path`, so a login page under no tab hides it. When a page sits under more than one tab, the tab with the longest matching path is selected, so `/receipts` is selected for `/receipts/42`. Tapping another tab returns to the page it last showed, and tapping the selected tab returns to its own page, or reloads it when already there. When your layout imports from `@lairport/core/react` or `@lairport/core/vue`, each tap is an Inertia visit, so your layout keeps its state. Each tab keeps its own history, so Back goes to the previous page in the same tab. On Android, Back on another tab's own page goes to the first tab, and on the first tab's own page it leaves the app. On Android, the tab bar hides while the keyboard is open.
+The tab bar shows only on pages under a tab's `path`, so a login page under no tab hides it. On Android, it also hides while the keyboard is open.
+
+A page can sit under more than one tab. The app then selects the tab whose `path` has the most segments, so `/receipts/shared` wins over `/receipts` for `/receipts/shared/42`. Of two with as many segments, the one with fewer [route parameters](#tabs-with-route-parameters) wins, so `/settings` wins over `/{household}`. If they are still equal, the first one in `lairport.toml` wins, and `lairport config check` warns you about the two paths.
+
+Tapping another tab returns to the page it last showed. Tapping the selected tab returns to its own page, or reloads it when already there. Each tab keeps its own history, so Back goes to the previous page in the same tab. On Android, Back on another tab's own page goes to the first tab, and on the first tab's own page it leaves the app.
 
 ### Tabs With Route Parameters
 
@@ -52,6 +56,85 @@ icon = "inbox"
 A route parameter matches any value, so the Lists tab is selected on `/sunny-house/lists` and `/beach-house/lists/7` alike. When you tap a tab, the app fills each parameter with the value from the last page it showed that had one, so moving from `/sunny-house/lists` to the Notes tab opens `/sunny-house/notes`. Until a page has given a value, the tab opens your start page. A parameter wraps a whole segment, so `/house-{id}` isn't one, and `lairport config check` says so.
 
 If you would like a starting point, `lairport install tabs` adds a Home tab and a Settings tab, which you may then change. The native tab bar is Stable on Android and Beta on iOS.
+
+### What a Tab Keeps
+
+A tab keeps the addresses of its pages, not the pages themselves. When you return to a tab, the app visits its last address again, so the page comes with fresh data, at the top, and without what the user typed there. If your layout imports from `@lairport/core/react` or `@lairport/core/vue`, the app makes an Inertia visit, so a [persistent layout](https://inertiajs.com/docs/v3/the-basics/layouts#persistent-layouts) keeps its state.
+
+Since a tab keeps the whole address, put a filter or a search in the URL. Use `replace`, so that Back doesn't go through each value:
+
+```tsx
+import { router } from '@inertiajs/react';
+
+function search(value: string) {
+    router.get('/receipts', { search: value }, { replace: true, preserveState: true });
+}
+```
+
+For state that doesn't belong in the URL, such as a half-written note, use Inertia's `useRemember`. Inertia saves the state with the page's place in the history, and restores it when Back returns there:
+
+```tsx
+import { useRemember } from '@inertiajs/react';
+
+export default function CreateNote() {
+    const [note, setNote] = useRemember('', 'CreateNote');
+
+    return <textarea value={note} onChange={(event) => setNote(event.target.value)} />;
+}
+```
+
+In Vue, `useRemember` takes an object and returns a ref:
+
+```vue
+<script setup lang="ts">
+import { useRemember } from '@inertiajs/vue3';
+
+const form = useRemember({ note: '' }, 'CreateNote');
+</script>
+
+<template>
+    <textarea v-model="form.note" />
+</template>
+```
+
+A tap on a tab is a new visit, not a step back, so `useRemember` starts empty there. After the user has been to another tab, Back can be a new visit too. If a draft must last through that, save it yourself, such as in `sessionStorage`.
+
+### Logging In as Another User
+
+When the user logs out, or another user logs in, the app forgets where each tab was, so every tab opens its own page again. It learns of the change from the `auth.user` prop, so share that with its `id` on every page, as the starter kits do.
+
+If your pages don't share `auth.user`, call `native.navigation.reset()` once the login or logout has succeeded:
+
+```ts
+router.post('/logout', {}, {
+    onSuccess: () => native.navigation.reset(),
+});
+```
+
+## Going Back
+
+On Android, the phone's own Back button or gesture goes back. On iOS, a swipe from the edge of the screen does, whether or not your app has a [native header](#adding-a-native-header). It starts at the left edge, or at the right edge when the phone's language is written from right to left. The native header's Back button does the same on both phones.
+
+All of them stay within the current tab, and first ask the handlers your page gave to [`native.app.onBack`](/app-lifecycle/). When a handler takes the swipe, the page slides back into place.
+
+The swipe does nothing where the header would show no Back button, which is on a tab's own page and on the first page the app opened. It is also off in a [sheet](#opening-pages-in-a-sheet), which closes with a swipe down instead.
+
+A visit with Inertia's `replace` option takes the place of the page before it, so Back skips that page.
+
+### Motion Between Pages
+
+On iOS, a new page slides in over the last one, and slides out again when the user goes back. On Android, the new page fades in as it moves a short way. You have nothing to turn on, but your layout must import from `@lairport/core/react` or `@lairport/core/vue`, which tells the app about each Inertia visit.
+
+A page appears without motion when:
+
+- The user taps a tab.
+- The page has the same path as the last one, such as a list with another filter.
+- The visit uses Inertia's `replace` or `viewTransition` option.
+- The page loads in full instead of through Inertia.
+- A sheet opens or closes, because the sheet itself moves.
+- The phone is set to reduce motion. The swipe still goes back then.
+
+The swipe and the motion need an app built with Lairport 0.14 or later.
 
 ## Adding a Native Header
 
@@ -97,6 +180,73 @@ icon = "settings"
 
 On Android, the first links show as icons when they fit, and the rest open from the overflow menu. On iOS, they open from a menu button.
 
+### Adding a Page's Own Buttons
+
+A page can put its own buttons in the native header, such as Save on a form. Wrap the page's web buttons in `<NativeHeader>`, and describe the native ones in its `actions` and `menu` props:
+
+```tsx
+import { router, useForm } from '@inertiajs/react';
+import { NativeHeader } from '@lairport/core/react';
+
+export default function EditReceipt({ receipt }: { receipt: { id: number; title: string } }) {
+    const form = useForm({ title: receipt.title });
+    const save = () => form.put(`/receipts/${receipt.id}`);
+    const remove = () => router.delete(`/receipts/${receipt.id}`);
+
+    return (
+        <>
+            <NativeHeader
+                actions={[{ label: 'Save', icon: 'check', onClick: save, disabled: form.processing }]}
+                menu={[
+                    { label: 'History', href: `/receipts/${receipt.id}/history` },
+                    { label: 'Delete', onClick: remove, destructive: true },
+                ]}
+            >
+                <button onClick={save} disabled={form.processing}>Save</button>
+                <button onClick={remove}>Delete</button>
+            </NativeHeader>
+
+            <input value={form.data.title} onChange={(event) => form.setData('title', event.target.value)} />
+        </>
+    );
+}
+```
+
+In Vue, the web buttons go in the default slot:
+
+```vue
+<script setup lang="ts">
+import { useForm } from '@inertiajs/vue3';
+import { NativeHeader } from '@lairport/core/vue';
+
+const props = defineProps<{ receipt: { id: number; title: string } }>();
+const form = useForm({ title: props.receipt.title });
+const save = () => form.put(`/receipts/${props.receipt.id}`);
+</script>
+
+<template>
+    <NativeHeader :actions="[{ label: 'Save', icon: 'check', onClick: save, disabled: form.processing }]">
+        <button :disabled="form.processing" @click="save">Save</button>
+    </NativeHeader>
+
+    <input v-model="form.title" />
+</template>
+```
+
+The children show wherever the app doesn't draw the buttons: in a browser, in the desktop app, in an app built before Lairport 0.14, and on a page whose rule hides the header. So put everything the page needs in them, the menu's items too.
+
+Each item has a `label`, and either an `href`, which opens a page with an Inertia visit, or an `onClick`. You may also set these keys:
+
+- `icon` takes one of the names that `[[tabs]]` uses. A button without an icon shows its label.
+- `disabled` dims the item and ignores taps.
+- `destructive` draws the item in red.
+
+The header has room for two of the `actions`. Any others go to the top of the header's menu, followed by the items in `menu`, a line, and your `[[menu]]` links. On Android, those links move from the bar into the menu on such a page.
+
+The buttons need `[header]` in `lairport.toml`, and `lairport-laravel` 0.14 or later on your server. In a [sheet](#opening-pages-in-a-sheet), they show in the sheet's own bar, without the `[[menu]]` links. Use one `<NativeHeader>` on a page. If there are more, the app shows only the last one.
+
+### Platform Support
+
 The native header and menu are Stable on Android and Beta on iOS. Your server needs `lairport` 0.2.1 or newer to read `[header]` and `[[menu]]`.
 
 ## Setting Rules for Pages
@@ -109,7 +259,7 @@ The `header` key decides whether a page shows the native header. It defaults to 
 
 The `large_title` key shows a page's title large, as the top page of an iOS app does. It defaults to `false`, and it has no effect on Android.
 
-The `presentation` key decides how a page opens. It defaults to `push`, which opens the page in place. Set it to `modal` to open the page in a sheet that slides up over the page before it, as the form for a new record does in most apps. The sheet has a Close button, and a swipe down on iOS or Back on Android closes it too, returning to the page under it. When the sheet's form redirects to a page that isn't `modal`, such as the record it created, the sheet closes and that page opens under it. Set it to `native` to show your own SwiftUI or Compose screen for the page, as [Native Screens](/native-screens/) describes. A page whose component has no screen opens as its web page.
+The `presentation` key decides how a page opens. It defaults to `push`, which opens the page in place. Set it to `modal` to [open the page in a sheet](#opening-pages-in-a-sheet). Set it to `native` to show your own SwiftUI or Compose screen for the page, as [Native Screens](/native-screens/) describes. A page whose component has no screen opens as its web page.
 
 The `save_offline` key lets a native screen [open without a connection](/native-screens/#opening-without-a-connection). It defaults to `false`.
 
@@ -143,6 +293,17 @@ header = false
 patterns = ["^/chat/\\d+$"]
 pull_to_refresh = false
 ```
+
+### Opening Pages in a Sheet
+
+With `presentation = "modal"`, a page opens in a sheet that slides up over the page before it, as the form for a new record does in most apps. When the sheet's form redirects to a page that isn't `modal`, such as the record it created, the sheet closes and that page opens under it.
+
+The user can also leave a sheet in two ways:
+
+- The Close button, a swipe down on iOS, or a tap above the sheet on Android closes the whole sheet and returns to the page under it, however many pages the sheet has shown. If the app opened on the sheet's page, such as from a link, the first tab opens instead.
+- Android's Back goes one page back. It closes the sheet when that page is the one under it.
+
+Closing a sheet doesn't call your `native.app.onBack` handlers, so a page can't keep its sheet open. Android's Back does call them.
 
 A sheet slides up over a picture of the page it leaves when your layout imports from `@lairport/core/react` or `@lairport/core/vue`, which connects the app to Inertia's router. Without that import, the page behind the sheet shows the app's background color instead.
 
@@ -187,30 +348,47 @@ The app skips a pattern that the phone can't read, and the rest of your rules st
 
 ## Reading the Chrome in Your Pages
 
-Every page receives a `native` prop, which `lairport init` shares from your Inertia middleware. Its `chrome` field says which parts of the page's navigation the installed app draws:
+Every page receives a `native` prop, which `lairport init` shares from your Inertia middleware. Its `chrome` field says which parts of the current page's navigation the installed app draws:
 
 ```json
 {
     "is_app": true,
     "platform": "android",
     "version": "1.2.0",
-    "chrome": { "header": true, "tabs": true }
+    "chrome": { "header": true, "tabs": true, "actions": true }
 }
 ```
+
+The `header` and `tabs` fields follow your `[[rules]]` and `[[tabs]]`. So `header` is `false` on a page whose rule hides the header, and `tabs` is `false` on a page under no tab, such as `/login`. The `actions` field is `true` when the header shows the buttons of [`<NativeHeader>`](#adding-a-pages-own-buttons). On a page in a sheet, each field says what the app has, because the sheet has a bar of its own.
 
 The `chrome` field is `null` in a browser, and in an app built before apps reported their chrome. Read it through the prop, never by parsing the user agent yourself.
 
-In React, the `useNativeChrome()` hook from `@lairport/core/react` reads this for you. It returns `header` and `tabs`, and both are `false` in a browser. A layout uses it to skip its own navigation when the app draws one:
+Your server works the fields out from its own `lairport.toml`, but an installed app keeps the tabs it was built with. After you change `[[tabs]]`, an older app can draw a tab bar where the prop says it doesn't, or the other way around.
+
+In React, the `useNativeChrome()` hook from `@lairport/core/react` reads this for you. It returns `header`, `tabs`, and `actions`, and all three are `false` in a browser and in the desktop app. A layout uses `chrome.header` to skip its own header when the app draws one. To choose between your sidebar and the app's navigation, test the platform instead, because `chrome.tabs` is `false` on a phone's page under no tab:
 
 ```tsx
-import { useNativeChrome } from '@lairport/core/react';
+import { usePage } from '@inertiajs/react';
+import { useNativeChrome, type NativeProp } from '@lairport/core/react';
 
 export default function AppLayout({ children }: { children: React.ReactNode }) {
+    const platform = usePage<{ native?: NativeProp }>().props.native?.platform;
     const chrome = useNativeChrome();
 
-    return chrome.tabs ? <main>{children}</main> : <SidebarLayout>{children}</SidebarLayout>;
+    if (platform === 'ios' || platform === 'android') {
+        return (
+            <>
+                {!chrome.header && <MobileHeader />}
+                <main>{children}</main>
+            </>
+        );
+    }
+
+    return <SidebarLayout>{children}</SidebarLayout>;
 }
 ```
+
+A phone never shows the sidebar with this layout, so give every page a way in through your tabs, the header's menu, or a link.
 
 The `<AppOnly>` and `<WebOnly>` components show their children only in the app, or only in a browser. They read the same prop, so the wrong content never flashes first. The [JavaScript adapter](/js-adapter/#using-the-native-chrome) documents both in full.
 

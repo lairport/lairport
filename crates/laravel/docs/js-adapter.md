@@ -64,23 +64,40 @@ const native = useNative();
 </template>
 ```
 
-Both hooks return the same `native` object, so every method in the reference below works in either framework. Both helpers also provide `useNativeChrome()`, `<AppOnly>`, and `<WebOnly>`, which the next section describes.
+Both hooks return the same `native` object, so every method in the reference below works in either framework. Both helpers also provide `useNativeChrome()`, `<AppOnly>`, `<WebOnly>`, and `<NativeHeader>`, which the next section describes.
 
 ## Using the Native Chrome
 
-When the app draws its own header or tab bar, a layout shouldn't draw a second one. The `useNativeChrome()` hook tells you which parts the app draws:
+When the app draws its own header, a layout shouldn't draw a second one. The `useNativeChrome()` hook tells you which parts the app draws on the current page:
 
 ```tsx
-import { useNativeChrome } from '@lairport/core/react';
+import { usePage } from '@inertiajs/react';
+import { useNativeChrome, type NativeProp } from '@lairport/core/react';
 
 export default function Layout({ children }: { children: React.ReactNode }) {
+    const platform = usePage<{ native?: NativeProp }>().props.native?.platform;
     const chrome = useNativeChrome();
 
-    return chrome.tabs ? <main>{children}</main> : <SidebarLayout>{children}</SidebarLayout>;
+    if (platform === 'ios' || platform === 'android') {
+        return (
+            <>
+                {!chrome.header && <MobileHeader />}
+                <main>{children}</main>
+            </>
+        );
+    }
+
+    return <SidebarLayout>{children}</SidebarLayout>;
 }
 ```
 
-It returns `header` and `tabs`, and both are `false` in a browser. `header` is `true` only when the app draws its native header. `tabs` is `true` in an app that doesn't report its chrome, such as one built before apps reported it, and otherwise follows what the app reports.
+It returns `header`, `tabs`, and `actions`, and all three are `false` in a browser and in the desktop app:
+
+- `header` is `true` when the app draws its native header on this page.
+- `tabs` is `true` when the app draws its tab bar on this page. It is `false` on a page under no tab, so choose the sidebar by the platform, as above, and not by `tabs`. In an app built before apps reported their chrome, it is always `true`.
+- `actions` is `true` when the native header shows the buttons of `<NativeHeader>`.
+
+[Reading the Chrome in Your Pages](/navigation/#reading-the-chrome-in-your-pages) says where these values come from, and when an older app can differ from them.
 
 The `<AppOnly>` and `<WebOnly>` components show their children only in the app, or only in a browser. Like the hook, they read the `native` prop, so the wrong content never flashes first:
 
@@ -106,19 +123,28 @@ In Vue, import the same three from `@lairport/core/vue`. There, `useNativeChrome
 
 ```vue title="resources/js/layouts/AppLayout.vue"
 <script setup lang="ts">
-import { AppOnly, useNativeChrome } from '@lairport/core/vue';
+import { usePage } from '@inertiajs/vue3';
+import { AppOnly, useNativeChrome, type NativeProp } from '@lairport/core/vue';
+import { computed } from 'vue';
 
+const page = usePage<{ native?: NativeProp }>();
 const chrome = useNativeChrome();
+const phone = computed(() => ['ios', 'android'].includes(page.props.native?.platform ?? ''));
 </script>
 
 <template>
-    <main v-if="chrome.tabs">
-        <slot />
-        <AppOnly><LogOutButton /></AppOnly>
-    </main>
+    <template v-if="phone">
+        <MobileHeader v-if="!chrome.header" />
+        <main>
+            <slot />
+            <AppOnly><LogOutButton /></AppOnly>
+        </main>
+    </template>
     <SidebarLayout v-else><slot /></SidebarLayout>
 </template>
 ```
+
+The `<NativeHeader>` component puts a page's own buttons in the native header, and shows its children where the app doesn't draw them. [Adding a Page's Own Buttons](/navigation/#adding-a-pages-own-buttons) has an example for React and Vue.
 
 ## Checking the Platform
 
@@ -251,7 +277,9 @@ Each method below takes the same arguments wherever your page runs. The tables s
 | `native.dialog.actionSheet({ title, message, actions, cancelLabel })` | Offers `actions`, each a label or `{ label, destructive }`, in a bottom sheet on Android and the system action sheet on iOS. Resolves the chosen label, or `null` when the user cancels. See [Toasts and Action Sheets](/toasts-and-action-sheets/). | A dialog in the page, the same way. The desktop app shows it too. | Nothing. |
 | `native.toast(message, options?)` | Shows `message` briefly: a Snackbar on Android and a banner on iOS. `options.duration` is `'short'` (the default) or `'long'`. | A toast at the bottom of the page. The desktop app shows it too. | Nothing. |
 | `native.app.onPause(callback)`, `.onResume(callback)` | Calls `callback` each time the app leaves the screen or comes back. Returns a function that stops listening. See [The App Lifecycle and Back](/app-lifecycle/). | Follows the page's visibility. | Nothing. |
-| `native.app.onBack(handler)` | Calls `handler` when the user presses Back on Android or the header's Back. Return `true` to keep the page, such as to close its own menu. Returns a function that removes it. | Never calls back. | Nothing. |
+| `native.app.onBack(handler)` | Calls `handler` when the user presses Back on Android or the header's Back, or swipes back on iOS. Closing a sheet doesn't call it. Return `true` to keep the page, such as to close its own menu. Returns a function that removes it. | Never calls back. | Nothing. |
+| `native.navigation.reset()` | Forgets where each tab was, so a tab opens its own page again. The app does this by itself when the user changes, if your pages share `auth.user` with its `id`. See [Logging In as Another User](/navigation/#logging-in-as-another-user). | Does nothing, as in the desktop app. | Nothing. |
+| `native.forgetPages()` | Deletes the pages that native screens [keep on the phone](/native-screens/#opening-without-a-connection) to open without a connection. The app does this by itself when the user logs out or changes, if your pages share `auth.user` with its `id`. | Does nothing, as in the desktop app. | Nothing. |
 | `native.screen.lock(orientation)`, `.unlock()` | Locks the screen `'portrait'` or `'landscape'`, within `app.orientation`, until `unlock()`. See [Screen Orientation](/screen-orientation/). | Does nothing. | Nothing. Phones only. |
 | `native.opener.open(url)` | Opens an `http`, `https`, `mailto:`, or `tel:` link in the browser, mail, or phone app, outside your app. | Web pages in a new tab, and the others in their app. | Nothing: every app has the `opener` plugin. |
 | `native.os.version()`, `.arch()` | The operating system's version in three parts, such as `'18.2.0'` or `'14.0.0'`, and the processor architecture, such as `'aarch64'`. | `null`. | `os = true`. Without it, `null` in the app too. |
@@ -325,7 +353,7 @@ On Android, the page shrinks when the keyboard opens, so it stays above the keyb
 
 ## Exported Types
 
-The package also exports the TypeScript types for the values above: `Platform`, `NativeProp`, `NativeChrome`, `ImpactStyle`, `ShareData`, `NotificationOptions`, `AuthenticateOptions`, `VerificationMethod`, `VerificationFailure`, `VerificationResult`, `Coordinates`, `ScanOptions`, `PushToken`, `PushNotification`, `BiometricLoginOptions`, `BiometricLoginReason`, `BiometricLoginResult`, `PrivacyScreenState`, `OAuthProvider`, `OAuthTokens`, `OAuthSignOut`, `Bindings`, `OfflineRequest`, `OfflineReason`, `OfflineResult`, `SyncSummary`, and `Native`. It also exports the `NewerSchemaError` class, and the `nativeChrome()` function, which reads a `native` prop and returns the same `header` and `tabs` values as `useNativeChrome()`.
+The package also exports the TypeScript types for the values above: `Platform`, `NativeProp`, `NativeChrome`, `HeaderItem`, `HeaderItems`, `TabIcon`, `ImpactStyle`, `ShareData`, `NotificationOptions`, `AuthenticateOptions`, `VerificationMethod`, `VerificationFailure`, `VerificationResult`, `Coordinates`, `ScanOptions`, `PushToken`, `PushNotification`, `BiometricLoginOptions`, `BiometricLoginReason`, `BiometricLoginResult`, `PrivacyScreenState`, `OAuthProvider`, `OAuthTokens`, `OAuthSignOut`, `Bindings`, `OfflineRequest`, `OfflineReason`, `OfflineResult`, `SyncSummary`, and `Native`. It also exports the `NewerSchemaError` class, and the `nativeChrome()` function, which reads a `native` prop and returns the same values as `useNativeChrome()`.
 
 ## Next Steps
 
