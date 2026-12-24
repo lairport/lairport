@@ -6,24 +6,23 @@ In this guide, you'll add a mobile app to an existing Laravel Rust and Inertia a
 
 If you would rather have your coding agent do the work, you may paste the [starter prompt](#setting-up-from-scratch) into it instead. The agent installs the CLI and adds mobile for you, asking before it changes anything.
 
-
 ## Installing the CLI
 
 Before you begin, make sure your machine meets the [requirements](/requirements/). Then, install the `lairport` CLI from crates.io using Cargo:
 
 ```sh
-cargo install lairport
+cargo install lairport --locked
 ```
 
 > **Caution**
 >
 > The CLI is beta on Linux, with the Android SDK installed. On macOS and Windows it is alpha, and iOS builds are beta on a Mac. The [status](/status/) page lists the stage of each feature.
 
-Once it finishes, the `lairport` command is available everywhere on your machine. To upgrade later, run the same command again.
+Once it finishes, the `lairport` command is available everywhere on your machine. The `--locked` option builds it with the exact dependencies we tested. When a newer version comes out, [Upgrading Lairport](/upgrading/) moves the CLI and your app to it together.
 
 ## Adding Lairport to Your Application
 
-Once the CLI is installed, run the `init` command from the root of your Laravel Rust application. If your app was created before Laravel Rust 0.2, upgrade `laravel-rust` to `0.2` in `Cargo.toml` and run `cargo update -p laravel-rust` first.
+Once the CLI is installed, run the `init` command from the root of your Laravel Rust application. If your app still uses Laravel Rust 0.1, [upgrade it](/upgrading/#laravel-rust-versions) first, because `init` stops there.
 
 ```sh
 cd my-app
@@ -34,7 +33,7 @@ The `init` command works out your app's name, its bundle ID, and the production 
 
 ```text
 ◆ Created lairport.toml, apps/native, and crates/shared.
-◆ Added apps/native and crates/shared to the Cargo workspace.
+◆ Added apps/native and crates/shared to the Cargo workspace, and lairport to its dependencies.
 ◇ Running npm install...
 ◆ Added @lairport/core and @tauri-apps/cli to package.json and installed them.
 
@@ -70,6 +69,22 @@ Or, if you would like to see exactly what `init` will change before it writes an
 lairport init --dry-run
 ```
 
+If your project already has a `crates/shared` crate, `init` keeps it and adds it to the workspace. It never writes in that crate.
+
+### Running Init Again
+
+If `init` stops halfway, such as when you press Ctrl+C, run it again. It keeps what is there and adds only what is missing.
+
+Once your app has a `lairport.toml` file, `init` stops with `init::already_initialized` instead. To write the generated files again, run [`lairport sync`](/structure/#the-appsnative-directory). To start over with a new `lairport.toml`, you may provide the `--force` option:
+
+```sh
+lairport init --force
+```
+
+This replaces `lairport.toml` and the starter files in `apps/native`, which are `Cargo.toml`, `.gitignore`, `src/lib.rs`, and `src/main.rs`. Your app keeps its name, ID, and URL. Everything else you set in `lairport.toml`, such as plugins and tabs, is gone from the file, and so are your own commands in `src/lib.rs`.
+
+In a terminal, `init` lists the files and asks before it replaces them. The `--yes` option skips that question. When one of the files has changes you haven't committed, `init` stops with `init::uncommitted_changes` and writes nothing, with `--yes` too. This check needs Git, so commit your work before you use `--force`.
+
 ## Starting from a Starter Kit
 
 If you are starting a new application, you may add a starter kit by providing the `--starter-kit` option to `init`. Run it in an application that `laravel new --rust` has just created:
@@ -89,6 +104,17 @@ lairport init --starter-kit=native
 Its screens are native, but they get their data from your handlers through the WebView, as the web pages do. Choose it when you know Swift and Kotlin, or want to learn them, because you write each new screen for both phones. For most apps, the hybrid kit is the better start. [Native Screens](/native-screens/#when-to-use-one) helps you decide.
 
 In a terminal, `init` asks whether to add the hybrid kit on a new application, and the answer defaults to no.
+
+A kit replaces files that a new application comes with, such as `src/routes/web.rs`, `resources/js/app.tsx`, and the `User` model. So `init` refuses to add one to an application that has pages, handlers, models, or routes of its own, and names the files it found:
+
+```text
+■ init::not_a_new_app
+
+  × the hybrid starter kit only goes on a new app, and this one has code of its own in src/models/post.rs
+  help: run `lairport init` without --starter-kit to add the app to this one, or start from `laravel new my-app --rust`
+```
+
+It also stops, with `init::uncommitted_changes`, when a file the kit replaces has changes you haven't committed. To see each file first, add the `--dry-run` option, which lists them as `replace` or `create`. The `--force` option adds a kit to an application that isn't new, and replaces your files that have the same names.
 
 A new application from `laravel new --rust` uses PostgreSQL, so start PostgreSQL and make sure the user in your `DATABASE_URL` can sign in before you run `migrate`.
 
@@ -111,7 +137,8 @@ native iOS and Android apps.
    .agents/skills directory, then follow that skill.
 2. Check this is a Laravel Rust app, review it, and tell me
    what a mobile app would add. Ask before you change anything.
-3. If `lairport` isn't installed, run `cargo install lairport`.
+3. If `lairport` isn't installed, run
+   `cargo install lairport --locked`.
 4. Work out the app's name, bundle ID, and production URL
    from .env and Cargo.toml. Show me all three together, so
    I can accept them or change any of them.
@@ -128,7 +155,7 @@ The skill supports Laravel Rust applications only, and it costs nothing to use.
 Once `init` has run, your application has its own `building-native-apps` skill, which knows the commands and `lairport.toml`. When you run `init` yourself in a terminal, it asks whether to have your coding agent review the application and suggest mobile features. If you say yes, it prints this prompt to paste into your agent:
 
 ```text
-Review this app for mobile with the building-native-apps skill
+Review this app for native features with the building-native-apps skill
 ```
 
 The agent reads your routes, layouts, and pages, then suggests features as a short list, such as a native tab bar from your main navigation, an offline page in your app's style, or push notifications for the notifications your app sends. Paid features are marked as paid. The agent changes nothing until you agree to a suggestion, and each one is added with `lairport install`.
@@ -149,14 +176,23 @@ Project
     fix: npm install
 
 ■ 1 check failed, 0 warnings.
-  Run lairport doctor --fix to fix 1 problem.
+  Run lairport doctor --fix to run its fix, asking before each:
+    npm install
 ```
 
-Of course, you don't need to copy those commands yourself. The `--fix` option runs each fix for you from your project's root, then checks again:
+Of course, you don't need to copy those commands yourself. The `--fix` option runs each fix for you from your project's root, asking before each one, then checks again:
 
 ```sh
 lairport doctor --fix
 ```
+
+Without a terminal to ask in, such as in a script, `--fix` runs nothing and stops with `doctor::needs_yes`. Add the `--yes` option to run the fixes without asking:
+
+```sh
+lairport doctor --fix --yes
+```
+
+A few fixes are always yours to run, because they decide something for you: `lairport init`, `lairport login`, accepting the Android SDK licenses, and creating your signing key and store accounts. `doctor` shows those after `run yourself:` and lists them again under "Next steps".
 
 ## Opening Your App on a Phone
 

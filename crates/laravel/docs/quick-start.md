@@ -15,7 +15,7 @@ The development build you make here has no address in it. It opens on a connect 
 Install the `lairport` CLI from crates.io with Cargo:
 
 ```sh
-cargo install lairport
+cargo install lairport --locked
 ```
 
 ## Adding Lairport to Your Application

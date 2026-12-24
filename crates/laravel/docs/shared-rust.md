@@ -19,7 +19,7 @@ pub fn is_valid_username(name: &str) -> bool {
 
 ## Using It From Your Server
 
-The `init` command adds `crates/shared` to your workspace, but nothing depends on it until you need it. To use it from your server, add it to the `[dependencies]` of your root `Cargo.toml`:
+The `init` command adds `crates/shared` to your workspace, but nothing depends on it until you need it. If your project already has a crate there, `init` keeps it as it is, with its own name. To use the crate from your server, add it to the `[dependencies]` of your root `Cargo.toml`, under the `name` in its `Cargo.toml` file:
 
 ```toml title="Cargo.toml"
 [dependencies]

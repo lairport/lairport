@@ -48,6 +48,40 @@ With a [paid plugin](/native-plugins/#keep-the-servers-build-independent) on, `l
 cd apps/native && cargo test
 ```
 
+## Updating Dependencies
+
+Your server and the native app share one `Cargo.lock`, so a plain `cargo update` also moves Tauri and the plugins in your phone app. The server's tests don't compile those, so a problem with them shows up only in the next native build. For work on the web, update the crate you need by name:
+
+```sh
+cargo update -p serde
+```
+
+If you use Dependabot, put the native crates in a group of their own. They then arrive in one pull request, which you can try on a phone before you merge it:
+
+```yaml title=".github/dependabot.yml"
+version: 2
+updates:
+    - package-ecosystem: cargo
+      directory: /
+      schedule:
+          interval: weekly
+      groups:
+          native:
+              patterns: ['tauri*', 'wry', 'tao', 'lairport*']
+
+    - package-ecosystem: npm
+      directory: /
+      schedule:
+          interval: weekly
+      groups:
+          native:
+              patterns: ['@tauri-apps/*', '@lairport/*']
+```
+
+Dependabot changes versions only, not the files that Lairport generates. When a pull request moves Lairport to a new minor version, close it and run [`lairport upgrade`](/upgrading/) instead.
+
+With a paid plugin, `apps/native` has a `Cargo.lock` of its own, which this example leaves alone. Run `cargo update` in that folder when you want newer versions there.
+
 ## Adding Lairport to an Existing App
 
 Adding Lairport to an app that already works in the browser changes four existing files and `lairport.toml`. Each change is short, and none of them moves code.
@@ -128,6 +162,40 @@ if (native.supports('camera')) {
 ```
 
 The [Updating Installed Apps](/updating-installed-apps/) guide covers each step, along with asking people to update, retiring an old version, and moving to a new domain.
+
+### What CI Checks
+
+If your app uses GitHub Actions, `init` adds two workflows. One checks the generated files, `crates/shared`, and the app's Rust on each pull request, and the other builds the Android app when a native file changes. [The GitHub Workflows](/structure/#the-github-workflows) describes both. They compile the app you have now. They don't open it, and they can't tell you whether your new pages still work in the app that people installed months ago.
+
+### Trying New Pages in an Old App
+
+Before you deploy a large change to your pages, open them in the oldest version of your app that you still support. That is your `minimum_version`, if you have set one. Build that version from its tag, in a folder beside your project:
+
+```sh
+git worktree add ../my-app-old app-v1.2.0+42
+cd ../my-app-old
+npm ci
+```
+
+Then install the Lairport version that made it, in a folder of its own so that your usual CLI stays. A newer CLI would write the native files again, and you would no longer test the old app:
+
+```sh
+cargo install lairport --version "$(cat apps/native/.lairport-version)" --locked --root target/cli
+```
+
+An app from before Lairport 0.14 has no `.lairport-version` file. Use the version of `lairport-laravel` in its `Cargo.lock` instead. Next, build it with the `development` profile, which picks its server on the phone and needs Lairport 0.9 or later:
+
+```sh
+target/cli/bin/lairport build android --profile development
+```
+
+On a Mac, `build ios --simulator --profile development` makes one for the iOS simulator. Install the build on an emulator or a test phone. It has the same app ID as your released app, so [remove that one first](/troubleshooting/#an-apk-wont-install-over-the-app) if it's there.
+
+Finally, run `lairport dev` in your project, where the new pages are, and scan its code from the old app's connect screen. Go through your main screens, above all the ones you changed. Where the old app lacks a feature, the page should offer something else, as [Checking for a Feature](/updating-installed-apps/#checking-for-a-feature) shows. When you're done, remove the folder:
+
+```sh
+git worktree remove --force ../my-app-old
+```
 
 ## What Works Without Changes
 
