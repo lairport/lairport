@@ -54,8 +54,8 @@ Every API is on `native` from `@lairport/core`. In React or Vue, `useNative()` r
 | `native.shortcuts.register(shortcut, callback)` | Desktop only: a shortcut such as `'CommandOrControl+Shift+K'`, also while another app is in front. Resolves a function that removes it | `global-shortcut` (Alpha) |
 | `native.cli.matches()` | Desktop only: the options the app was opened with, by name. See [Desktop programs and options](#desktop-programs-and-options-alpha) | `cli` (Alpha) |
 | `native.shell.run(name, args)` | Desktop only: runs a program you named. Resolves `{ code, stdout, stderr }`, also when it fails, so check `code` | `shell` (Alpha) |
-| `native.secureStorage.get()`, `put()`, `has()`, `forget()` | The Keychain and Android Keystore | `secure-storage` (paid) |
-| `native.biometricLogin.available()`, `enabled()`, `account()`, `enable(reason, { account })`, `enableResult()`, `login(reason, { verify })`, `loginResult()`, `disable()` | Sign back in with Face ID or a fingerprint. The `Result` methods resolve `{ ok, reason, message }` | `biometric-login` (paid) |
+| `native.secureStorage.get()`, `put()`, `has()`, `forget()` | The Keychain and Android Keystore | `secure-storage` (paid, Alpha) |
+| `native.biometricLogin.available()`, `enabled()`, `account()`, `enable(reason, { account })`, `enableResult()`, `login(reason, { verify })`, `loginResult()`, `disable()` | Sign back in with Face ID or a fingerprint. The `Result` methods resolve `{ ok, reason, message }` | `biometric-login` (paid, Alpha) |
 | `native.privacyScreen.enable()`, `disable()`, `lockAfter(seconds)`, `lockAfterIdle(seconds)`, `status()`, `unlock()`, `onLock()`, `onUnlock()` | Hide the app in the switcher, and lock it after time away or idle | `privacy-screen` (paid, Alpha) |
 | `native.oauth.signIn(provider)`, `pendingResult()`, `refresh()`, `signOut()`, `redirectUri()` | OAuth sign-in in the system's sheet | `oauth` (paid, Alpha) |
 | `native.db.select()`, `selectOne()`, `insert()`, `update()`, `delete()`, `statement()`, `transaction()`, `migrate(migrations, { newer })`, `use(name)`, `wipe()` | A SQLite database on the phone | `sqlite` (paid) |
@@ -96,6 +96,7 @@ Some calls throw where they can't run, so check first:
 
 - `native.db` throws in a browser and in the desktop app. Call it only when `native.isMobile()` is `true`.
 - `native.sql`, `vault`, `websocket`, `nfc.scan()`, `nfc.write()`, the desktop calls, and the reading and writing methods of `native.files` throw an `UnsupportedError`. Check the plugin, such as `native.supports('sql')`.
+- `native.files.move()`, `copy()`, and `delete()` throw in a browser, which keeps no files of the app's. Call them only when `native.isNative()` is `true`.
 - Phones have the `dialog` plugin too, so check the method for a file picker: `native.supports('dialog.pickFile')`.
 
 ## Page security
@@ -402,6 +403,7 @@ A page reaches only the app's own files:
 - A bare name, such as `report.pdf`, is in the documents folder on a phone and in `lairport-files` on the desktop. `native.files.write` and `writeText`, which need the `fs` plugin, put a bare name in `lairport-files` everywhere, so pass the path they resolve to `upload`, `move`, `copy`, and `delete`.
 - Store the `name` of a downloaded file, not its `path`: iOS can move the app's folder in an update. On the desktop a taken name becomes `report (1).pdf`, so use the `name` that `download` resolves.
 - `download` replaces a file of the same name on a phone, and not on the desktop. Pass `overwrite` to choose. On the desktop it never replaces a file in Downloads that this app didn't save.
+- `native.files.read`, `readText`, and `write` don't reach the desktop's Downloads. To read a download there, move it into the app's own folder first: `native.isDesktop() ? await native.files.move(path, name, { overwrite: true }) : path`.
 - Downloads carry no session cookie, so the page downloads its own routes through a `url::temporary_signed_route` URL behind `ValidateSignature`.
 - `upload` posts a `File` as a form with the session. It sends a file on the phone as the request's body, without the session, for `storage::temporary_upload_url`.
 - To let the user pick a file on a phone or in a browser, use `<input type="file">` and submit it with an Inertia form. `native.dialog.pickFile()` throws there. On the desktop it resolves a path for `native.files.read`, and `saveFile()` a path for `write`.

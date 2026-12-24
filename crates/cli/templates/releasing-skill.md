@@ -93,7 +93,7 @@ Both ways to submit take `--notes "What's new"` (or `--notes-file`), in the stor
 - `lairport promote 42 --to production` releases a version code Lairport Cloud sent, such as one testers tried on internal testing, to another destination without building again. It takes `--rollout` and `--notes` too.
 - `lairport rollout production 50%` widens a staged rollout; `--halt`, `--resume`, and `--complete` stop it, carry on, or release it to everyone.
 - `promote` and `rollout` take `--dry-run`, which prints what would change on Google Play and sends nothing.
-- `--tag` on `lairport submit android` or `lairport submit ios` tags the build's commit, such as `app-v1.2.0+42`, for `lairport diff` to compare with. After a cloud send, make that tag by hand.
+- `--tag` on `lairport submit android` or `lairport submit ios` tags the build's commit, such as `app-v1.2.0+42`, for `lairport diff` to compare with. After a cloud send, make that tag by hand, and don't push it if a workflow builds the app from `app-v*` tags: it would build and upload again.
 - The dashboard's Submissions page shows each release's review state (in review, approved, rejected, live) with a Promote button, and Destinations shows what's live per track with rollout controls.
 
 Lairport Cloud numbers each bundle above the highest version code Play has, so cloud builds never hit "version code already used"; a `--build-number` Play already has is refused before the build is charged.

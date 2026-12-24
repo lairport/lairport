@@ -1,6 +1,6 @@
 # Paid plugins
 
-`secure-storage`, `biometric-login`, `sqlite`, `offline`, and the Alpha `privacy-screen` and `oauth` come from the `lairport` Cargo registry, which needs `lairport login` with a Starter or Pro plan.
+The paid plugins come from the `lairport` Cargo registry, which needs `lairport login` with a Starter or Pro plan. `sqlite` and `offline` are in beta. `secure-storage`, `biometric-login`, `privacy-screen`, and `oauth` are in alpha: say so when you suggest one.
 
 ## Before you add one
 
@@ -25,14 +25,14 @@ A machine that downloads the plugins without `lairport login` needs an API token
   - `CARGO_REGISTRIES_LAIRPORT_CREDENTIAL_PROVIDER=cargo:token`
   - `CARGO_REGISTRIES_LAIRPORT_TOKEN`, the token
 
-## Secure storage
+## Secure storage (Alpha)
 
 `native.secureStorage` keeps secrets, such as API tokens, in the Keychain or the Android Keystore.
 
 - Every script on your pages can read a secret without asking the user, and so can one someone injects. Keep long-lived tokens, such as refresh tokens, on your server. There is no option that asks for Face ID first: to keep a login behind it, use `native.biometricLogin`.
 - On Android, `get` and `put` can reject with the code `keystore_unavailable` for a moment. The secret is kept, so try again, and don't treat the user as signed out.
 
-## Biometric login
+## Biometric login (Alpha)
 
 `native.biometricLogin` keeps a remember-me login behind Face ID or a fingerprint. It needs `permissions.biometrics`.
 

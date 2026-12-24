@@ -155,6 +155,18 @@ mod tests {
     }
 
     #[test]
+    fn the_skill_says_which_paid_plugins_are_in_alpha() {
+        let guide = SKILLS[0].references.iter().find(|(name, _)| *name == "device-apis.md").unwrap().1;
+        for plugin in lairport_config::PLUGINS.iter().filter(|plugin| plugin.registry.is_some()) {
+            let label = match plugin.stage {
+                lairport_config::Stage::Alpha => format!("`{}` (paid, Alpha) |", plugin.key),
+                _ => format!("`{}` (paid) |", plugin.key),
+            };
+            assert!(guide.contains(&label), "device-apis.md has no {label}");
+        }
+    }
+
+    #[test]
     fn the_skills_front_matter_is_valid_yaml() {
         for skill in &SKILLS {
             let front = skill.text.strip_prefix("---\n").and_then(|text| text.split_once("\n---\n")).unwrap().0;
