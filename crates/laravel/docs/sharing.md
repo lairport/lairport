@@ -66,6 +66,8 @@ if (video) {
 }
 ```
 
+To choose the name yourself, pass an object with the file's `path` and a `name`. A `name` without an extension gets the file's own.
+
 A bare name is a file in your app's documents folder, where downloads go. For any other file, such as a [recording](/microphone/), pass its full `path`. The file must be in the documents folder or in one of your app's `lairport-files` folders, which [Which Files Your Pages Can Reach](/files/#which-files-your-pages-can-reach) describes.
 
 A file on the phone needs an app built with Lairport 0.14 or later. In a browser, in the desktop app, and in an older app, `native.share` throws an `UnsupportedError` for one.

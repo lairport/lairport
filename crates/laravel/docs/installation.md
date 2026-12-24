@@ -77,9 +77,9 @@ If your project already has a `crates/shared` crate, `init` keeps it and adds it
 
 ### Running Init Again
 
-If `init` stops halfway, such as when you press Ctrl+C, run it again. It keeps what is there and adds only what is missing.
+If `init` stops halfway, such as when you press Ctrl+C, run it again. It keeps what is there and adds only what is missing. It does this only in an `apps/native` folder that `init` made. If you have a folder of your own there, `init` stops with `init::already_initialized`, so move yours first.
 
-Once your app has a `lairport.toml` file, `init` stops with `init::already_initialized` instead. To write the generated files again, run [`lairport sync`](/structure/#the-appsnative-directory). To start over with a new `lairport.toml`, you may provide the `--force` option:
+Once your app has a `lairport.toml` file, `init` stops with `init::already_initialized` too. To write the generated files again, run [`lairport sync`](/structure/#the-appsnative-directory). To start over with a new `lairport.toml`, you may provide the `--force` option:
 
 ```sh
 lairport init --force
@@ -118,7 +118,7 @@ A kit replaces files that a new application comes with, such as `src/routes/web.
   help: run `lairport init` without --starter-kit to add the app to this one, or start from `laravel new my-app --rust`
 ```
 
-It also stops, with `init::uncommitted_changes`, when a file the kit replaces has changes you haven't committed. To see each file first, add the `--dry-run` option, which lists them as `replace` or `create`. The `--force` option adds a kit to an application that isn't new, and replaces your files that have the same names.
+It also stops, with `init::uncommitted_changes`, when a file the kit replaces has changes you haven't committed. When your application has no commit yet, `init` lists the files and asks before it replaces them. With the `--yes` option it doesn't ask. It then stops with the same error if the kit would replace a file that a new application doesn't have. To see each file first, add the `--dry-run` option, which lists them as `replace` or `create`. The `--force` option adds a kit to an application that isn't new, and replaces your files that have the same names.
 
 A new application from `laravel new --rust` uses PostgreSQL, so start PostgreSQL and make sure the user in your `DATABASE_URL` can sign in before you run `migrate`.
 

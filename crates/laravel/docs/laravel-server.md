@@ -164,7 +164,7 @@ A key belongs to the logged-in user, so a retry still gets the saved response af
 
 ### Redirects
 
-What happens to a redirect depends on who sent the request:
+What happens to a redirect depends on who sent the request. The answer of `inertia::location` counts as a redirect too:
 
 - **An Inertia form** has its redirect saved and sent again unchanged. When the form had validation errors that no page has shown yet, a retry runs your handler again, so your user sees them. The `cookie` session driver can't keep those errors, so with that driver no redirect is saved, and a retry runs again. Set `SESSION_DRIVER` to `database`, `file`, or `redis` to run each form once.
 - **An offline request** from a logged-in user gets a `204` in place of the redirect, because a page can't read one. The target is in an `X-Lairport-Redirect` header. The response is saved, and the request counts as sent.

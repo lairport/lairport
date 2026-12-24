@@ -351,6 +351,8 @@ Raise `app.version`, then run `lairport build desktop` with version 2.13 or late
 
 Each build writes the `.json` file for its own system and processor, so build on each one you ship to. Copy every file that the command lists to `public/updates/`, and deploy your server. On Linux, an app that was installed from the `.deb` updates only from a `.deb`, so publish that file along with the `.AppImage`. Builds on Lairport Cloud make no update files.
 
+If you set `updater.url`, the command prints an address below each file, so upload the file there instead. When the address lacks `{{target}}` or `{{arch}}`, several of your builds share it, but each `.json` file names only one system and processor. Join the `platforms` of all your builds in one file at that address.
+
 [Updating Installed Apps](/desktop-apps/#updating-installed-apps) in the Desktop Apps guide has a complete update button, and explains how to sign in CI.
 
 ## Keeping Picked Files Open

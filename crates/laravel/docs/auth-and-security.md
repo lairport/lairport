@@ -406,7 +406,7 @@ We confirmed this round trip on a phone: the sign-in page opened, and the callba
 
 ### Returning Over HTTPS
 
-The `oauth` plugin comes back to `acme://lairport/oauth`. If your provider accepts only `https` addresses, pass the plugin's address on the first host in `deep_links.hosts` instead, and add it to the provider's allowed callback URLs. On an iPhone, this needs iOS 17.4 or later:
+The `oauth` plugin comes back to `acme://lairport/oauth`. If your provider accepts only `https` addresses, pass the plugin's address on the first host in `deep_links.hosts` that has no wildcard instead, and add it to the provider's allowed callback URLs. On an iPhone, this needs iOS 17.4 or later:
 
 ```ts
 const tokens = await native.oauth.signIn({

@@ -237,6 +237,8 @@ If your certificate is in the cloud, give the command that signs one file: the p
 sign_command = ["artifact-signing-cli", "-e", "https://eus.codesigning.azure.net", "-a", "acme", "-c", "acme-apps", "%1"]
 ```
 
+The `timestamp_url` key goes only with `certificate_thumbprint`. If your signing tool needs a timestamp server, name it in the command's arguments.
+
 Keep passwords out of the command. This tool reads its credentials from the `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET`, and `AZURE_TENANT_ID` environment variables.
 
 A signed app shows your name instead of "Unknown publisher". SmartScreen may still warn people until enough of them have installed apps signed with your certificate.

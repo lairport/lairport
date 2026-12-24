@@ -658,7 +658,7 @@ export async function migrate(migrations: Record<string, string>): Promise<void>
 }
 ```
 
-Foreign keys are on for your queries and off during a migration, so you may rebuild a table without losing the rows that point at it. This also means that `ON DELETE CASCADE` does nothing in a migration. One that deletes a parent row must delete its child rows too, or it is rolled back.
+Foreign keys are on for your queries and off during a migration, so you may rebuild a table without losing the rows that point at it. Write the new table's `CREATE TABLE` in full, because `CREATE TABLE ... AS SELECT` doesn't copy the primary key. This also means that `ON DELETE CASCADE` does nothing in a migration. One that deletes a parent row must delete its child rows too, or it is rolled back.
 
 ### Offline Requests
 

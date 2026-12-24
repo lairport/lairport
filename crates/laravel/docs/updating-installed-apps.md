@@ -196,6 +196,19 @@ route.post("/sync/receipts", sync::store).middleware(lairport::idempotent);
 
 After you deploy, an app older than `1.2.0` gets the update page in place of these routes. Browsers always pass, and so does every app while `minimum_version` is not set. Raise it only when every store offers that version to everyone.
 
+[Lairport Preview](/running/#the-qr-code-and-the-preview-link) sends its own version, not your app's. A Preview built with Lairport 0.14 or later always passes, but an earlier one, such as 1.0.0, is refused when its version is below your minimum. To open your pages in it while you develop, turn the check off in a profile:
+
+```toml title="lairport.toml"
+[profiles.development]
+app.minimum_version = "0.0.0"
+```
+
+Then choose that profile in your local `.env` file:
+
+```ini title=".env"
+LAIRPORT_PROFILE=development
+```
+
 > **Caution**
 >
 > Version 0.13 of `lairport-laravel` refuses a `lairport.toml` file with a key it doesn't know. Deploy 0.14 before you add `minimum_version`, `app_store_id`, or `next_url`.

@@ -372,7 +372,7 @@ If a new notification should replace an earlier one, give both the same `collaps
 PushMessage::new("2 - 1").collapse("score-42")
 ```
 
-To play a sound of your own on iPhones, pass the name of a sound file that is part of the app to `sound`, such as `.sound("goal.wav")`. From Android 8 on, the notification's channel picks the sound instead.
+To play a sound of your own, pass the name of a sound file that is part of the app to `sound`. Give the iOS file's name with its extension, such as `.sound("goal.wav")`. Android 7 plays the file with that name in `res/raw`, whatever its extension. From Android 8 on, the notification's channel picks the sound instead.
 
 Android users can turn each channel on or off in their settings. If you would like to use a channel of your own, pass its ID to `channel`:
 

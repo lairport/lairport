@@ -111,6 +111,8 @@ Get the crate from one of `version`, `path`, and `git`. Every other key is optio
 
 The `sync` command writes the crate's line in `apps/native/Cargo.toml` from this table, and removes it when you remove the table. Change the table, not the line. A line for the crate that you wrote yourself stays as it is, and `sync` warns you when it differs from `lairport.toml`.
 
+Two entries may use the same crate, and the app then gets the features of both. Give them the same `version`, `path`, or `git`, with the same `rev` or `tag`. Otherwise, `sync` stops with `sync::custom_sources_differ`.
+
 ## Creating a Plugin
 
 A plugin of your own is a small Rust crate with a Swift package and an Android library inside it. In this section you'll write one named `hello`, whose `greet` command answers a page from Swift on iOS and from Kotlin on Android. Put it in a `plugins/hello` folder at the root of your project:

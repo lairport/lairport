@@ -219,6 +219,8 @@ The option has nothing to keep when the photo is saved as a new JPEG, as with `m
 
 A motion photo has a short video behind the picture, which can hold the location too. You get a JPEG of the picture without the video, unless you pass `keepLocation: true`.
 
+Android refuses a photo that it can't take the location out of, such as a TIFF file with a location. It gives you that photo too when you pass `keepLocation: true`.
+
 > **Caution**
 >
 > Videos keep their location, and so may photos that your users choose in a browser or in an app built before Lairport 0.14. If your server shows uploads to other people, remove the location there too.
@@ -299,7 +301,7 @@ if (camera === 'denied') {
 
 Ask even when `checkPermissions` gives `'denied'`, because Android may still show its question. When it doesn't, `requestPermissions` gives `'denied'` again. In a browser and the desktop app, both always give `'prompt'`. In an app built before Lairport 0.14, both throw an `UnsupportedError`.
 
-Ask for one permission at a time. While Android shows another question, such as the microphone's, it doesn't show the camera's, and `takePhoto` throws `permissionDenied` though your user was never asked. Wait for the first answer before you ask again.
+Ask for one permission at a time. While Android shows another question, such as the microphone's, it doesn't show the camera's. Then `takePhoto` and `recordVideo` throw `permissionDenied` though your user was never asked, and `requestPermissions` gives the state unchanged, such as `'prompt'`. Ask again once your user has answered the other question.
 
 ## Handling Errors
 

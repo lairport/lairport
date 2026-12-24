@@ -124,7 +124,7 @@ async function saveCodes(password: string, codes: string[]) {
 }
 ```
 
-Only `save` writes to the disk. Until you call it, what you `put` or `forget` is gone when the page reloads or the app closes.
+Only `save` writes to the disk. Until you call it, what you `put` or `forget` is gone when the page reloads or the app closes. If you open the vault again on the same page, you get the same vault, with the values you haven't saved yet. Another password is refused there, even before the first `save`.
 
 To read a value, open the vault again. `open` rejects when the password is wrong, and `get` resolves `undefined` when there is no value:
 
