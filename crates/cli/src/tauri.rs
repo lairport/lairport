@@ -108,11 +108,28 @@ pub fn apart(process: &mut Process, project: &Project, platform: &str) {
 
 /// The build folders that [`process`] and [`apart`] give the app for `platform`.
 pub fn build_dirs(project: &Project, platform: &str) -> Vec<PathBuf> {
-    match std::env::var_os("CARGO_BUILD_BUILD_DIR") {
-        // Cargo runs in `apps/native`.
-        Some(dir) => vec![project.native_dir().join(dir)],
-        None => vec![project.path(BUILD_DIR), project.path(&format!("{BUILD_DIR}/{platform}"))],
+    match std::env::var("CARGO_BUILD_BUILD_DIR") {
+        Ok(dir) => vec![own_build_dir(project, &dir)],
+        Err(_) => vec![project.path(BUILD_DIR), project.path(&format!("{BUILD_DIR}/{platform}"))],
     }
+}
+
+/// The folder that `dir`, a value of `CARGO_BUILD_BUILD_DIR`, stands for. Cargo fills in templates
+/// such as `{cargo-cache-home}`, and a version before 1.91 builds in the target folder instead.
+fn own_build_dir(project: &Project, dir: &str) -> PathBuf {
+    let metadata = cargo_metadata(project, &[("CARGO_BUILD_BUILD_DIR", dir)]).unwrap_or_default();
+    let found = metadata["build_directory"].as_str().or(metadata["target_directory"].as_str());
+    // Cargo runs in `apps/native`.
+    found.map_or_else(|| project.native_dir().join(dir), PathBuf::from)
+}
+
+/// What `cargo metadata` says about the native app, without its dependencies, when Cargo can read
+/// it. `env` is added to this machine's environment.
+pub fn cargo_metadata(project: &Project, env: &[(&str, &str)]) -> Option<Value> {
+    let args = ["metadata", "--no-deps", "--format-version", "1"];
+    let mut cargo = Process::new("cargo", "cargo", &args, project.native_dir_name());
+    cargo.env.extend(env.iter().map(|(name, value)| ((*name).to_owned(), (*value).to_owned())));
+    serde_json::from_slice(&cargo.command(project).output().ok()?.stdout).ok()
 }
 
 /// What `tauri --version` says about the Tauri CLI.
@@ -395,6 +412,26 @@ mod tests {
         std::fs::remove_file(app.join("package-lock.json")).unwrap();
         std::fs::remove_file(dir.path().join("repo/pnpm-lock.yaml")).unwrap();
         assert_eq!(PackageManager::detect(&app), PackageManager::Npm, "nothing outside the repository counts");
+    }
+
+    #[test]
+    fn cargo_fills_in_the_template_of_a_build_dir() {
+        let root = tempfile::tempdir().unwrap();
+        let project = Project { root: root.path().canonicalize().unwrap(), package_name: "acme".into() };
+        let native = project.native_dir();
+        assert_eq!(own_build_dir(&project, "out"), native.join("out"), "Cargo can't read the app");
+
+        std::fs::create_dir_all(native.join("src")).unwrap();
+        std::fs::write(native.join("src/lib.rs"), "").unwrap();
+        std::fs::write(native.join("Cargo.toml"), "[package]\nname = \"native\"\n\n[workspace]\n").unwrap();
+        let found = own_build_dir(&project, "{workspace-root}/out");
+        // Cargo before 1.91 has no build folder.
+        let cargo = cargo_metadata(&project, &[]).unwrap();
+        if cargo.get("build_directory").is_some() {
+            assert_eq!(found, native.join("out"));
+        } else {
+            assert_eq!(Some(&*found), cargo["target_directory"].as_str().map(Path::new));
+        }
     }
 
     #[test]

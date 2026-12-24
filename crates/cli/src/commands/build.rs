@@ -851,9 +851,7 @@ fn bundle_dir(project: &Project, args: &BuildArgs) -> PathBuf {
 
 /// The target directory Cargo names for the native app, whose workspace and settings can move it.
 fn target_dir(project: &Project) -> Option<PathBuf> {
-    let args = ["metadata", "--no-deps", "--format-version", "1"];
-    let output = Process::new("cargo", "cargo", &args, project.native_dir_name()).command(project).output().ok()?;
-    let metadata: serde_json::Value = serde_json::from_slice(&output.stdout).ok()?;
+    let metadata = tauri::cargo_metadata(project, &[])?;
     let dir = PathBuf::from(metadata["target_directory"].as_str()?);
     // Cargo resolves links, as in macOS's /tmp.
     let root = project.root.canonicalize().ok()?;

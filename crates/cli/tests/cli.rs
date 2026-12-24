@@ -269,6 +269,105 @@ fn the_workflows_keep_paid_crates_out_of_a_public_cache() {
     }
 }
 
+/// Runs the script of the step `name` in the workflow `file` as GitHub does, and gives its outputs.
+#[cfg(unix)]
+fn workflow_step(root: &Path, file: &str, job: &str, name: &str, env: (&str, &str)) -> String {
+    let text = std::fs::read_to_string(root.join(".github/workflows").join(file)).unwrap();
+    let workflow = &YamlLoader::load_from_str(&text).unwrap()[0];
+    let steps = workflow["jobs"][job]["steps"].as_vec().unwrap();
+    let step = steps.iter().find(|step| step["name"].as_str() == Some(name)).unwrap();
+    let folder = TempDir::new().unwrap();
+    let outputs = folder.path().join("outputs");
+    let run = std::process::Command::new("bash")
+        .args(["-e", "-c", step["run"].as_str().unwrap()])
+        .current_dir(root)
+        .env("GITHUB_OUTPUT", &outputs)
+        .env(env.0, env.1)
+        .output()
+        .unwrap();
+    assert!(run.status.success(), "{file}: {}", String::from_utf8_lossy(&run.stderr));
+    std::fs::read_to_string(outputs).unwrap()
+}
+
+#[cfg(unix)]
+#[test]
+fn the_workflow_looks_for_native_changes() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let toml = std::fs::read_to_string(root.join("lairport.toml")).unwrap();
+    git(root, &["init", "-q"]);
+    let commit = || {
+        git(root, &["add", "-A"]);
+        git(root, &["commit", "-qm", "Change"]);
+    };
+    // What the check says about a commit that changes only `path`.
+    let native = |path: &str| {
+        let file = root.join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, format!("{}\n", std::fs::read_to_string(&file).unwrap_or_default())).unwrap();
+        commit();
+        workflow_step(root, "lairport.yml", "changes", "Look for native changes", ("BASE", "HEAD~1"))
+    };
+
+    commit();
+    assert_eq!(native("resources/css/app.css"), "native=false\n");
+    assert_eq!(native("public/logo.png"), "native=false\n", "not the app's icon yet");
+    for path in ["lairport.toml", "apps/native/src/lib.rs", "crates/shared/src/lib.rs", "resources/native/icon.png"] {
+        assert_eq!(native(path), "native=true\n", "{path}");
+    }
+
+    // The icon can be anywhere, and lairport.toml has two ways to write it.
+    for icon in ["[icon]\nsource = \"public/logo.png\"\n", "icon.source = 'public/logo.png'\n"] {
+        std::fs::write(root.join("lairport.toml"), format!("{icon}\n{toml}")).unwrap();
+        commit();
+        assert_eq!(native("public/logo.png"), "native=true\n", "{icon}");
+        assert_eq!(native("resources/css/app.css"), "native=false\n", "{icon}");
+    }
+
+    // A first push has no commit to compare with.
+    let zeros = "0".repeat(40);
+    let first = workflow_step(root, "lairport.yml", "changes", "Look for native changes", ("BASE", &zeros));
+    assert_eq!(first, "native=true\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn the_workflows_look_for_paid_plugins() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let step = |file: &str, job: &str, token: &str| {
+        workflow_step(root, file, job, "Look for paid plugins", ("HAS_TOKEN", token))
+    };
+    let lairport = |token: &str| step("lairport.yml", "native", token);
+    let android = |token: &str| step("lairport-android.yml", "plugins", token);
+
+    assert_eq!(lairport("false"), "paid=false\ncompile=true\nshared=true\n", "a free app needs no token");
+    assert_eq!(android("false"), "paid=false\ncompile=true\n");
+
+    let manifest = root.join("apps/native/Cargo.toml");
+    let paid = "\n[dependencies.lairport-oauth]\nversion = \"0.1\"\nregistry = \"lairport\"\n";
+    std::fs::write(&manifest, std::fs::read_to_string(&manifest).unwrap() + paid).unwrap();
+    assert_eq!(lairport("true"), "paid=true\ncompile=true\nshared=true\n");
+    assert_eq!(android("true"), "paid=true\ncompile=true\n");
+    assert_eq!(android("false"), "paid=true\ncompile=false\n");
+
+    // Without a token, the shared tests need a root lock file that names no paid crate.
+    let lock = root.join("Cargo.lock");
+    for (text, shared) in [
+        (None, false),
+        (Some("version = 4\n"), true),
+        (Some("source = \"sparse+https://registry.lairport.app/index/\"\n"), false),
+    ] {
+        let _ = std::fs::remove_file(&lock);
+        if let Some(text) = text {
+            std::fs::write(&lock, text).unwrap();
+        }
+        assert_eq!(lairport("false"), format!("paid=true\ncompile=false\nshared={shared}\n"), "{text:?}");
+    }
+}
+
 #[test]
 fn init_installs_with_the_apps_package_manager_in_ci() {
     for (lock, install) in [
