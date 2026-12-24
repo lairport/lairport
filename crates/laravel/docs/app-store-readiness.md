@@ -43,7 +43,7 @@ These are the rules that apps built with Lairport are most likely to meet:
 | --- | --- | --- |
 | [2.1](https://developer.apple.com/app-store/review/guidelines/#app-completeness): the app is complete, and reviewers can sign in | `doctor` checks that `server.url` is a production URL. | Give App Review a [demo account that works](https://developer.apple.com/help/app-review/before-submitting-for-review/complete-review), and keep your server up during the review. |
 | [2.5.2](https://developer.apple.com/app-store/review/guidelines/#software-requirements): no downloaded code that adds or changes features | Your native code ships inside the app. Your pages come from your server, as in any web app. | Keep the app's purpose the same between reviews. Send a new version to review when you add a major feature. |
-| [3.1.1](https://developer.apple.com/app-store/review/guidelines/#in-app-purchase): digital goods use in-app purchase | Nothing. Lairport has no in-app purchase plugin yet. | See [Selling in Your App](#selling-in-your-app). |
+| [3.1.1](https://developer.apple.com/app-store/review/guidelines/#in-app-purchase): digital goods use in-app purchase | Nothing. The [Purchases](/purchases/) recipe adds in-app purchase. | See [Selling in Your App](#selling-in-your-app). |
 | [4.2](https://developer.apple.com/app-store/review/guidelines/#minimum-functionality): more than a repackaged website | The [native touches](#native-touches) above. | Offer something worth opening the app for, and use the phone's features where they help. |
 | [4.8](https://developer.apple.com/app-store/review/guidelines/#login-services): a private way to sign in beside social login | `doctor` warns when the `oauth` plugin is on. | See [Offering a Private Way to Sign In](#offering-a-private-way-to-sign-in). |
 | [5.1.1(v)](https://developer.apple.com/help/app-review/guideline-reference/5-1-1-account-deletion): people can delete their account in the app | The starter kits have it. `doctor` looks for a route that deletes the user. | See [Deleting Accounts](#deleting-accounts). |
@@ -74,7 +74,7 @@ If you have a personal developer account created after November 13, 2023, you mu
 
 ## Offering a Private Way to Sign In
 
-If people sign in to your app with Google, Facebook, or another social login, guideline 4.8 asks you to offer an equal option that respects their privacy. That option collects only a name and an email address, lets people keep their email address private, and doesn't collect what they do in your app for advertising unless they agree. Sign in with Apple is the usual choice.
+If people sign in to your app with Google, Facebook, or another social login, guideline 4.8 asks you to offer an equal option that respects their privacy. That option collects only a name and an email address, lets people keep their email address private, and doesn't collect what they do in your app for advertising unless they agree. Sign in with Apple is the usual choice, and [Social Sign-In](/social-sign-in/#sign-in-with-apple) shows how to add it.
 
 You don't need one when your app uses only your own accounts, or when it's a business or education app where people sign in with an account they already have at work or school. The guideline lists the other exceptions.
 
@@ -94,7 +94,7 @@ Google Play also wants a web link where people can ask for deletion without the 
 
 ## Selling in Your App
 
-Guideline 3.1.1 asks you to use Apple's in-app purchase for anything digital that people unlock in the app, such as a subscription or a premium feature. Physical goods, and services used outside the app, are the opposite: they [must use another way to pay](https://developer.apple.com/app-store/review/guidelines/#goods-and-services-outside-of-the-app), such as Apple Pay or a card.
+Guideline 3.1.1 asks you to use Apple's in-app purchase for anything digital that people unlock in the app, such as a subscription or a premium feature. Physical goods, and services used outside the app, are the opposite: they [must use another way to pay](https://developer.apple.com/app-store/review/guidelines/#goods-and-services-outside-of-the-app), such as Apple Pay or a card. [Purchases](/purchases/) shows how to sell through both stores.
 
 In the United States, your app may also show buttons and links to other ways to pay. Elsewhere it may not, unless Apple grants you an entitlement for that region. Your web app's pricing page may break this rule inside the app, so check the pages your app can reach.
 

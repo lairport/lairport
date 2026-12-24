@@ -23,10 +23,12 @@ These guides match the version of `lairport` this application depends on.
 - [Writing Your Own Plugins](custom-plugins.md): Call your own Rust, Swift, and Kotlin from your Inertia pages, or add a community Tauri plugin that Lairport has no key for.
 - [Native Plugins](native-plugins.md): Add native features such as haptics, Face ID, and notifications to your app from lairport.toml, without writing Swift or Kotlin.
 - [Building Your App](building.md): Build your app on your own machine for the iOS simulator, a device, Google Play, or the App Store with the lairport build command.
+- [Purchases](purchases.md): Sell digital goods in your app through the App Store and Google Play, and check each purchase on your Laravel server.
 - [Shared Rust](shared-rust.md): Write validation, domain types, and encryption once in crates/shared and compile them into both your server and your app.
 - [JavaScript Adapter](js-adapter.md): @lairport/core lets your Inertia pages call native features such as haptics, Face ID, sharing, and notifications, while the same pages keep working in a browser.
 - [Authentication and Security](auth-and-security.md): How your app keeps Laravel sessions, CSRF protection, and native access safe on iOS and Android.
 - [App Store Readiness](app-store-readiness.md): What App Review and Google Play ask of your app before you submit it, what Lairport does for you, and what is left for you to do.
+- [Social Sign-In](social-sign-in.md): Add Sign in with Apple and Google's own sign-in to your app, and verify who signed in on your Laravel server.
 - [Troubleshooting](troubleshooting.md): Fixes for the problems you're most likely to hit while running and building your app, from unreachable dev servers to failed Android builds.
 - [Push Notifications](push-notifications.md): Send push notifications to your app's phones from Laravel, through Firebase Cloud Messaging on Android and the Apple Push Notification service on iOS.
 - [CLI Reference](cli-reference.md): Every lairport command, argument and option, generated from the CLI's own help.

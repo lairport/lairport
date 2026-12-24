@@ -62,7 +62,7 @@ Most apps need only the first of these, and you may combine them:
 
 Never show a provider's login page inside your app. [RFC 8252](https://www.rfc-editor.org/rfc/rfc8252#section-8.12), the standard for OAuth in native apps, forbids it, because an app could read the password that people type there. Google refuses to sign anyone in on such a page. In the system browser, people see the real address, and are often signed in already.
 
-Sign in with Apple and Google's own sign-in on Android use the phone's account sheet instead of a browser page, so the `oauth` plugin doesn't cover them. If your iPhone app offers a social login, read [App Store Readiness](/app-store-readiness/) for Apple's rule about it.
+Sign in with Apple and Google's own sign-in on Android use the phone's account sheet instead of a browser page, so the `oauth` plugin doesn't cover them. [Social Sign-In](/social-sign-in/) shows how to add both. If your iPhone app offers a social login, read [App Store Readiness](/app-store-readiness/) for Apple's rule about it.
 
 ## Verifying a Provider's Sign-In
 

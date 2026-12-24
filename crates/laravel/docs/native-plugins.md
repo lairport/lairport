@@ -565,7 +565,7 @@ const tokens = await native.oauth.signIn({ ...provider, params: { nonce, prompt:
 
 The plugin uses the authorization code flow with PKCE, for an app that is registered as a native or public client. We have tested it only against a small provider of our own, and have no recorded test with a real one yet. Try yours in a test app before you depend on it.
 
-It doesn't work with Google directly on Android, because Google doesn't accept a custom scheme there and wants its own sign-in library. Put a broker between them, a provider that offers Google as one of its logins.
+It doesn't work with Google directly on Android, because Google doesn't accept a custom scheme there and wants its own sign-in library. Put a broker between them, a provider that offers Google as one of its logins, or follow the Google recipe in [Social Sign-In](/social-sign-in/#sign-in-with-google).
 
 ### SQLite
 
@@ -867,8 +867,8 @@ pub async fn subscribed(
 
 Every attempt of a request carries the same `Idempotency-Key` header. The key belongs to the signed-in user, so it still works after they log in again. Without a user it belongs to the session, and without a session to the `Authorization` header. The first successful answer to an offline request is kept for 7 days, and a repeated request gets it back instead of running your handler again. Answers to requests with a key of your own, which don't come from `native.offline`, are kept for 24 hours. The [Laravel Server](/laravel-server/) guide describes the middleware in full.
 
-Turnkey premium plugins, such as in-app purchases with RevenueCat, Apple Pay and Google Pay, and background geolocation, are planned for a later release.
-
 ## Writing Your Own Plugins
 
 When the built-in plugins don't cover what you need, you may add a Rust command, a community plugin, or a plugin of your own in Swift and Kotlin. [Writing Your Own Plugins](/custom-plugins/) shows each of them.
+
+In-app purchases, Sign in with Apple, and Google's own sign-in have no key yet. [Purchases](/purchases/) and [Social Sign-In](/social-sign-in/) add them with community plugins, and check them on your server.
