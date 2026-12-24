@@ -145,6 +145,53 @@ async fn serves_the_path_configuration_and_well_known_files() {
 }
 
 #[tokio::test]
+async fn a_rule_for_a_newer_app_reaches_only_that_app() {
+    let rule = "\n[[rules]]\npatterns = [\"^/receipts\"]\npresentation = \"modal\"\nminimum_version = \"2.0.0\"\n";
+    let every_app = "\n[[rules]]\npatterns = [\"^/settings\"]\npull_to_refresh = false\n";
+    let manifest = [&ACME.replace("[app]", "[app]\nversion = \"2.0.0\""), every_app, rule].concat();
+    let (app, booted, _) = boot(folder("newer-rule", &manifest), &[]).await;
+    booted.unwrap();
+
+    let marker = |marker: &str| format!("Mozilla/5.0 (Linux; Android 15) Chrome/131.0 {marker}");
+    for (user_agent, gets_rule) in [
+        (marker("Lairport/2.0.0 (android; tabs; lairport/0.14.0)"), true),
+        (marker("Lairport/2.10.0 (android; tabs; lairport/0.14.0)"), true),
+        (marker("Lairport/1.0.0 (android; tabs; lairport/0.14.0)"), false),
+        (marker("Lairport/ (android)"), false),
+        (BROWSER.to_owned(), false),
+    ] {
+        let response = app.get(PATH_CONFIGURATION).header("user-agent", &user_agent).await;
+        response.assert_ok();
+        let json = response.json();
+        let has = |pattern: &str| json["rules"].as_array().unwrap().iter().any(|rule| rule["patterns"][0] == pattern);
+        assert_eq!(has("^/receipts"), gets_rule, "{user_agent}");
+        assert!(has("^/settings"), "a rule without the key is for every app: {user_agent}");
+    }
+}
+
+#[tokio::test]
+async fn the_path_configuration_can_be_read_by_the_offline_page_and_is_not_shared_by_caches() {
+    let response = acme().get(PATH_CONFIGURATION).header("user-agent", ANDROID).await;
+    response.assert_ok();
+    assert_eq!(response.header("vary"), Some("User-Agent"));
+    assert_eq!(response.header("cache-control"), Some("private, no-cache"));
+    assert_eq!(response.header("access-control-allow-origin"), Some("*"));
+}
+
+#[tokio::test]
+async fn asset_links_can_leave_out_passkeys() {
+    let links = "delegate_permission/common.handle_all_urls";
+    let relations =
+        async |app: Application| app.get("/.well-known/assetlinks.json").await.json()[0]["relation"].clone();
+    assert_eq!(relations(acme()).await, json!([links, "delegate_permission/common.get_login_creds"]));
+
+    let manifest = ACME.replace("[deep_links]", "[deep_links]\ncredentials = false");
+    let (app, booted, _) = boot(folder("no-passkeys", &manifest), &[]).await;
+    booted.unwrap();
+    assert_eq!(relations(app).await, json!([links]));
+}
+
+#[tokio::test]
 async fn the_native_middleware_serves_only_the_app() {
     let app = acme();
     app.get("/scan").header("user-agent", ANDROID).await.assert_ok().assert_see("Scanner");

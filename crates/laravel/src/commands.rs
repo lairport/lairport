@@ -41,7 +41,7 @@ forward!(Submit, "lairport:submit", "submit", "Upload the newest store build to 
 forward!(Install, "lairport:install", "install", "Add optional features to the app, such as tabs or a plugin.");
 forward!(Config, "lairport:config", "config", "Validate lairport.toml and print its schema or generated config.");
 forward!(Credentials, "lairport:credentials", "credentials", "Create and check the keys the app stores need.");
-forward!(Upgrade, "lairport:upgrade", "upgrade", "Move an app made before Lairport 0.5 to the new names.");
+forward!(Upgrade, "lairport:upgrade", "upgrade", "Move an app from an earlier release to this version of Lairport.");
 forward!(Login, "lairport:login", "login", "Sign in to your Lairport account on this machine.");
 forward!(Logout, "lairport:logout", "logout", "Sign out of your Lairport account on this machine.");
 
@@ -56,7 +56,7 @@ fn run(verb: &str, arguments: &[String], console: &mut Console) -> laravel::Resu
         Ok(status) => Ok(status.code().map_or(1, |code| u8::try_from(code).unwrap_or(1))),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             console.error("The lairport CLI is not installed.");
-            console.line("Install it with `cargo install lairport`, then run this command again.");
+            console.line("Install it with `cargo install lairport --locked`, then run this command again.");
             Ok(1)
         }
         Err(error) => Err(laravel::Error::msg(format!("cannot run lairport {verb}: {error}"))),

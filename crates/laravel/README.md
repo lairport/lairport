@@ -5,15 +5,35 @@
 `lairport init` adds it to your app's `Cargo.toml` under the `lairport` name, so your code says `lairport::`:
 
 ```toml
-lairport = { package = "lairport-laravel", version = "0.6" }
+lairport = { package = "lairport-laravel", version = "0.14" }
 ```
 
-Register the provider, then read the `native` prop or `Native` from a request:
+It also registers the provider in `src/app.rs`:
 
 ```rust
-use lairport::NativeServiceProvider;
-
-providers.add(NativeServiceProvider);
+.with_providers(|providers| {
+    providers.add(lairport::NativeServiceProvider);
+})
 ```
+
+Share the `native` prop from your Inertia middleware, and every page knows whether it is in the app, on which platform, and what the app draws around it:
+
+```rust
+props! {
+    native => lairport::Native::from(request),
+}
+```
+
+In a handler, ask the request:
+
+```rust
+use lairport::NativeRequest as _;
+
+if request.is_phone_app() && request.native_app_at_least("1.4.0") {
+    return inertia::render("Receipts/Camera", ());
+}
+```
+
+The `lairport::native` middleware keeps a route to the app, and `lairport::phone` to the app on iOS and Android. A browser gets a 404.
 
 Read the [documentation](https://docs.lairport.app).

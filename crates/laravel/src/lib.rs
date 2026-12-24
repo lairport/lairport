@@ -32,7 +32,8 @@ use std::sync::Arc;
 use laravel::config::{Config, Env};
 use laravel::container::{Container, Inject, Registrar};
 use laravel::foundation::ServiceProvider;
-use laravel::http::{Json, Next, Request, Response, middleware};
+use laravel::http::header::{ACCESS_CONTROL_ALLOW_ORIGIN, CACHE_CONTROL, VARY};
+use laravel::http::{IntoResponse as _, Json, Next, Request, Response, middleware};
 use serde_json::Value;
 
 use manifest::Manifest;
@@ -44,12 +45,17 @@ pub use request::{Chrome, Native, NativeRequest, Platform};
 /// Registers the `lairport:*` commands and the routes below, which come from `lairport.toml` at
 /// the application's base path:
 ///
-/// - `/.well-known/lairport/path-configuration.json`: the app's tabs and navigation rules,
-///   so they can change without an app release.
+/// - `/.well-known/lairport/path-configuration.json`: the app's navigation rules. The app asks for
+///   them when it opens, so deploying a change to `[[rules]]` changes installed apps too. A rule
+///   with a `minimum_version` reaches only the apps that have that version.
 /// - `/.well-known/assetlinks.json`: lets `deep_links.hosts` links open the Android app, once
 ///   `deep_links.android_fingerprints` is set.
 /// - `/.well-known/apple-app-site-association`: lets `deep_links.hosts` links open the iOS app,
 ///   once `ios.team_id` is set.
+///
+/// `[[tabs]]`, `[[menu]]` and `[header]` are part of the app, so a change to them needs a new build.
+/// Installed apps keep their old tabs until then. When you move or remove a tab, its old path must
+/// still show its page, or redirect to the new one.
 ///
 /// Set `LAIRPORT_PROFILE` in a staging server's `.env` to answer for the app that a
 /// `[profiles]` table makes, such as `LAIRPORT_PROFILE=staging`. Without it, the server reads
@@ -93,8 +99,16 @@ impl ServiceProvider for NativeServiceProvider {
     }
 }
 
-async fn path_configuration(app: Inject<App>) -> Json<Value> {
-    Json(app.0.path_configuration())
+/// The rules for the version of the app that asks. A page the app shows from another origin, such as
+/// its offline page, may read them too, to see that the server is back.
+async fn path_configuration(app: Inject<App>, request: Request) -> Response {
+    let version = Native::from(&request).version;
+    Json(app.0.path_configuration_for(version.as_deref())).with_headers([
+        (VARY, "User-Agent"),
+        // Many CDNs ignore `Vary`, and would give one version's rules to another.
+        (CACHE_CONTROL, "private, no-cache"),
+        (ACCESS_CONTROL_ALLOW_ORIGIN, "*"),
+    ])
 }
 
 async fn asset_links(app: Inject<App>) -> Json<Value> {
