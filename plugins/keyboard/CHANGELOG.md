@@ -10,9 +10,11 @@
 ### Changed
 
 - Tauri knows the plugin as `lairport-keyboard`, so it can't clash with another keyboard plugin. In a Tauri app, grant `lairport-keyboard:default` instead of `keyboard:default`, and update `lairport-keyboard` and `@lairport/plugin-keyboard` together.
+- The crate needs Tauri 2.13 or later, and Rust 1.92.
 - `onChange` calls back only when the keyboard opens, closes, or changes height, not when only the inset changes.
 
 ### Fixed
 
 - On iOS, `--keyboard-inset` follows the page when it changes size while the keyboard is open, such as when a native tab bar goes away. Before, it left a gap or covered content.
 - A page loaded in place of another has `--keyboard-inset` from the start.
+- On Android, `--keyboard-inset`, `onChange`, and `hide()` keep working after Android makes the app's activity again while the app runs, such as after a change of theme colors.

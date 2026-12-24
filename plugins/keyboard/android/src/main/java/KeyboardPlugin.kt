@@ -5,6 +5,7 @@ package app.lairport.keyboard
 import android.app.Activity
 import android.view.View
 import android.webkit.WebView
+import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -17,7 +18,7 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 @TauriPlugin
-class KeyboardPlugin(private val activity: Activity) : Plugin(activity) {
+class KeyboardPlugin(private var activity: Activity) : Plugin(activity) {
     private var webView: WebView? = null
     private var open = false
 
@@ -29,6 +30,10 @@ class KeyboardPlugin(private val activity: Activity) : Plugin(activity) {
 
     override fun load(webView: WebView) {
         this.webView = webView
+        (webView.context as? Activity)?.let { activity = it }
+        open = false
+        height = 0
+        covers = 0
         // A Lairport app resizes the WebView above the keyboard and keeps the insets to itself, so
         // each layout checks the keyboard. In other apps the keyboard may lie over the page with no
         // layout at all, so the insets do too, once any layout they cause is done.
@@ -39,7 +44,20 @@ class KeyboardPlugin(private val activity: Activity) : Plugin(activity) {
         }
     }
 
+    /**
+     * Android can end the activity and make it again while the app runs, such as for new theme
+     * colors. Tauri loads each plugin only once, so this asks it to load this one again, with the
+     * WebView of the new activity.
+     */
+    override fun onDestroy(activity: AppCompatActivity) {
+        if (activity !== this.activity) return
+        webView = null
+        handle?.loaded = false
+    }
+
     private fun changed(webView: WebView) {
+        // A layout of the old page can still be waiting.
+        if (webView !== this.webView) return
         // The root's insets, which the app's own inset handling doesn't consume.
         val insets = ViewCompat.getRootWindowInsets(webView) ?: return
         val isOpen = insets.isVisible(WindowInsetsCompat.Type.ime())
