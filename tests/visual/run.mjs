@@ -9,6 +9,9 @@
 // address that reaches the proxy, such as a tunnel's or a name for 127.0.0.1 with TLS_CERT and
 // TLS_KEY set; pass that address as --url.
 //
+// ios-ipad is the iOS app on an iPad, and ios-16.4 on that version of iOS. --simulator <udid> names the
+// simulator, for when more than one is booted.
+//
 // --upstream https://<demo> puts a deployed copy of the kit behind the proxy instead of a local
 // server, so the app signs in to and saves on a real server. There's no database to query, so the
 // plan's SQL is skipped and each check on what the server stored reads the page instead.
@@ -44,11 +47,13 @@ const { values: args } = parseArgs({
         url: { type: 'string' },
         // A deployed server to check against instead of the app's own.
         upstream: { type: 'string' },
+        // The iOS simulator's ID.
+        simulator: { type: 'string', default: 'booted' },
     },
 });
 for (const name of ['platform', 'kit', 'app', 'bundle', 'out']) {
     if (!args[name]) {
-        console.error(`usage: run.mjs --platform <android|android-cloud|ios|desktop-macos|desktop-linux|desktop-windows> --kit <kit> --app <dir> --bundle <apk, .app, or binary> --out <dir>`);
+        console.error(`usage: run.mjs --platform <android|android-cloud|ios|ios-ipad|ios-<version>|desktop-macos|desktop-linux|desktop-windows> --kit <kit> --app <dir> --bundle <apk, .app, or binary> --out <dir>`);
         process.exit(2);
     }
 }
@@ -152,9 +157,10 @@ log(`The Laravel server answers at ${serverUrl}, behind the proxy on ${port}.`);
 // Each platform's way to install, launch, switch to dark mode, and take a screenshot.
 const adb = (...list) => run('adb', list, { allowFailure: true });
 const simctl = (...list) => run('xcrun', ['simctl', ...list], { allowFailure: true });
+const { simulator } = args;
 const axe = (...list) => {
     const booted = JSON.parse(simctl('list', 'devices', 'booted', '--json').stdout || '{}');
-    const udid = Object.values(booted.devices ?? {}).flat()[0]?.udid;
+    const udid = simulator === 'booted' ? Object.values(booted.devices ?? {}).flat()[0]?.udid : simulator;
     return run('axe', [...list, '--udid', udid], { allowFailure: true });
 };
 const appId = /\nid = "([^"]+)"/.exec(readFileSync(join(app, 'lairport.toml'), 'utf8'))?.[1];
@@ -265,46 +271,46 @@ const platforms = {
         native: iosDriver({ axe, sleep, log }),
         prepare() {
             if (!existsSync(args.bundle)) throw new Error(`No app at ${args.bundle}.`);
-            simctl('status_bar', 'booted', 'override', '--time', '9:41', '--dataNetwork', 'wifi', '--wifiMode', 'active', '--wifiBars', '3',
+            simctl('status_bar', simulator, 'override', '--time', '9:41', '--dataNetwork', 'wifi', '--wifiMode', 'active', '--wifiBars', '3',
                 '--cellularMode', 'active', '--cellularBars', '4', '--batteryState', 'charged', '--batteryLevel', '100');
-            simctl('ui', 'booted', 'appearance', 'light');
-            simctl('install', 'booted', args.bundle);
+            simctl('ui', simulator, 'appearance', 'light');
+            simctl('install', simulator, args.bundle);
         },
         launch() {
             // Right to left needs the app started with these arguments.
-            simctl('launch', 'booted', appId, ...(iosRtl ? ['-AppleTextDirection', 'YES', '-NSForceRightToLeftWritingDirection', 'YES'] : []));
+            simctl('launch', simulator, appId, ...(iosRtl ? ['-AppleTextDirection', 'YES', '-NSForceRightToLeftWritingDirection', 'YES'] : []));
         },
         stop() {
-            simctl('terminate', 'booted', appId);
+            simctl('terminate', simulator, appId);
         },
         link(url) {
-            simctl('openurl', 'booted', url);
+            simctl('openurl', simulator, url);
             // iOS asks "Open in “App”?" before a link from outside any app opens one with a custom
             // scheme. Tap Open, as a person would; AXe works the simulator's accessibility tree.
             const tapped = axe('tap', '--label', 'Open', '--wait-timeout', '8');
             if (tapped.status !== 0) log(`No "Open in" alert to tap: ${(tapped.stderr || tapped.stdout || tapped.error?.message || '').trim()}`);
         },
         textSize(large) {
-            simctl('ui', 'booted', 'content_size', large ? 'extra-extra-large' : 'large');
+            simctl('ui', simulator, 'content_size', large ? 'extra-extra-large' : 'large');
         },
         rtl(on) {
             iosRtl = on;
         },
         logs() {
             const name = args.bundle.replace(/\/$/, '').split('/').at(-1).replace(/\.app$/, '');
-            return run('xcrun', ['simctl', 'spawn', 'booted', 'log', 'show', '--last', '30m', '--style', 'compact',
+            return run('xcrun', ['simctl', 'spawn', simulator, 'log', 'show', '--last', '30m', '--style', 'compact',
                 '--predicate', `process CONTAINS "WebContent" OR process == "${name}"`], { allowFailure: true }).stdout ?? '';
         },
         dark(on) {
-            simctl('ui', 'booted', 'appearance', on ? 'dark' : 'light');
+            simctl('ui', simulator, 'appearance', on ? 'dark' : 'light');
         },
         screenshot() {
             const file = join(out, 'raw.png');
-            simctl('io', 'booted', 'screenshot', '--type=png', file);
+            simctl('io', simulator, 'screenshot', '--type=png', file);
             return readFileSync(file);
         },
         finish() {
-            simctl('terminate', 'booted', appId);
+            simctl('terminate', simulator, appId);
             rmSync(join(out, 'raw.png'), { force: true });
         },
     },
@@ -377,7 +383,7 @@ for (const name of Object.keys(windowShot)) {
 }
 // The release APK Lairport Cloud built, on the same emulator.
 platforms['android-cloud'] = platforms.android;
-const device = platforms[platform];
+const device = platform.startsWith('ios-') ? platforms.ios : platforms[platform];
 if (!device) {
     log(`No support for ${platform} yet.`);
     process.exit(2);
@@ -385,8 +391,9 @@ if (!device) {
 
 // Against a deployed server, the same device's screens are listed apart, as <platform>-server.
 const results = { kit: args.kit, platform: upstreamUrl ? `${platform}-server` : platform, commit: process.env.GITHUB_SHA ?? '', screens: [], checks: [] };
-// The app's own deep link scheme, from lairport.toml, which make-app sets.
-const scheme = /\nschemes = \["([^"]+)"/.exec(readFileSync(join(app, 'lairport.toml'), 'utf8'))?.[1];
+const lairportToml = readFileSync(join(app, 'lairport.toml'), 'utf8');
+// The app's own deep link scheme, which make-app sets.
+const scheme = /\nschemes = \["([^"]+)"/.exec(lairportToml)?.[1];
 const check = (label, ok, expected, got) => {
     results.checks.push({ label, status: ok ? 'pass' : 'fail', expected, got });
     log(`${label}: ${ok ? 'pass' : 'fail'} (expected ${expected}, got ${got})`);
@@ -499,6 +506,13 @@ try {
     let landed = await nextReport(after, 240);
     if (!landed) throw new Error('The app never loaded a page; see the platform log in the artifact.');
     log(`The app opened ${landed.path}.`);
+    if (platform.startsWith('ios')) {
+        const startPath = /\nstart_path = "([^"?]+)/.exec(lairportToml)?.[1] ?? '/';
+        // Long enough for a second request to show up.
+        await sleep(3000);
+        const count = proxy.requestCount('GET', startPath);
+        check('A cold start asks for the first page once', count === 1, `1 of GET ${startPath}`, String(count));
+    }
     // Desktop apps follow the computer's appearance, which the check can't switch, so they skip
     // the dark screens.
     let dark = false;

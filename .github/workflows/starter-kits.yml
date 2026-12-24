@@ -13,6 +13,10 @@
 #   laravel/rust or npm release. Every Monday everything runs, as on dev.
 # - lairport/lairport's other branches: every platform on each push.
 # - Forks and copies: only when started by hand.
+#
+# A run by hand can also name an iOS version. It then runs only the hybrid and native kits on that
+# iOS, which it downloads, and does not count as the commit's check:
+#   gh workflow run starter-kits.yml -R lairport/lairport --ref dev -f ios_runtime=16.4
 name: Starter kits
 
 on:
@@ -24,6 +28,10 @@ on:
     # The weekly full run.
     - cron: "0 5 * * 1"
   workflow_dispatch:
+    inputs:
+      ios_runtime:
+        description: Check only this iOS version, such as 16.4
+        default: ""
 
 permissions:
   contents: read
@@ -56,9 +64,11 @@ jobs:
         id: lists
         env:
           SCHEDULE: ${{ github.event.schedule }}
+          IOS_RUNTIME: ${{ inputs.ios_runtime }}
         run: |
-          screens="$(node tests/visual/matrix.mjs "$GITHUB_EVENT_NAME" "$GITHUB_REF" "$SCHEDULE")"
-          expected="$(node tests/visual/matrix.mjs "$GITHUB_EVENT_NAME" "$GITHUB_REF" "$SCHEDULE" --expected)"
+          list() { node tests/visual/matrix.mjs "$GITHUB_EVENT_NAME" "$GITHUB_REF" "$SCHEDULE" --ios-runtime "$IOS_RUNTIME" "$@"; }
+          screens="$(list)"
+          expected="$(list --expected)"
           { echo "screens=$screens"; echo "expected=$expected"; } >> "$GITHUB_OUTPUT"
 
   make:
@@ -131,7 +141,7 @@ jobs:
         if: matrix.platform == 'android'
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.platform == 'android' && 'x86_64-linux-android' || matrix.platform == 'ios' && 'aarch64-apple-ios-sim' || '' }}
+          targets: ${{ matrix.platform == 'android' && 'x86_64-linux-android' || startsWith(matrix.platform, 'ios') && 'aarch64-apple-ios,aarch64-apple-ios-sim' || '' }}
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: |
@@ -157,7 +167,7 @@ jobs:
       # AXe is pinned: 2.3.0 refuses to tap the "Open in" alert, so the deep link checks failed on iOS
       # while 2.2.0 passed them. Move the version by hand, once a run passes.
       - name: Install XcodeGen and AXe
-        if: matrix.platform == 'ios'
+        if: startsWith(matrix.platform, 'ios')
         run: |
           curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
           echo "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c
@@ -211,19 +221,34 @@ jobs:
           echo "BUNDLE=$PWD/$(find apps/native/gen/android -name '*.apk' | head -1)" >> "$GITHUB_ENV"
 
       - name: Build for the iOS simulator
-        if: matrix.platform == 'ios'
+        if: startsWith(matrix.platform, 'ios')
         working-directory: ${{ env.APP }}
         run: |
           "$GITHUB_WORKSPACE/target/debug/lairport" build ios --debug --simulator
           echo "BUNDLE=$PWD/$(find apps/native/gen/apple/build -maxdepth 2 -name '*.app' -type d | head -1)" >> "$GITHUB_ENV"
 
       - name: Boot the iOS simulator
-        if: matrix.platform == 'ios'
+        if: startsWith(matrix.platform, 'ios')
+        env:
+          DEVICE: ${{ matrix.platform == 'ios-ipad' && '^iPad' || '^iPhone 1[6-9]( Pro)?$' }}
+          IOS_RUNTIME: ${{ inputs.ios_runtime }}
         run: |
-          device="$(xcrun simctl list devices available --json | jq -r '[.devices | to_entries[] | select(.key | test("iOS")) | .value[] | select(.name | test("^iPhone 1[6-9] Pro$|^iPhone 1[6-9]$"))][0].udid')"
+          if [[ -n "$IOS_RUNTIME" ]]; then
+            xcodebuild -downloadPlatform iOS -buildVersion "$IOS_RUNTIME"
+            runtime="$(xcrun simctl list runtimes available --json | jq -r --arg version "$IOS_RUNTIME" \
+              'first(.runtimes[] | select(.platform == "iOS" and (.version == $version or (.version | startswith($version + ".")))) | .identifier)')"
+            [[ -n "$runtime" ]] || { echo "::error::Xcode has no simulator for iOS $IOS_RUNTIME after the download."; exit 1; }
+            # An iPhone that iOS 16 and every later version runs on.
+            device="$(xcrun simctl create "iPhone on iOS $IOS_RUNTIME" com.apple.CoreSimulator.SimDeviceType.iPhone-14-Pro "$runtime")"
+          else
+            device="$(xcrun simctl list devices available --json | jq -r --arg name "$DEVICE" \
+              'first(.devices | to_entries[] | select(.key | test("iOS")) | .value[] | select(.name | test($name)) | .udid)')"
+          fi
+          [[ -n "$device" ]] || { echo "::error::This runner has no simulator for this check."; exit 1; }
           echo "Simulator: $device"
           xcrun simctl boot "$device"
           xcrun simctl bootstatus "$device" -b
+          echo "SIMULATOR=$device" >> "$GITHUB_ENV"
 
       - name: Build for the desktop
         if: startsWith(matrix.platform, 'desktop')
@@ -273,8 +298,8 @@ jobs:
           script: node tests/visual/run.mjs --platform android --kit hybrid --app "$APP" --bundle "$BUNDLE" --out "$OUT-server" --upstream https://lairport-hybrid-demo-production-lz21kf.laravel.cloud
 
       - name: Screenshots
-        if: matrix.platform == 'ios' || matrix.platform == 'desktop-macos' || matrix.platform == 'desktop-windows'
-        run: node tests/visual/run.mjs --platform ${{ matrix.platform }} --kit ${{ matrix.kit }} --app "$APP" --bundle "$BUNDLE" --out "$OUT"
+        if: startsWith(matrix.platform, 'ios') || matrix.platform == 'desktop-macos' || matrix.platform == 'desktop-windows'
+        run: node tests/visual/run.mjs --platform ${{ matrix.platform }} --kit ${{ matrix.kit }} --app "$APP" --bundle "$BUNDLE" --out "$OUT" ${SIMULATOR:+--simulator "$SIMULATOR"}
 
       - name: Screenshots
         if: matrix.platform == 'desktop-linux'
@@ -298,6 +323,22 @@ jobs:
           [[ -n "$icon" ]] || { echo "No 1024 px App Store icon was generated." >&2; exit 1; }
           sips -g hasAlpha "$icon" | grep -q 'hasAlpha: no' || { echo "The App Store icon $icon has an alpha channel." >&2; exit 1; }
           echo "The release build works, and its App Store icon has no alpha channel."
+
+      # The binary that goes to iPhones, which the simulator can't run. Signing needs an Apple team.
+      - name: Release build for iPhone, unsigned
+        if: "!cancelled() && matrix.platform == 'ios'"
+        working-directory: ${{ env.APP }}
+        run: |
+          "$GITHUB_WORKSPACE/target/debug/lairport" build ios --release -- --no-sign
+          ipa="$(find apps/native/gen/apple/build -name '*.ipa' -newer lairport.toml | head -1)"
+          [[ -n "$ipa" ]] || { echo "No .ipa was built." >&2; exit 1; }
+          checks="$GITHUB_WORKSPACE/tests/starter-kits"
+          "$checks/check-ipa" . "$ipa"
+          "$checks/fixtures/ios-privacy/test"
+          "$checks/check-ios-privacy" "$ipa"
+          # Every build after the first one writes the project's entitlements again.
+          grep -q 'applinks:example.com' apps/native/gen/apple/*_iOS/*_iOS.entitlements \
+            || { echo "The app lost applinks:example.com, from deep_links.hosts, in a later build." >&2; exit 1; }
 
       - name: Release build for Android, signed with a password full of special characters
         if: "!cancelled() && matrix.platform == 'android'"
@@ -479,9 +520,12 @@ jobs:
       - name: Publish the gallery
         if: github.event_name != 'pull_request'
         working-directory: site
+        env:
+          IOS_RUNTIME: ${{ inputs.ios_runtime }}
         run: |
-          # Main's runs move the README badge and the latest link; other branches only add a run.
-          if [[ "$GITHUB_REF" == refs/heads/main ]]; then
+          # Main's runs move the README badge and the latest link; other branches, and a run on one
+          # iOS version, only add a run.
+          if [[ "$GITHUB_REF" == refs/heads/main && -z "${IOS_RUNTIME:-}" ]]; then
             printf '<!doctype html><meta http-equiv="refresh" content="0; url=runs/%s/">\n' "$GITHUB_RUN_ID" > index.html
           else
             git checkout -q -- badge.json 2>/dev/null || rm -f badge.json
@@ -509,7 +553,8 @@ jobs:
         if: "!cancelled()"
         run: tests/visual/problems "site/runs/$GITHUB_RUN_ID/results.json" checks
 
-      # A new screen has no reference to match. That is fine in work in progress, not on main.
+      # A new screen has no reference to match. That is fine in work in progress, not on main. An
+      # older iOS never has references.
       - name: A screen differs
         if: "!cancelled()"
-        run: tests/visual/problems "site/runs/$GITHUB_RUN_ID/results.json" screens ${{ github.ref == 'refs/heads/main' && 'new' || '' }}
+        run: tests/visual/problems "site/runs/$GITHUB_RUN_ID/results.json" screens ${{ github.ref == 'refs/heads/main' && !inputs.ios_runtime && 'new' || '' }}

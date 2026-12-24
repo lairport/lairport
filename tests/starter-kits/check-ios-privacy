@@ -1,0 +1,104 @@
+#!/usr/bin/env python3
+"""Checks that an iPhone app's privacy manifest gives a reason for each API that Apple asks one for.
+App Store Connect refuses an app that uses such an API without a reason.
+
+    tests/starter-kits/check-ios-privacy Acme.ipa
+    tests/starter-kits/check-ios-privacy apps/native/gen/apple/build/arm64-sim/Acme.app
+
+It reads what the app's binaries import, with `nm` on a Mac and `llvm-nm` elsewhere, and the names of
+the Objective-C methods they call. An API that the app reaches in another way is not found.
+"""
+import pathlib
+import plistlib
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import zipfile
+
+# Apple's names, without NSPrivacyAccessedAPICategory. An import can have a suffix, as `_stat$INODE64` has.
+IMPORTS = {
+    "FileTimestamp": r"_f?stat|_lstat|_fstatat|_f?getattrlist\w*",
+    "SystemBootTime": r"_mach_absolute_time",
+    "DiskSpace": r"_f?statv?fs",
+    "UserDefaults": r"_OBJC_CLASS_\$_NSUserDefaults",
+}
+METHODS = {"SystemBootTime": "systemUptime", "ActiveKeyboards": "activeInputModes"}
+PREFIX = "NSPrivacyAccessedAPICategory"
+MANIFEST = "PrivacyInfo.xcprivacy"
+# One architecture, and several in one file.
+MACH_O = {b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe"}
+
+
+def stop(message):
+    sys.exit(f"check-ios-privacy: {message}")
+
+
+def used(binary, nm):
+    """Each category the binary uses, with the names that show it."""
+    listed = subprocess.run([nm, "-u", binary], capture_output=True, text=True)
+    if listed.returncode:
+        stop(f"cannot read the imports of {binary.name}: {listed.stderr.strip()}")
+    imports = {line.split()[-1] for line in listed.stdout.splitlines() if line.strip()}
+    found = {}
+    for category, names in IMPORTS.items():
+        found[category] = {name for name in imports if re.fullmatch(rf"(?:{names})(?:\$\w+)*", name)}
+    content = binary.read_bytes()
+    for category, method in METHODS.items():
+        if b"\0" + method.encode() + b"\0" in content:
+            found.setdefault(category, set()).add(method)
+    return {category: names for category, names in found.items() if names}
+
+
+def declared(bundle):
+    """The categories that the manifest in this folder gives a reason for."""
+    manifest = bundle / MANIFEST
+    if not manifest.is_file():
+        return set()
+    apis = plistlib.loads(manifest.read_bytes()).get("NSPrivacyAccessedAPITypes", [])
+    return {api["NSPrivacyAccessedAPIType"].removeprefix(PREFIX) for api in apis if api.get("NSPrivacyAccessedAPITypeReasons")}
+
+
+def check(app):
+    nm = shutil.which("nm" if sys.platform == "darwin" else "llvm-nm") or stop("llvm-nm is missing. Install LLVM.")
+    # Swift's own libraries are Apple's.
+    files = [path for path in sorted(app.rglob("*")) if path.is_file() and not path.is_symlink() and not path.name.startswith("libswift")]
+    binaries = [path for path in files if path.open("rb").read(4) in MACH_O]
+    if not binaries:
+        stop(f"{app.name} has no iPhone binary.")
+    missing = not (app / MANIFEST).is_file()
+    if missing:
+        print(f"{app.name} has no {MANIFEST} in its root.", file=sys.stderr)
+    categories = set()
+    for binary in binaries:
+        found = used(binary, nm)
+        categories |= found.keys()
+        # A framework or extension can bring a manifest of its own.
+        for category in sorted(found.keys() - declared(app) - declared(binary.parent)):
+            missing = True
+            names = ", ".join(sorted(found[category]))
+            print(
+                f"{binary.relative_to(app)} uses {names}, and the privacy manifest gives no reason for {category}. "
+                f"Add the reason to `BASE_REASONS` in crates/config/src/generate.rs, or to the plugin that needs it in crates/config/src/plugins.rs.",
+                file=sys.stderr,
+            )
+    if missing:
+        sys.exit(1)
+    print(f"{app.name} gives a reason for each API it uses: {', '.join(sorted(categories)) or 'none needs one'}.")
+
+
+if len(sys.argv) != 2:
+    sys.exit("usage: check-ios-privacy <.app or .ipa>")
+bundle = pathlib.Path(sys.argv[1])
+if not bundle.exists():
+    stop(f"there is no {bundle}.")
+if bundle.is_dir():
+    check(bundle)
+else:
+    with tempfile.TemporaryDirectory() as folder:
+        zipfile.ZipFile(bundle).extractall(folder)
+        apps = list(pathlib.Path(folder).glob("Payload/*.app"))
+        if len(apps) != 1:
+            stop(f"{bundle.name} has {len(apps)} apps in Payload, and an .ipa has one.")
+        check(apps[0])

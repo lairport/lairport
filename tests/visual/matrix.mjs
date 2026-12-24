@@ -5,6 +5,7 @@
 //   node tests/visual/matrix.mjs push refs/heads/dev              # the screens job's matrix
 //   node tests/visual/matrix.mjs push refs/heads/dev --expected   # those, the cloud build and the deployed server
 //   node tests/visual/matrix.mjs schedule refs/heads/main '0 7 * * *'
+//   node tests/visual/matrix.mjs workflow_dispatch refs/heads/dev --ios-runtime 16.4   # only that iOS
 import { parseArgs } from 'node:util';
 
 const NIGHTLY = '0 7 * * *';
@@ -29,6 +30,7 @@ const nightly = [
 ];
 const everything = [
     ...nightly,
+    { ...ios('hybrid'), platform: 'ios-ipad', name: 'iOS simulator, iPad' },
     { kit: 'hybrid', platform: 'desktop-macos', name: 'macOS desktop', os: MACOS },
     { kit: 'hybrid', platform: 'desktop-windows', name: 'Windows desktop', os: WINDOWS },
 ];
@@ -42,15 +44,23 @@ function usesCloud(event, ref, schedule, repository) {
     return event === 'workflow_dispatch' && ['refs/heads/main', 'refs/heads/dev'].includes(ref);
 }
 
-const { values: args, positionals } = parseArgs({ allowPositionals: true, options: { expected: { type: 'boolean' } } });
+const { values: args, positionals } = parseArgs({ allowPositionals: true, options: { expected: { type: 'boolean' }, 'ios-runtime': { type: 'string' } } });
 const [event, ref, schedule] = positionals;
 if (!event || !ref) {
-    console.error('Usage: node tests/visual/matrix.mjs <event> <ref> [schedule] [--expected]');
+    console.error('Usage: node tests/visual/matrix.mjs <event> <ref> [schedule] [--expected] [--ios-runtime <version>]');
+    process.exit(2);
+}
+// The workflow passes an empty one unless a run by hand asks for it.
+const runtime = args['ios-runtime'];
+if (runtime && !/^\d+(\.\d+)+$/.test(runtime)) {
+    console.error(`${runtime} is not an iOS version. Use one such as 16.4.`);
     process.exit(2);
 }
 
-const screens = event === 'schedule' && schedule === NIGHTLY ? nightly : everything;
-const cloud = usesCloud(event, ref, schedule, process.env.GITHUB_REPOSITORY ?? 'lairport/lairport')
+// An older iOS draws the pages differently, so its results have a name of their own.
+const older = (kit) => ({ ...ios(kit), platform: `ios-${runtime}`, name: `iOS ${runtime} simulator` });
+const screens = runtime ? [older('hybrid'), older('native')] : event === 'schedule' && schedule === NIGHTLY ? nightly : everything;
+const cloud = !runtime && usesCloud(event, ref, schedule, process.env.GITHUB_REPOSITORY ?? 'lairport/lairport')
     ? [
           { kit: 'hybrid', platform: 'android-cloud', name: 'Android cloud build', os: LINUX },
           { kit: 'hybrid', platform: 'android-server', name: 'Android, deployed server', os: LINUX },

@@ -111,6 +111,25 @@ test('dev, the weekly run and a run by hand expect the cloud build and the deplo
     }
 });
 
+test('dev also runs the hybrid kit on an iPad, with results of its own', (t) => {
+    const ipad = matrix('push', 'refs/heads/dev').find((job) => job.platform === 'ios-ipad');
+    assert.deepEqual(ipad, { kit: 'hybrid', platform: 'ios-ipad', name: 'iOS simulator, iPad', os: 'macos-26' });
+    const { summary, problems } = report(t, [{ ...ipad, screens: [screen('pass')] }], [{ kit: 'hybrid', platform: 'ios' }, ipad]);
+    assert.match(summary, /\| Kit \| iOS simulator \| iOS simulator, iPad \|/);
+    assert.equal(problems('missing').stdout, '::error::Hybrid starter kit · iOS simulator did not run.\n');
+});
+
+test('a run by hand on an older iOS runs the hybrid and native kits on it, and nothing else', (t) => {
+    const byHand = ['workflow_dispatch', 'refs/heads/dev', '', '--ios-runtime'];
+    const jobs = matrix(...byHand, '16.4', '--expected');
+    assert.deepEqual(pairs(jobs), ['hybrid/ios-16.4', 'native/ios-16.4']);
+    assert.deepEqual(matrix(...byHand, ''), matrix('push', 'refs/heads/dev'));
+    assert.equal(run(process.execPath, script('matrix.mjs'), ...byHand, 'latest').status, 2);
+    const { summary, problems } = report(t, [{ ...jobs[0], screens: [screen('new')] }], jobs);
+    assert.match(summary, /\| Kit \| iOS 16\.4 simulator \|\n/);
+    assert.equal(problems('missing').stdout, '::error::Native starter kit · iOS 16.4 simulator did not run.\n');
+});
+
 const workflow = readFileSync(join(import.meta.dirname, '../../.github/workflows/starter-kits.yml'), 'utf8');
 
 test('the gallery is made when an app could not be made', () => {

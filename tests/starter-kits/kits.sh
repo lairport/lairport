@@ -77,6 +77,7 @@ make_kit() {
 init_app() {
     # macOS ships bash 3.2, which calls an empty array unbound.
     "$lairport" init --yes --url http://127.0.0.1:8000 "$@" ${starter_kit[@]+"${starter_kit[@]}"}
-    # A deep link scheme, so the screenshot check can open pages from links.
-    grep -q '^\[deep_links\]' lairport.toml || printf '\n[deep_links]\nschemes = ["lairportcheck"]\n' >> lairport.toml
+    # A deep link scheme, so the screenshot check can open pages from links, and a host, so the iPhone
+    # build has an entitlement to keep.
+    grep -q '^\[deep_links\]' lairport.toml || printf '\n[deep_links]\nschemes = ["lairportcheck"]\nhosts = ["example.com"]\n' >> lairport.toml
 }

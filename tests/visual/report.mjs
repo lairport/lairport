@@ -36,9 +36,10 @@ const KIT_NAMES = {
     huis: 'huis, an open source household app',
     'dont-text-them': 'dont-text-them, an open source game',
 };
-const PLATFORMS = ['ios', 'android', 'android-cloud', 'android-server', 'desktop-macos', 'desktop-windows', 'desktop-linux'];
+const PLATFORMS = ['ios', 'ios-ipad', 'android', 'android-cloud', 'android-server', 'desktop-macos', 'desktop-windows', 'desktop-linux'];
 const PLATFORM_NAMES = {
     ios: 'iOS simulator',
+    'ios-ipad': 'iOS simulator, iPad',
     android: 'Android emulator',
     'android-cloud': 'Android · cloud build',
     'android-server': 'Android · deployed server',
@@ -75,6 +76,12 @@ for (const { kit, platform } of expected) {
 // Plugin checks and other suites name their own groups; list them after the kits.
 for (const job of found) if (!KITS.includes(job.kit)) KITS.push(job.kit);
 for (const job of found) KIT_NAMES[job.kit] ??= job.title ?? job.kit;
+// A run by hand on an older iOS, such as `ios-16.4`.
+for (const { platform } of found) {
+    if (PLATFORMS.includes(platform)) continue;
+    PLATFORMS.push(platform);
+    PLATFORM_NAMES[platform] = platform.replace(/^ios-(.*)/, 'iOS $1 simulator');
+}
 const jobs = found.sort(
     (a, b) => KITS.indexOf(a.kit) - KITS.indexOf(b.kit) || PLATFORMS.indexOf(a.platform) - PLATFORMS.indexOf(b.platform),
 );

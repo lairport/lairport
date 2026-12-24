@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# Checks the unsigned .ipa that `lairport build ios --release -- --no-sign` makes: an arm64 binary
+# for the iPhone, not the simulator, with an icon and a privacy manifest, for iPhone and iPad, and
+# none of the server's secrets. Runs on macOS with Xcode.
+#
+#   tests/starter-kits/check-ipa <app dir> <ipa>
+set -euo pipefail
+
+app="${1:?usage: check-ipa <app dir> <ipa>}"
+ipa="${2:?usage: check-ipa <app dir> <ipa>}"
+here="$(cd "$(dirname "$0")" && pwd)"
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+
+unzip -q "$ipa" -d "$work"
+bundle="$(find "$work/Payload" -maxdepth 1 -name '*.app' -type d | head -1)"
+[[ -n "$bundle" ]] || { echo "$ipa has no app in its Payload folder." >&2; exit 1; }
+info="$bundle/Info.plist"
+read_info() { plutil -extract "$1" "$2" -o - "$info" || true; }
+
+failed=0
+expect() {
+    [[ "$2" == "$3" ]] && return
+    echo "$1: expected $2, got ${3:-nothing}." >&2
+    failed=1
+}
+binary="$bundle/$(read_info CFBundleExecutable raw)"
+[[ -f "$binary" ]] || { echo "The app has no binary with the name in its Info.plist." >&2; exit 1; }
+expect "The binary's architecture" arm64 "$(lipo -archs "$binary" | xargs)"
+# The simulator's binaries say IOSSIMULATOR.
+expect "The binary's platform" IOS "$(vtool -show-build "$binary" | awk '$1 == "platform" { print toupper($2) }')"
+expect "The devices in UIDeviceFamily, 1 for iPhone and 2 for iPad" "[1,2]" "$(read_info UIDeviceFamily json | tr -d '[:space:]')"
+expect "The icon's name in Info.plist" AppIcon "$(read_info CFBundleIcons.CFBundlePrimaryIcon.CFBundleIconName raw)"
+for file in Assets.car PrivacyInfo.xcprivacy; do
+    [[ -f "$bundle/$file" ]] || { echo "The app has no $file in its root." >&2; failed=1; }
+done
+for file in "$info" "$bundle/PrivacyInfo.xcprivacy"; do
+    [[ ! -f "$file" ]] || plutil -lint "$file" || failed=1
+done
+"$here/check-bundle" "$app" "$ipa" || failed=1
+if ((failed)); then exit 1; fi
+echo "$(basename "$ipa") is an iPhone and iPad app with an icon and a privacy manifest."
