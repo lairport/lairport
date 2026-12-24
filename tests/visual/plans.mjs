@@ -513,7 +513,7 @@ const native = [
     { visit: '/settings/profile', nativeScroll: 'Log out', nativeTap: 'Log out', at: '/login', drawn: 'native', label: 'The app logs out to try the login form' },
     { visit: '/login' },
     { server: 'stopped', nativeTap: 'Forgot your password?', at: null, label: 'A page without a server opens the offline page' },
-    { server: 'up', at: '/forgot-password', drawn: 'native', label: 'That page opens once the server answers' },
+    { server: 'up', at: '/forgot-password', loads: 1, drawn: 'native', label: 'That page opens once the server answers' },
     ...[
         [{ status: 500 }, 'Something went wrong on the server. Try again.', 'A server error'],
         [{ status: 429 }, 'Too many attempts. Wait a moment, then try again.', 'Too many logins'],

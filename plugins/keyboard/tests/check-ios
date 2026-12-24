@@ -101,7 +101,11 @@ run() {
     rm -f "$expected"
     python3 -u "$here/server.py" > "$log" 2>&1 &
     server=$!
-    sleep 1
+    # The app loads the page once, so wait until the server answers.
+    for _ in $(seq 1 100); do
+        python3 -c 'import urllib.request; urllib.request.urlopen("http://127.0.0.1:8000/", timeout=1)' 2>/dev/null && break
+        sleep 0.2
+    done
     xcrun simctl launch "$device" "$app_id" > /dev/null
     steps || passed=1
     sleep 1
