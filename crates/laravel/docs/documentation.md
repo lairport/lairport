@@ -24,7 +24,7 @@ These guides match the version of `lairport` this application depends on.
 - [Shared Rust](shared-rust.md): Write validation, domain types, and encryption once in crates/shared and compile them into both your server and your app.
 - [JavaScript Adapter](js-adapter.md): @lairport/core lets your Inertia pages call native features such as haptics, Face ID, sharing, and notifications, while the same pages keep working in a browser.
 - [Authentication and Security](auth-and-security.md): How your app keeps Laravel sessions, CSRF protection, and native access safe on iOS and Android.
-- [App Store Readiness](app-store-readiness.md): How your app avoids App Store guideline 4.2 rejections for apps that feel like a website in a wrapper.
+- [App Store Readiness](app-store-readiness.md): What App Review and Google Play ask of your app before you submit it, what Lairport does for you, and what is left for you to do.
 - [Troubleshooting](troubleshooting.md): Fixes for the problems you're most likely to hit while running and building your app, from unreachable dev servers to failed Android builds.
 - [Push Notifications](push-notifications.md): Send push notifications to your app's phones from Laravel, through Firebase Cloud Messaging on Android and the Apple Push Notification service on iOS.
 - [CLI Reference](cli-reference.md): Every lairport command, argument and option, generated from the CLI's own help.
