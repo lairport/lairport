@@ -19,11 +19,178 @@ Every other `http` or `https` link opens in the system browser, including a link
 
 List only hosts that you run. A sign-in provider's page belongs in the system browser, as [Choosing How People Sign In](#choosing-how-people-sign-in) explains.
 
-On iOS, a page can embed content from other hosts in an iframe, such as a payment form or a video. The app can't tell an iframe from the page, so every host that your pages embed must be in `allowed_hosts`, or the embedded content opens in the browser. For example, `"*.stripe.com"` or `"www.youtube.com"`.
+### Embedding Other Sites
+
+A page can embed content from other hosts in an iframe, such as a payment form or a video. On phones and on Windows, that needs no entry in `allowed_hosts`. macOS and Linux don't tell the app whether an iframe or the whole page is loading, so for a macOS or Linux app, also list the hosts your pages embed, such as `"*.stripe.com"` or `"www.youtube.com"`. Otherwise the embedded content opens in the browser.
+
+### Forms That Post to Another Host
+
+When a form posts to a host outside `allowed_hosts`, the browser opens that address without what the form sent. On Android, the other host has already received the form by then, so a payment could go through while your user sees an error. If your forms post to a payment page, add its host to `allowed_hosts`. You may also post to your own server, and redirect to the payment page from there with a `GET`.
 
 ## Native Access From Remote Pages
 
-By default, Tauri v2 doesn't let remote pages call native code. The `sync` command writes `capabilities/mobile.json` from your `lairport.toml` file, and it grants native access only to the hosts you list.
+Only pages on `server.url` can call native code. `allowed_hosts` keeps a host's pages inside the app, and gives them no native access. `lairport sync` writes this rule to `capabilities/mobile.json` for phones and `capabilities/desktop.json` for computers.
+
+There are three exceptions:
+
+- **While you develop**, `lairport dev` also gives native access to the address it serves your app on, for that run.
+- **While you move your site**, pages on [`server.next_url`](/configuration/#server) get the same access as `server.url`.
+- **In a development build or Lairport Preview**, the server you open on the connect screen gets native access, until the app closes. Never send such a build to your users.
+
+A development build counts your server's `https` address, and its address with or without `www.`, as the same server. If your server redirects to any other host, that page opens without native access, so open that host on the connect screen instead.
+
+A link may also name the server for the connect screen, which asks before it opens it. Put the address after `#url=`, in a link with one of your `deep_links.schemes`:
+
+```text
+acme://open#url=https%3A%2F%2Fstaging.acme.com
+```
+
+## What a Script on Your Page Can Do
+
+In a browser, a script that someone manages to put on your page can act as your user on your site. In your app, it can also use the device. Every script on `server.url` can use every plugin you enable and every command you register, including a script from another company, such as analytics.
+
+You can't limit this to some of your pages, because a path is not a boundary. A script on `/blog` can open `/settings` in an iframe and act there, since both pages have the same origin. Only another host is a boundary.
+
+This table shows what a script gets from each plugin, and how to limit it. The surest limit is to leave out a plugin you don't use:
+
+| Plugin | What a script can do | How to limit it |
+| --- | --- | --- |
+| None: every app has this | List, copy, move, and delete the files in [the app's folders](/files/#which-files-your-pages-can-reach), such as downloads and recordings. | Delete private files once you no longer need them. |
+| `secure-storage` | Read, change, and delete every secret, without asking the user. | Keep long-lived tokens on your server. |
+| `biometric-login` | Ask for the saved login, with words of its own, and forget it. The user still has to confirm. | Call `disable()` at logout. |
+| `biometric` | Show the prompt. It gives the script nothing else. | Don't use its answer as proof, as [Access Control](#access-control) explains. |
+| `oauth` | Open the sign-in sheet, and read the tokens your page gets. | Ask for few scopes and short-lived tokens. [Verify the ID token](#verifying-a-providers-sign-in) on your server. |
+| `offline` | Read, delete, and add waiting requests, whichever user they belong to. | Check each request on your server, as any other. Ask before logout whether to delete those that wait. |
+| `sqlite`, `sql` | Read and change every row, whichever user it belongs to. | Keep secrets out, and delete a user's data at logout. |
+| `store` | Read and change every value. | Keep secrets out. |
+| `stronghold` | Read the password as your user types it, and every value while the vault is open. | Never write the password in your page's code. |
+| `transfer` | Download files, send the files in [the app's folders](/files/#which-files-your-pages-can-reach) to any server, and reach devices on the user's network. | Delete private files once you no longer need them. |
+| `fs` | Read and change files in the app's folders, and on the desktop, the files the user picked. | Leave out `persisted-scope`, which keeps picked files open after a restart. |
+| `http`, `websocket` | Reach your server and each host in `network.hosts`, without the browser's cross-origin rules. | [Keep the list short](/network-requests/#keeping-the-list-short). |
+| `shell` | Run the programs under `[shell.commands]` on the user's computer. | Name few programs, and fix their arguments. |
+| `geolocation` | Follow the user's location, once they allow it. | Ask only on the page that needs it. |
+| `microphone` | Record, once the user allows it, and read the recordings on the phone. | Delete each recording after its upload. |
+| `camera` | Open the camera or the photo picker, where the user has to take or choose a photo. With `permissions.save_photos`, save to the photo library. | Leave out `save_photos` if you don't save photos. |
+| `barcode-scanner` | Open the scanner, and read the code it sees. | Check the code on your server. |
+| `nfc` | Read a tag the user holds to the phone, and write to it. | Lock tags that must not change. |
+| `clipboard-manager` | Read and replace the text on the clipboard. | Leave it out if you don't need it. |
+| `push-notifications` | Read the push token and each notification that arrives while the app is open, and stop them. | Keep private details out of notifications. |
+| `notification` | Show notifications in your app's name, once the user allows them. | Ask only when you need them. |
+| `privacy-screen` | Turn the lock off for the next time. It can't unlock a locked app. | Turn the lock on again when your app starts. |
+| `deep-link` | Read the link that opened the app, with any code in it. | Use links that work once and expire soon. |
+| `device`, `os` | Read the install ID, model, battery, system version, and language. | Don't treat the install ID as a login. |
+| `log` | Add lines to the log, but not read them. | Don't rely on the log as evidence. |
+| `browser`, `opener` | Open any website, or start an email or a call in the user's own app. | None is needed: a link can do the same. |
+| `share`, `dialog` | Open the share sheet, or a dialog with any text. The user chooses what happens next. | None is needed. |
+| `haptics`, `keyboard`, `media`, `review` | Vibrate, move the keyboard, play audio, or ask for a review. | None is needed. |
+| `updater` | Install an update from your server. The app takes only one signed with your key. | Keep the key off your server. |
+| `global-shortcut` | Hear the shortcuts it registers while another app is in front. Plain letters are refused. | Leave it out if you don't need it. |
+| `autostart`, `cli`, `positioner`, `process` | Open the app at login, read the options it was opened with, move its window, or close it. | Leave out the ones you don't need. |
+
+A plugin of your own, under [`[plugins.custom]`](/custom-plugins/), gives a script each permission you list for it.
+
+### Keeping Other Scripts Out
+
+Three habits keep a stranger's script away from the device:
+
+- **Serve what your users upload from another host**, such as `files.acme-usercontent.com`, never from `server.url`. An uploaded HTML or JavaScript file then runs without native access. The same goes for embeds.
+- **Keep admin and marketing pages on another subdomain**, such as `www.acme.com` beside an app on `app.acme.com`. A marketing page often loads many scripts, and none of them then reaches your app's secrets.
+- **Send a Content Security Policy**, which tells the browser and the app which scripts may run.
+
+### Sending a Content Security Policy
+
+The `lairport::content_security_policy` middleware sends the policy for you. The starter kits already use it. In another app, add it to the `web` group in `src/app.rs`:
+
+```rust title="src/app.rs"
+.with_middleware(|middleware, _| {
+    middleware.web(|web| {
+        web.append(lairport::content_security_policy);
+    });
+})
+```
+
+Each response then has this header, with a new nonce, a random value that marks your own scripts:
+
+```text
+Content-Security-Policy: script-src 'self' 'nonce-…'; object-src 'none'; base-uri 'self'; frame-ancestors 'self'
+```
+
+The tags of `vite(...)` and `vite_react_refresh()` carry the nonce already. Give it to each inline script in your views yourself:
+
+```html title="resources/views/app.html"
+<script nonce="{{ csp_nonce() }}">
+```
+
+Attributes such as `onclick="..."` can't have a nonce, so they don't run. An app made with a starter kit before 0.14 has one on the font link in `resources/views/app.html`: `onload="this.media='all'"`. The policy blocks it, so your font never applies. When you add the middleware, remove the `onload` and put this script right after the link, which keeps its `media="print"`:
+
+```html title="resources/views/app.html"
+<script nonce="{{ csp_nonce() }}">
+    (() => {
+        const font = document.currentScript.previousElementSibling;
+        const show = () => { font.media = 'all'; };
+        font.sheet ? show() : font.addEventListener('load', show, { once: true });
+    })();
+</script>
+```
+
+While Vite's dev server runs, the middleware sends nothing. To try the policy, run `npm run build` and open your app without the dev server. Once it's deployed, `lairport doctor --release` checks that your live server sends it.
+
+The policy doesn't replace escaping, so keep user content out of `dangerouslySetInnerHTML` and the `safe` filter. It also doesn't stop a script that does run from sending data to another server.
+
+### Allowing Scripts From Another Host
+
+If you load a script from a CDN or from Stripe, send your own policy with the same nonce. The middleware keeps a `Content-Security-Policy` header that your app has already set:
+
+```rust title="src/http/middleware/allow_stripe.rs"
+use laravel::http::{Next, Request, Response, middleware};
+use laravel::view;
+
+#[middleware]
+pub async fn allow_stripe(request: Request, next: Next) -> Response {
+    let response = next.run(request).await;
+    // There is no nonce while Vite's dev server runs.
+    let Some(nonce) = view::csp_nonce() else {
+        return response;
+    };
+    response.with_header(
+        "content-security-policy",
+        format!(
+            "script-src 'self' 'nonce-{nonce}' https://js.stripe.com; \
+             object-src 'none'; base-uri 'self'; frame-ancestors 'self'"
+        ),
+    )
+}
+```
+
+Then append it after Lairport's own:
+
+```rust title="src/app.rs"
+web.append(lairport::content_security_policy)
+    .append(allow_stripe);
+```
+
+A script you allow this way can use the device as your own scripts can, so allow only companies you trust.
+
+### Limiting Your Own Commands
+
+A script can also call each Rust command you register with `tauri::generate_handler!`. So check every argument, as you check a request. If only your Rust code should call a command, list it under `blocked_commands`:
+
+```toml title="lairport.toml"
+[server]
+url = "https://acme.com"
+blocked_commands = ["reset_cache"]
+```
+
+`lairport sync` names each command that your pages can newly call, so you notice when the list grows.
+
+## Access Control
+
+Your server decides who may do what, as it does for your website. These two checks help your pages, but they are not access control:
+
+- **`lairport::native`** serves a route only to the app. It reads the user agent, which anyone can send from any program.
+- **`native.biometrics.authenticate()`** asks for a face or a fingerprint, and answers in the page. A script can skip the question, and your server can't check the answer.
+
+Put `auth` middleware and your policies on every route that needs them, also on the routes that only the app uses. To keep a login itself behind a face or a fingerprint, use [biometric login](/native-plugins/#biometric-login).
 
 ## Sessions and Cookies
 

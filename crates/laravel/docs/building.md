@@ -272,7 +272,7 @@ Three profiles are built in: `production`, `development`, and `staging`. The `pr
 lairport build android --cloud --profile development
 ```
 
-Since nobody's address is built in, one development build serves your whole team: each person installs the same APK and scans their own `lairport dev`. It's still your app, with its own ID, its Rust commands, and its plugins. For Android, a development build makes an APK only. Because it can open any server, it never goes to a store, so `--release`, `--aab`, and `--submit` refuse it with the error code `build::development_for_stores`. When you give the `development` profile its own `server.url`, in `[profiles.development]` or the dashboard, its builds load that server instead, like any other profile.
+Since nobody's address is built in, one development build serves your whole team: each person installs the same APK and scans their own `lairport dev`. It's still your app, with its own ID, its Rust commands, and its plugins. The server you open on the connect screen gets [native access](/auth-and-security/#native-access-from-remote-pages), so never send such a build to your users. For Android, a development build makes an APK only. Because it can open any server, it never goes to a store, so `--release`, `--aab`, and `--submit` refuse it with the error code `build::development_for_stores`. When you give the `development` profile its own `server.url`, in `[profiles.development]` or the dashboard, its builds load that server instead, like any other profile.
 
 The connect screen offers your own address first. You may set it, and production's address, from the CLI without signing in:
 

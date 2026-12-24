@@ -421,7 +421,7 @@ Split a screen into a second Inertia page only when its layout is fundamentally 
 inertia::render(if request.is_native_app() { "Mobile/Feed" } else { "Feed" }, props)
 ```
 
-Add a native Rust command only when you need an operating-system feature that `@lairport/core` doesn't cover, or code that should run offline. Register the command with `tauri::generate_handler!` in `apps/native/src/lib.rs`. `lairport sync` finds it and lets your pages call it with `native.invoke`. Put any Rust that the server also needs in `crates/shared`, so that both sides agree.
+Add a native Rust command only when you need an operating-system feature that `@lairport/core` doesn't cover, or code that should run offline. Register the command with `tauri::generate_handler!` in `apps/native/src/lib.rs`. `lairport sync` finds it and lets your pages call it with `native.invoke`. Any script on your pages can call it too, so check each argument as you check a request. To keep a command from your pages, list it under [`server.blocked_commands`](/auth-and-security/#limiting-your-own-commands). Put any Rust that the server also needs in `crates/shared`, so that both sides agree.
 
 ## Native Screens
 
