@@ -1,6 +1,6 @@
 // Runs the script that keeps a saved screen's form on the phone, with a fake outbox.
 //
-//   node --test crates/config/tests/page/
+//   node --test crates/config/tests/page/*.test.mjs
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';

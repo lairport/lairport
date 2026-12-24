@@ -2076,12 +2076,12 @@ fn ios_ipad_false_builds_for_iphone_only() {
 fn the_files_plugin_keeps_to_the_apps_own_folders() {
     let files = Config::parse(MINIMAL, "lairport.toml").unwrap().generated_files(&[]);
     let contents = |path: &str| &files.iter().find(|file| file.path == path).unwrap().contents;
-    let commands = ["move_file", "copy_file", "list", "destination", "delete_file"];
-    let allowed = between(contents("build.rs"), ".commands(&[\n", "])");
+    let commands = ["move_file", "copy_file", "list", "delete_file"];
+    let allowed = between(contents("build.rs"), ".commands(&[", "])");
     let allowed: Vec<&str> = allowed.split('"').skip(1).step_by(2).collect();
     assert_eq!(allowed, commands);
     let plugins = contents("src/plugins.rs");
-    let handled = between(plugins, "generate_handler![\n", "]");
+    let handled = between(plugins, "permission for each.\n", "]");
     assert_eq!(handled.split(',').map(str::trim).collect::<Vec<_>>(), commands);
     // On the desktop, the documents folder is the user's own.
     assert_eq!(plugins.matches("document_dir()").count(), 1);
@@ -4751,6 +4751,12 @@ fn the_app_reports_its_lairport_version_to_the_server() {
     );
     assert_eq!(config.user_agent_marker("linux"), format!("Lairport/1.2.0 (linux; none; lairport/{version})"));
 
+    // Lairport Preview has a version of its own, which says nothing about the developer's app.
+    config.server.preview = true;
+    assert!(config.user_agent_marker("android").contains("; actions; preview; lairport/"));
+    assert!(config.user_agent_marker("linux").contains("(linux; none; preview; lairport/"));
+    config.server.preview = false;
+
     // `lairport sync` can name the version recorded in the app instead. It is no key.
     config.made_by = "9.8.7".into();
     assert!(config.user_agent_marker("ios").ends_with("; lairport/9.8.7)"));
@@ -4903,8 +4909,41 @@ fn the_apps_own_plugin_has_each_command_on_both_phones() {
 
     assert!(swift.contains(r#"evaluateJavaScript("window.__lairportScannerCancel?.()")"#));
     // The start of the message is what `@lairport/core` reads as a command the app lacks.
-    assert!(kotlin.contains(r#"invoke.reject("Command message_dialog not found"#));
     assert!(kotlin.contains(r#"invoke.reject("Command haptic not found"#));
+}
+
+/// `native.dialog.confirm` names no button in its call but `Cancel`, which the app then translates. The
+/// dialog plugin's own `OK` and `Cancel` on Android are always English.
+#[test]
+fn the_buttons_of_a_dialog_are_in_the_users_language() {
+    let config = Config::parse(MINIMAL, "lairport.toml").unwrap();
+    let (swift, kotlin) = (config.ios_plugin(), config.android_plugin());
+    let dialog = between(&swift, "public func messageDialog(", "\n    }\n");
+    assert!(dialog.contains("UIAlertAction(title: lairportText(cancelLabel), style: .cancel)"), "{dialog}");
+    assert!(dialog.contains(r#"args.okLabel ?? lairportText("OK")"#), "{dialog}");
+    let dialog = between(&kotlin, "    fun messageDialog(", "\n    }\n");
+    assert!(dialog.contains("setNegativeButton(lairportText(it), null)"), "{dialog}");
+    assert!(dialog.contains(r#"args.okLabel ?: lairportText("OK")"#), "{dialog}");
+    // Back, a tap beside it, and Cancel all close it without OK.
+    assert!(
+        dialog.contains(r#"setOnDismissListener { invoke.resolve(JSObject().apply { put("ok", ok) }) }"#),
+        "{dialog}"
+    );
+}
+
+/// Core takes a visit without options for a tap on a tab, so a page from the menu didn't slide in.
+#[test]
+fn a_menu_link_opens_as_a_new_page_and_a_tab_does_not() {
+    let config = Config::parse(FULL, "lairport.toml").unwrap();
+    let (android, ios) = (config.android_plugin(), config.ios_plugin());
+    let open = between(&android, "    private fun open(", "\n    }\n");
+    assert!(open.contains(r#"visit(webView, target, fromTab, if (fromTab) "undefined" else "{}")"#), "{open}");
+    let open = between(&ios, "    private func open(", "\n    }\n");
+    let visit = r#"visit(target.absoluteString, fromTab: fromTab, options: fromTab ? "undefined" : "{}")"#;
+    assert!(open.contains(visit), "{open}");
+    // The return to a tab's last page stays a step between tabs.
+    assert!(android.contains("if (last != null) visit(webView, last, false) else open(webView, tabs[item.itemId])"));
+    assert!(ios.contains("visit(last.absoluteString, fromTab: false)\n"));
 }
 
 /// UIKit drops an alert over a sheet that is closing, and closes one with the sheet under it. No
@@ -6186,7 +6225,8 @@ fn a_saved_screens_form_waits_on_the_phone_with_the_offline_plugin() {
     let android = with.android_plugin();
     let show = between(&android, "    private fun showScreen(", "\n    }\n");
     // A page that doesn't say who is signed in gives no owner, unlike a guest's.
-    assert!(show.contains("savedUser = if (user === nobody) user else (user as? org.json.JSONObject)"), "{show}");
+    assert!(show.contains("user === nobody -> user"), "{show}");
+    assert!(show.contains(r#"else -> (user as? org.json.JSONObject)?.opt("id")?.takeIf { it !== nobody }"#), "{show}");
     let form = between(&android, "    private fun sendForm(", "\n    }\n");
     assert!(form.contains("if (offlinePage(webView) != null) return queueForm(webView, url, data, files)"), "{form}");
     let queue = between(&android, "    private fun queueForm(", "\n    }\n");
@@ -6196,7 +6236,10 @@ fn a_saved_screens_form_waits_on_the_phone_with_the_offline_plugin() {
 
     let ios = with.ios_plugin();
     let show = between(&ios, "    private func showScreen() {", "\n    }\n");
-    assert!(show.contains("savedUser = user is NSNull ? user : id is NSNull ? nil : id"), "{show}");
+    assert!(
+        show.contains("savedUser = page?[pageOwnerKey] ?? (user is NSNull ? user : id is NSNull ? nil : id)"),
+        "{show}"
+    );
     let form = between(&ios, "        post: { [weak self]", "\n        },\n");
     assert!(form.contains("if self.offlinePage() != nil { return self.queueForm(url, data, files) }"), "{form}");
     let queue = between(&ios, "    private func queueForm(", "\n    }\n");
@@ -6204,6 +6247,34 @@ fn a_saved_screens_form_waits_on_the_phone_with_the_offline_plugin() {
     assert!(queue.contains(refuses), "{queue}");
     assert!(queue.contains(r"window.__lairportQueue(\(quoted)[0], \(data), \(quoted)[1])"), "{queue}");
     assert!(queue.contains("if taken as? Bool != true { self?.showQueued(false) }"), "{queue}");
+}
+
+/// The form went to `auth.user`, whose queue the app didn't show, though the page named another owner.
+#[test]
+fn a_saved_page_belongs_to_the_user_that_the_page_named() {
+    let config = with_screens("com.acme.app");
+    let android = config.android_plugin();
+    let page = between(&android, "    fun page(invoke: Invoke) {", "\n    }\n");
+    // `opt` gives JSON's null for nobody, and Kotlin's when the page named no owner.
+    assert!(page.contains(r#"val owner = invoke.getArgs().opt("owner")"#), "{page}");
+    assert!(page.find("namedOwner = owner").unwrap() < page.find("showScreen(").unwrap(), "{page}");
+    let keep = between(&android, "    private fun keepPage(", "\n    }\n");
+    assert!(keep.contains("val owner = namedOwner\n        pageQueue.execute {"), "{keep}");
+    assert!(keep.contains(r#"page.replaceFirst("{", "{\"$PAGE_OWNER\":${jsonOf(it)},")"#), "{keep}");
+    let show = between(&android, "    private fun showScreen(", "\n    }\n");
+    assert!(show.contains("page.has(PAGE_OWNER) -> page.get(PAGE_OWNER)"), "{show}");
+
+    let ios = config.ios_plugin();
+    let args = between(&ios, "class LairportPageArgs: Decodable {", "\n}\n");
+    assert!(args.contains("values.contains(.owner)") && args.contains("NSNull()"), "{args}");
+    let page = between(&ios, "public func page(_ invoke: Invoke) throws {", "\n    }\n");
+    assert!(page.find("self.namedOwner = args.owner").unwrap() < page.find("self.showScreen()").unwrap(), "{page}");
+    let keep = between(&ios, "    private func keepPage(", "\n    }\n");
+    assert!(keep.contains("if let owner = namedOwner"), "{keep}");
+    assert!(
+        keep.contains(r#"Data("{\"\(pageOwnerKey)\":".utf8) + name + Data(",".utf8) + page.dropFirst()"#),
+        "{keep}"
+    );
 }
 
 /// Every native page's props stayed on the phone, with no limit.
@@ -6217,7 +6288,7 @@ fn only_save_offline_pages_are_kept() {
     assert!(show.contains("if (rule.saveOffline && timesForgotten == this.timesForgotten) keepPage(url, json)"));
     let forget = between(&android, "    private fun forgetPages() {", "\n    }\n");
     assert!(forget.contains("timesForgotten++") && forget.contains("pageQueue.execute"), "{forget}");
-    assert!(android.contains("private fun keepPage(url: String, page: String) = pageQueue.execute {"));
+    assert!(between(&android, "    private fun keepPage(", "\n    }\n").contains("pageQueue.execute {"));
     assert!(android.contains("pageQueue.submit<String?> {"), "{android}");
     // Files without `.json` are an older version's.
     assert!(android.contains(r#"file.extension == "json" &&"#) && android.contains("in 0 until 7 * 24 * 60 * 60_000L"));
@@ -6536,6 +6607,54 @@ fn a_native_screen_clears_the_errors_of_its_form() {
         between(&swift, "    fileprivate func show(", "\n    }\n").contains("errors = sent == cleared ? [:] : sent")
     );
     assert!(between(&swift, "    func post(", "\n    }\n").contains("cleared = [:]"));
+}
+
+/// The message showed over the page, under the dialog of the screen that sent the form.
+#[test]
+fn a_native_screen_can_say_why_its_form_failed() {
+    let config = with_screens("com.acme.app");
+    let (android, ios) = (config.android_plugin(), config.ios_plugin());
+    let (kotlin, swift) = (config.android_navigator(), config.ios_screens());
+    for (shell, fail, offline) in [
+        (&android, "screens?.fail(message)", "if (!saved) screens?.fail(text)"),
+        (&ios, "screens?.fail(message)", "if !saved { screens?.fail(text) }"),
+    ] {
+        let start = if std::ptr::eq(shell, &android) { "    private fun " } else { "    private func " };
+        let failure = between(shell, &format!("{start}showFailure("), "\n    }\n");
+        assert!(failure.find("endVisit()").unwrap() < failure.find(fail).unwrap(), "{failure}");
+        let queued = between(shell, &format!("{start}showQueued("), "\n    }\n");
+        assert!(queued.contains(offline), "{queued}");
+    }
+    assert!(kotlin.contains("var failure by mutableStateOf<String?>(null)\n        internal set"), "{kotlin}");
+    assert!(swift.contains("@Published fileprivate(set) var failure: String?"), "{swift}");
+    // It goes with the next form, a page that shows, and a dialog that closes.
+    for start in ["    fun post(", "    internal fun show(", "    fun clearErrors() {"] {
+        assert!(between(&kotlin, start, "\n    }\n").contains("failure = null"), "{start}");
+    }
+    for start in ["    func post(", "    fileprivate func show(", "    func clearErrors() {"] {
+        assert!(between(&swift, start, "\n    }\n").contains("failure = nil"), "{start}");
+    }
+}
+
+/// A search that waits for the user to stop typing canceled the page of a tab tapped meanwhile.
+#[test]
+fn a_native_screen_knows_that_another_page_is_on_its_way() {
+    let config = with_screens("com.acme.app");
+    let (android, ios) = (config.android_plugin(), config.ios_plugin());
+    let (kotlin, swift) = (config.android_navigator(), config.ios_screens());
+    assert!(kotlin.contains("var visiting by mutableStateOf(false)\n        internal set"), "{kotlin}");
+    assert!(swift.contains("@Published fileprivate(set) var visiting = false"), "{swift}");
+    // A visit with `keepState`, such as the search itself, doesn't leave the screen.
+    let progress = between(&android, "    fun visitProgress(", "\n    }\n");
+    assert!(progress.contains(r#"val counts = args.kind != "page" || !keepsState"#), "{progress}");
+    assert!(progress.contains("screens?.progress(args.kind, running && counts, args.percent)"), "{progress}");
+    let progress = between(&ios, "public func visitProgress(", "\n    }\n");
+    assert!(progress.contains(r#"let counts = args.kind != "page" || !self.keepsState"#), "{progress}");
+    assert!(progress.contains("progress(kind: args.kind, running: running && counts, percent:"), "{progress}");
+    let ends = between(&config.android_screens(), "    override fun endVisit() {", "\n    }\n").to_owned();
+    assert!(ends.contains("visiting = false"), "{ends}");
+    let ends = between(&swift, "    func endVisit() {", "\n    }\n");
+    assert!(ends.contains("navigator?.visiting = false"), "{ends}");
 }
 
 /// A form error for a field that this version of the app doesn't draw left the user stuck.

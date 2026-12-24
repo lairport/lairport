@@ -160,6 +160,22 @@ class NativeNavigator internal constructor(private val actions: ScreenActions) {
     var loadingMore by mutableStateOf(false)
         internal set
 
+    /**
+     * Whether another page is on its way, such as after a tap on a tab. Check it before a visit of
+     * your own that waits, such as a search as the user types, because it would cancel that page. A
+     * visit with `keepState` doesn't count.
+     */
+    var visiting by mutableStateOf(false)
+        internal set
+
+    /**
+     * Why the last visit or form failed, such as a server that didn't answer. The app shows it over
+     * the page, where a dialog covers it, so show it in a dialog with a form. The next form, or a
+     * page that shows, empties it.
+     */
+    var failure by mutableStateOf<String?>(null)
+        internal set
+
     /** The validation errors of the last form sent, by field. */
     var errors by mutableStateOf<Map<String, String>>(emptyMap())
         private set
@@ -171,8 +187,9 @@ class NativeNavigator internal constructor(private val actions: ScreenActions) {
     /** The validation error of one field, such as `navigator.error("email")`. */
     fun error(field: String): String? = errors[field]
 
-    /** Empties [errors], such as when the user closes a dialog with a form. */
+    /** Empties [errors] and [failure], such as when the user closes a dialog with a form. */
     fun clearErrors() {
+        failure = null
         if (errors.isEmpty()) return
         cleared = errors
         errors = emptyMap()
@@ -205,6 +222,7 @@ class NativeNavigator internal constructor(private val actions: ScreenActions) {
         }
         // At once, because a second tap can come before the page answers.
         processing = true
+        failure = null
         cleared = emptyMap()
         val uploads = files.map { (field, file) ->
             val content = Base64.encodeToString(file.bytes, Base64.NO_WRAP)
@@ -243,6 +261,7 @@ class NativeNavigator internal constructor(private val actions: ScreenActions) {
             (message as? JsonPrimitive)?.contentOrNull?.let { field to it }
         }.toMap()
         errors = if (sent == cleared) emptyMap() else sent
+        failure = null
         more = (page["scrollProps"] as? JsonObject).orEmpty()
             .filterValues { ((it as? JsonObject)?.get("nextPage") ?: JsonNull) != JsonNull }.keys
     }
@@ -494,6 +513,7 @@ class LairportScreens(private val activity: Activity) : ScreenHost {
 
     override fun progress(kind: String, running: Boolean, percent: Int?) {
         val navigator = navigator ?: return
+        if (kind == "page") navigator.visiting = running
         if (kind == "more") navigator.loadingMore = running
         if (kind == "form") {
             navigator.processing = running
@@ -501,8 +521,13 @@ class LairportScreens(private val activity: Activity) : ScreenHost {
         }
     }
 
+    override fun fail(message: String) {
+        navigator?.failure = message
+    }
+
     override fun endVisit() {
         navigator?.apply {
+            visiting = false
             processing = false
             progress = null
             loadingMore = false
@@ -577,6 +602,14 @@ final class NativeNavigator: ObservableObject {
     @Published fileprivate(set) var progress: Int?
     /// Whether `loadMore` is loading rows.
     @Published fileprivate(set) var loadingMore = false
+    /// Whether another page is on its way, such as after a tap on a tab. Check it before a visit of
+    /// your own that waits, such as a search as the user types, because it would cancel that page. A
+    /// visit with `keepState` doesn't count.
+    @Published fileprivate(set) var visiting = false
+    /// Why the last visit or form failed, such as a server that didn't answer. The app shows it over
+    /// the page, where a sheet or dialog can cover it, so show it in one with a form. The next form,
+    /// or a page that shows, empties it.
+    @Published fileprivate(set) var failure: String?
     /// The validation errors of the last form sent, by field.
     @Published private(set) var errors: [String: String] = [:]
 
@@ -594,8 +627,9 @@ final class NativeNavigator: ObservableObject {
         errors[field]
     }
 
-    /// Empties `errors`, such as when the user closes a dialog with a form.
+    /// Empties `errors` and `failure`, such as when the user closes a dialog with a form.
     func clearErrors() {
+        failure = nil
         if errors.isEmpty { return }
         cleared = errors
         errors = [:]
@@ -631,6 +665,7 @@ final class NativeNavigator: ObservableObject {
             let sent = try? JSONSerialization.data(withJSONObject: uploads) else { return }
         // At once, because a second tap can come before the page answers.
         processing = true
+        failure = nil
         cleared = [:]
         actions.post(url, String(decoding: form, as: UTF8.self), String(decoding: sent, as: UTF8.self), replace)
     }
@@ -680,6 +715,7 @@ final class NativeNavigator: ObservableObject {
             value as? String ?? (value as? [String])?.first
         }
         errors = sent == cleared ? [:] : sent
+        failure = nil
         let scrolls = page["scrollProps"] as? [String: [String: Any]] ?? [:]
         more = Set(scrolls.filter { !(($0.value["nextPage"] ?? NSNull()) is NSNull) }.keys)
     }
@@ -901,6 +937,7 @@ final class LairportScreens: LairportScreenHost {
 
     func progress(kind: String, running: Bool, percent: Int?) {
         MainActor.assumeIsolated {
+            if kind == "page" { navigator?.visiting = running }
             if kind == "more" { navigator?.loadingMore = running }
             if kind == "form" {
                 navigator?.processing = running
@@ -909,8 +946,13 @@ final class LairportScreens: LairportScreenHost {
         }
     }
 
+    func fail(_ message: String) {
+        MainActor.assumeIsolated { navigator?.failure = message }
+    }
+
     func endVisit() {
         MainActor.assumeIsolated {
+            navigator?.visiting = false
             navigator?.processing = false
             navigator?.progress = nil
             navigator?.loadingMore = false

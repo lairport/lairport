@@ -268,14 +268,7 @@ fn main() {
     let lairport = lairport.commands(COMMANDS).default_permission(for_pages);
     // `native.files.move`, `.copy`, `.list`, and `.delete`, inside the app's own folders.
     let files = tauri_build::InlinedPlugin::new()
-        .commands(&[
-            "move_file",
-            "copy_file",
-            "list",
-            // Where `native.files.download` saves.
-            "destination",
-            "delete_file",
-        ])
+        .commands(&["move_file", "copy_file", "list", "delete_file"])
         .default_permission(tauri_build::DefaultPermissionRule::AllowAllCommands);
     let plugins = tauri_build::Attributes::new().plugin("lairport", lairport);
     let plugins = plugins.plugin("lairport-files", files);
@@ -502,6 +495,26 @@ struct LairportTurn {
 class LairportPageArgs: Decodable {
     let signedOut: Bool?
     let userChanged: Bool?
+    /// Who the page named with `native.offline.as()`: an ID, `NSNull` for nobody, or none when it named
+    /// no one.
+    let owner: Any?
+
+    private enum CodingKeys: String, CodingKey {
+        case signedOut, userChanged, owner
+    }
+
+    required init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        signedOut = try values.decodeIfPresent(Bool.self, forKey: .signedOut)
+        userChanged = try values.decodeIfPresent(Bool.self, forKey: .userChanged)
+        if let name = try values.decodeIfPresent(String.self, forKey: .owner) {
+            owner = name
+        } else if values.contains(.owner) {
+            owner = NSNull()
+        } else {
+            owner = nil
+        }
+    }
 }
 
 class LairportVisitProgressArgs: Decodable {
@@ -563,6 +576,9 @@ protocol LairportScreenHost: AnyObject {
     /// Shows whether a visit of this `kind` runs: `page`, `form`, or `more`. `percent` is how much of a
     /// form's files is sent.
     func progress(kind: String, running: Bool, percent: Int?)
+    /// Tells the screen why its visit or form failed, because the app's own message can be under a
+    /// dialog.
+    func fail(_ message: String)
     /// Ends all that shows a visit or a pull on its way.
     func endVisit()
     /// The view the screens draw in, which moves with the page.
@@ -869,6 +885,10 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     private var webPage: String?
     // The ID of the user the saved page on screen was for, who owns a form sent from it.
     private var savedUser: Any?
+    // Who the page on screen named with `native.offline.as()`, as `LairportPageArgs` gives it.
+    private var namedOwner: Any?
+    // The key of a saved page that keeps `namedOwner`.
+    private let pageOwnerKey = "lairportOwner"
     // The last page and its place in the WebView's history, which tell a screen how the user came to it.
     private var arrived: (index: Int, url: URL)?
     // The page that Back opens with a visit, when the history has another one behind this.
@@ -1712,7 +1732,7 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
             }
             let alert = UIAlertController(title: args.title, message: args.message, preferredStyle: .alert)
             if let cancelLabel = args.cancelLabel {
-                alert.addAction(UIAlertAction(title: cancelLabel, style: .cancel) { _ in answer.give { invoke.resolve(["ok": false]) } })
+                alert.addAction(UIAlertAction(title: lairportText(cancelLabel), style: .cancel) { _ in answer.give { invoke.resolve(["ok": false]) } })
             }
             let ok = UIAlertAction(title: args.okLabel ?? lairportText("OK"), style: .default) { _ in
                 answer.give { invoke.resolve(["ok": true]) }
@@ -1885,7 +1905,10 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
             if let url = self.webview?.url, !self.hasScreen(url) { self.pageDrew() }
         }
         guard screens != nil else { return }
-        DispatchQueue.main.async { self.showScreen() }
+        DispatchQueue.main.async {
+            self.namedOwner = args.owner
+            self.showScreen()
+        }
     }
 
     private func hasScreen(_ url: URL) -> Bool {
@@ -1933,7 +1956,7 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
                 let auth = (page?["props"] as? [String: Any])?["auth"] as? [String: Any]
                 let user = auth?["user"]
                 let id = (user as? [String: Any])?["id"]
-                savedUser = user is NSNull ? user : id is NSNull ? nil : id
+                savedUser = page?[pageOwnerKey] ?? (user is NSNull ? user : id is NSNull ? nil : id)
             } else {
                 hideScreen()
             }
@@ -2042,7 +2065,9 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
         DispatchQueue.main.async {
             // The user can leave the screen before its visit ends.
             let running = args.running && self.screenShown
-            self.screens?.progress(kind: args.kind, running: running, percent: args.percent)
+            // A visit that keeps the screen's state, such as a search, doesn't leave it.
+            let counts = args.kind != "page" || !self.keepsState
+            self.screens?.progress(kind: args.kind, running: running && counts, percent: args.percent)
             if args.kind == "more" { return }
             if !running { self.endLoading() } else if args.percent == nil { self.showLoading() }
         }
@@ -2057,7 +2082,9 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
 
     private func showFailure(_ status: Int) {
         endVisit()
-        showBanner(failure(status), for: 3.5)
+        let message = failure(status)
+        screens?.fail(message)
+        showBanner(message, for: 3.5)
     }
 
     private func failure(_ status: Int) -> String {
@@ -2178,7 +2205,8 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
 
     // A saved screen on the offline page has no server to send its form to. With the `offline` plugin,
     // the page keeps the form on the phone, but not its files, and `formQueued` says if it did.
-    // `@lairport/core` sends it only for its owner, so a page that doesn't share `auth.user` keeps none.
+    // `@lairport/core` sends it only for its owner: the one that `native.offline.as()` named, or else
+    // `auth.user`. A page with neither keeps none.
     private func queueForm(_ url: String, _ data: String, _ files: String) {
         guard files == "[]", let user = savedUser else { return showQueued(false) }
         let quoted = String(data: try! JSONSerialization.data(withJSONObject: [url, user] as [Any]), encoding: .utf8)!
@@ -2198,7 +2226,9 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     private func showQueued(_ saved: Bool) {
         endVisit()
         let offline = lairportText("You're offline. Connect to the internet, then try again.")
-        showBanner(saved ? lairportText("Saved. It will send when you're back online.") : offline, for: 3.5)
+        let text = saved ? lairportText("Saved. It will send when you're back online.") : offline
+        if !saved { screens?.fail(text) }
+        showBanner(text, for: 3.5)
     }
 
     // The page the offline page stands in for, while it shows.
@@ -2264,9 +2294,16 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     // the phone is locked.
     private func keepPage(_ url: URL, _ page: Data) {
         guard let dir = savedPages(), let file = savedPageFile(url) else { return }
+        var page = page
+        // In front of the page's own keys, so the rest stays as the page wrote it.
+        if let owner = namedOwner,
+            let name = try? JSONSerialization.data(withJSONObject: owner, options: .fragmentsAllowed) {
+            page = Data("{\"\(pageOwnerKey)\":".utf8) + name + Data(",".utf8) + page.dropFirst()
+        }
+        let kept = page
         pageQueue.async {
             self.makeFolderWithoutBackup(dir)
-            try? page.write(to: file, options: [.atomic, .completeFileProtection])
+            try? kept.write(to: file, options: [.atomic, .completeFileProtection])
             self.dropOldPages()
         }
     }
@@ -2714,7 +2751,8 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
 
     // A tab or menu link opens its page on the app's own server, whatever page shows, and reloads
     // it when it is already open. When no page of the server has shown yet, that is the server the
-    // offline page waits for.
+    // offline page waits for. `@lairport/core` takes a visit without options for a tap on a tab, which
+    // moves no page in.
     private func open(_ path: String, fromTab: Bool = false) {
         guard let webview = webview, let url = webview.url, let server = appOrigin ?? pickedServer ?? offlinePage(),
             let target = URL(string: path, relativeTo: server)?.absoluteURL else { return }
@@ -2722,7 +2760,7 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
         if (origin(target) == origin(url) && target.path == url.path && url.query == nil) || landedHere {
             webview.reload()
         } else {
-            visit(target.absoluteString, fromTab: fromTab)
+            visit(target.absoluteString, fromTab: fromTab, options: fromTab ? "undefined" : "{}")
         }
     }
 
@@ -2844,6 +2882,14 @@ class ActionSheetArgs {
     var title: String? = null
     var message: String? = null
     var actions: List<SheetAction> = listOf()
+}
+
+@InvokeArg
+class MessageDialogArgs {
+    var title: String? = null
+    var message: String = ""
+    var okLabel: String? = null
+    var cancelLabel: String? = null
 }
 
 @InvokeArg
@@ -3046,6 +3092,9 @@ interface ScreenHost {
     /// Shows whether a visit of this `kind` runs: `page`, `form`, or `more`. `percent` is how much of a
     /// form's files is sent.
     fun progress(kind: String, running: Boolean, percent: Int?)
+    /// Tells the screen why its visit or form failed, because the app's own message can be under a
+    /// dialog.
+    fun fail(message: String)
     /// Ends all that shows a visit or a pull on its way.
     fun endVisit()
 }
@@ -3143,6 +3192,9 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
     private var webPage: String? = null
     // The ID of the user the saved page on screen was for, who owns a form sent from it.
     private var savedUser: Any? = null
+    // Who the page on screen named with `native.offline.as()`: an ID, JSON's null for nobody, or null
+    // when it named no one.
+    private var namedOwner: Any? = null
     // The last page and its place in the WebView's history, which tell a screen how the user came to it.
     private var arrived: Pair<Int, String>? = null
     // The page that Back opens with a visit, when the history has another one behind this.
@@ -4108,6 +4160,7 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
     @Command
     fun page(invoke: Invoke) {
         val args = invoke.parseArgs(PageArgs::class.java)
+        val owner = invoke.getArgs().opt("owner")
         invoke.resolve()
         if (args.userChanged) activity.runOnUiThread { forgetNavigation() }
         activity.runOnUiThread {
@@ -4117,7 +4170,10 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
             if (args.signedOut != guest) rememberGuest(args.signedOut)
         }
         if (screens == null) return
-        activity.runOnUiThread { webView?.let { webView -> webView.url?.let { showScreen(webView, it) } } }
+        activity.runOnUiThread {
+            namedOwner = owner
+            webView?.let { webView -> webView.url?.let { showScreen(webView, it) } }
+        }
     }
 
     // In the order of the kept pages: after the last user's are deleted, and before a new user's.
@@ -4159,10 +4215,14 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
             val saved = to?.takeIf { (appOrigin == null || onServer(it)) && rule.native && rule.saveOffline }?.let { savedPage(it) }
             if (saved != null && screens.show(frame, saved, true, true, night(activity.resources.configuration), screenActions)) {
                 coverPage(webView)
-                val auth = org.json.JSONObject(saved).optJSONObject("props")?.optJSONObject("auth")
-                val user = auth?.opt("user")
+                val page = org.json.JSONObject(saved)
+                val user = page.optJSONObject("props")?.optJSONObject("auth")?.opt("user")
                 val nobody = org.json.JSONObject.NULL
-                savedUser = if (user === nobody) user else (user as? org.json.JSONObject)?.opt("id")?.takeIf { it !== nobody }
+                savedUser = when {
+                    page.has(PAGE_OWNER) -> page.get(PAGE_OWNER)
+                    user === nobody -> user
+                    else -> (user as? org.json.JSONObject)?.opt("id")?.takeIf { it !== nobody }
+                }
             } else {
                 hideScreen()
             }
@@ -4249,7 +4309,9 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
         activity.runOnUiThread {
             // The user can leave the screen before its visit ends.
             val running = args.running && screenShown
-            screens?.progress(args.kind, running, args.percent)
+            // A visit that keeps the screen's state, such as a search, doesn't leave it.
+            val counts = args.kind != "page" || !keepsState
+            screens?.progress(args.kind, running && counts, args.percent)
             if (args.kind == "more") return@runOnUiThread
             if (!running) endLoading() else if (args.percent == null) showLoading()
         }
@@ -4265,7 +4327,9 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
 
     private fun showFailure(status: Int) {
         endVisit()
-        webView?.let { showSnackbar(it, failure(status), Snackbar.LENGTH_LONG) }
+        val message = failure(status)
+        screens?.fail(message)
+        webView?.let { showSnackbar(it, message, Snackbar.LENGTH_LONG) }
     }
 
     private fun failure(status: Int): String = when (status) {
@@ -4368,7 +4432,8 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
 
     // A saved screen on the offline page has no server to send its form to. With the `offline` plugin,
     // the page keeps the form on the phone, but not its files, and `formQueued` says if it did.
-    // `@lairport/core` sends it only for its owner, so a page that doesn't share `auth.user` keeps none.
+    // `@lairport/core` sends it only for its owner: the one that `native.offline.as()` named, or else
+    // `auth.user`. A page with neither keeps none.
     private fun queueForm(webView: WebView, url: String, data: String, files: String) {
         if (files != "[]" || savedUser == null) return showQueued(false)
         val quoted = org.json.JSONArray(listOf(url, savedUser))
@@ -4390,6 +4455,7 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
         endVisit()
         val offline = lairportText("You're offline. Connect to the internet, then try again.")
         val text = if (saved) lairportText("Saved. It will send when you're back online.") else offline
+        if (!saved) screens?.fail(text)
         webView?.let { showSnackbar(it, text, Snackbar.LENGTH_LONG) }
     }
 
@@ -4441,13 +4507,22 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
         (old + kept.sortedByDescending { it.lastModified() }.drop(50)).forEach { it.delete() }
     }
 
-    private fun keepPage(url: String, page: String) = pageQueue.execute {
-        runCatching {
-            savedPages().mkdirs()
-            savedPageFile(url).writeText(page)
-            dropOldPages()
+    private fun keepPage(url: String, page: String) {
+        val owner = namedOwner
+        pageQueue.execute {
+            runCatching {
+                savedPages().mkdirs()
+                // In front of the page's own keys, so the rest stays as the page wrote it.
+                val kept = owner?.let { page.replaceFirst("{", "{\"$PAGE_OWNER\":${jsonOf(it)},") } ?: page
+                savedPageFile(url).writeText(kept)
+                dropOldPages()
+            }
         }
     }
+
+    // An owner as JSON: the text of an ID, or null for nobody.
+    private fun jsonOf(owner: Any): String =
+        if (owner === org.json.JSONObject.NULL) "null" else org.json.JSONObject.quote(owner.toString())
 
     private fun savedPage(url: String): String? = runCatching {
         pageQueue.submit<String?> { savedPageFile(url).takeIf { stillKept(it) }?.readText() }.get()
@@ -4682,13 +4757,14 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
     private fun address(webView: WebView, path: String): String? =
         (appOrigin ?: pickedAddresses.firstOrNull() ?: offlinePage(webView)?.let { origin(it) })?.let { it + filled(path) }
 
+    // `@lairport/core` takes a visit without options for a tap on a tab, which moves no page in.
     private fun open(webView: WebView, tab: Tab) {
         restorePage = null
         val target = address(webView, tab.path) ?: return
         val fromTab = tabs.contains(tab)
         val landedHere = fromTab && webView.url == tabLanding && tabs.indexOf(tab) == currentTab
         if (target == webView.url || landedHere) return webView.reload()
-        visit(webView, target, fromTab)
+        visit(webView, target, fromTab, if (fromTab) "undefined" else "{}")
     }
 
     private fun segments(path: String): List<String> = path.split('/').filter { it.isNotEmpty() }
@@ -4734,6 +4810,9 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
         // The page's items in a bar's menu, and the app's own.
         const val PAGE_GROUP = 1
         const val APP_GROUP = 2
+
+        // The key of a saved page that keeps `namedOwner`.
+        const val PAGE_OWNER = "lairportOwner"
 
         // Closes the top open popover (a sheet or menu), else the top modal <dialog>, the way Escape
         // does, else asks the page's `native.app.onBack` handlers, and says whether any of them
@@ -4940,11 +5019,25 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
         webView.evaluateJavascript("window.__lairportAwake === true") { marked -> if (marked != "true") keepAwake(false) }
     }
 
-    // Only iOS needs these two, so here `@lairport/core` uses the dialog and haptics plugins, as it
-    // does in an app without the commands.
+    // `native.dialog.alert` and `confirm`, whose buttons are always English in the dialog plugin.
+    // Resolves whether the user chose OK. Without a `cancelLabel` it has only OK.
     @Command
-    fun messageDialog(invoke: Invoke) = invoke.reject("Command message_dialog not found on Android. Use `native.dialog`.")
+    fun messageDialog(invoke: Invoke) {
+        val args = invoke.parseArgs(MessageDialogArgs::class.java)
+        activity.runOnUiThread {
+            var ok = false
+            val dialog = androidx.appcompat.app.AlertDialog.Builder(activity)
+                .setTitle(args.title)
+                .setMessage(args.message)
+                .setPositiveButton(args.okLabel ?: lairportText("OK")) { _, _ -> ok = true }
+                .setOnDismissListener { invoke.resolve(JSObject().apply { put("ok", ok) }) }
+            args.cancelLabel?.let { dialog.setNegativeButton(lairportText(it), null) }
+            dialog.show()
+        }
+    }
 
+    // Only iOS needs this one, so here `@lairport/core` uses the haptics plugin, as it does in an app
+    // without the command.
     @Command
     fun haptic(invoke: Invoke) = invoke.reject("Command haptic not found on Android. Use `native.haptics`.")
 
@@ -5535,7 +5628,8 @@ impl Config {
     /// What the app adds to its user agent on `platform`, such as
     /// `Lairport/1.2.0 (android; header; tabs; actions; lairport/0.14.0)`, so the server can tell the
     /// app, its platform, its version, the chrome it draws natively, and the Lairport version that
-    /// made it from a browser. `actions` says that the header draws a page's own buttons. An app
+    /// made it from a browser. `actions` says that the header draws a page's own buttons, and
+    /// `preview` that the version is Lairport Preview's own and not the developer's. An app
     /// that draws neither a header nor tabs says `none`, as apps from before the chrome was reported
     /// say only their platform. The desktop app, on `macos`, `windows`, or `linux`, draws
     /// no header or tab bar.
@@ -5553,6 +5647,9 @@ impl Config {
         }
         if parts.len() == 1 {
             parts.push("none");
+        }
+        if self.server.preview {
+            parts.push("preview");
         }
         let made_by = format!("lairport/{}", self.made_by);
         parts.push(&made_by);
@@ -7378,10 +7475,10 @@ APP_FILES
     pub fn plugin<R: Runtime>() -> tauri::plugin::TauriPlugin<R> {
         tauri::plugin::Builder::new("lairport-files")
             .invoke_handler(tauri::generate_handler![
+                // The same as in `build.rs`, which gives pages a permission for each.
                 move_file,
                 copy_file,
                 list,
-                destination,
                 delete_file
             ])
             .setup(|app, _api| {
@@ -7499,18 +7596,6 @@ APP_FILES
             let overwrite = overwrite.unwrap_or(false);
             let path = places(&app)?.copy_file(&from, &to, overwrite)?;
             remember(&app, &path)?;
-            Ok(shown(&path))
-        })
-        .await
-    }
-
-    /// Where `native.files.download` saves a file named `name`.
-    #[tauri::command]
-    async fn destination<R: Runtime>(app: AppHandle<R>, name: String) -> Answer<String> {
-        on_disk(move || {
-            let mut given = given();
-            let path = places(&app)?.destination(&name, &given)?;
-            given.add(&path);
             Ok(shown(&path))
         })
         .await

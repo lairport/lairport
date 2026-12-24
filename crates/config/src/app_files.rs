@@ -22,6 +22,8 @@ impl Given {
     }
 
     /// Whether a download may still write to `path`. A file that was there and is gone was deleted.
+    // Only downloads ask, and a phone's app without `transfer` has none.
+    #[allow(dead_code)]
     fn has(&self, path: &Path) -> bool {
         let was_there = self.0.get(&file_name(path));
         was_there.is_some_and(|was_there| !was_there || path.exists())
@@ -141,32 +143,6 @@ impl Places {
         true
     }
 
-    /// Where a download named `name` goes: the first of the app's own folders on phones, and a free
-    /// name in Downloads on the desktop, such as `report (1).pdf`, that isn't in `given`.
-    fn destination(&self, name: &str, given: &Given) -> Answer<PathBuf> {
-        check_name(name)?;
-        let Some(downloads) = &self.downloads else {
-            self.inside(Path::new(name))?;
-            return Ok(self.own[0].join(name));
-        };
-        create_folder(downloads)?;
-        let mut path = downloads.join(name);
-        let mut number = 1;
-        while given.has(&path) || self.is_taken(&path) {
-            path = downloads.join(numbered(name, number));
-            number += 1;
-        }
-        Ok(path)
-    }
-
-    /// Whether there is a file at `path`, other than the empty one that a failed download of this app
-    /// left behind.
-    fn is_taken(&self, path: &Path) -> bool {
-        let empty = fs::metadata(path).is_ok_and(|file| file.len() == 0);
-        let left = empty && fs::canonicalize(path).is_ok_and(|real| self.is_saved(&real));
-        !left && fs::symlink_metadata(path).is_ok()
-    }
-
     fn move_file(&self, from: &str, to: &str, overwrite: bool) -> Answer<PathBuf> {
         let from = self.file(from)?;
         let real = self.target(Path::new(to))?;
@@ -243,6 +219,7 @@ impl Places {
     }
 }
 
+#[allow(dead_code)]
 fn check_name(name: &str) -> Answer<()> {
     let colon = cfg!(windows) && name.contains(':');
     if matches!(name, "" | "." | "..") || name.contains(['/', '\\']) || colon {
@@ -253,6 +230,7 @@ fn check_name(name: &str) -> Answer<()> {
 }
 
 /// `report (1).pdf` for `report.pdf`.
+#[allow(dead_code)]
 fn numbered(name: &str, number: u32) -> String {
     let (stem, extension) = match name.rfind('.') {
         Some(dot) if dot > 0 => name.split_at(dot),
@@ -536,7 +514,7 @@ mod tests {
         }
         assert!(
             phone
-                .destination("dangling", &Given::default())
+                .inside(Path::new("dangling"))
                 .unwrap_err()
                 .contains("is a link to a missing file")
         );
@@ -604,48 +582,6 @@ mod tests {
     }
 
     #[test]
-    fn a_download_takes_a_free_name_on_the_desktop() {
-        let device = Device::new();
-        let phone = device.phone();
-        let mut desktop = device.desktop();
-        for name in ["", ".", "..", "/etc/passwd", "../x", "a/b.pdf", "a\\b.pdf"] {
-            assert!(
-                phone.destination(name, &Given::default()).unwrap_err().contains("isn't a file name"),
-                "{name}"
-            );
-            assert!(
-                desktop.destination(name, &Given::default()).unwrap_err().contains("isn't a file name"),
-                "{name}"
-            );
-        }
-        device.write("documents/report.pdf", "old");
-        assert_eq!(
-            phone.destination("report.pdf", &Given::default()).unwrap(),
-            device.0.join("documents/report.pdf")
-        );
-
-        let free =
-            |places: &Places, name: &str| shown(Path::new(places.destination(name, &Given::default()).unwrap().file_name().unwrap()));
-        assert_eq!(free(&desktop, "report.pdf"), "report.pdf");
-        device.write("Downloads/report.pdf", "a");
-        assert_eq!(free(&desktop, "report.pdf"), "report (1).pdf");
-        let empty = PathBuf::from(device.write("Downloads/report (1).pdf", ""));
-        assert_eq!(
-            free(&desktop, "report.pdf"),
-            "report (2).pdf",
-            "the user's own empty file"
-        );
-        assert!(desktop.remember(&empty));
-        assert_eq!(
-            free(&desktop, "report.pdf"),
-            "report (1).pdf",
-            "a failed download's file"
-        );
-        device.write("Downloads/.env", "a");
-        assert_eq!(free(&desktop, ".env"), ".env (1)");
-    }
-
-    #[test]
     fn a_download_of_the_window_is_always_a_new_file() {
         let device = Device::new();
         let mut desktop = device.desktop();
@@ -653,7 +589,10 @@ mod tests {
         let mut given = Given::default();
         assert_eq!(desktop.new_download("report.pdf", &given).unwrap(), at("report.pdf"));
         assert_eq!(desktop.new_download("a\\b.pdf", &given).unwrap(), at("a_b.pdf"));
-        assert!(desktop.new_download("..", &given).is_err());
+        for name in ["", ".", "..", "/etc/passwd", "../x", "a/b.pdf"] {
+            let error = desktop.new_download(name, &given).unwrap_err();
+            assert!(error.contains("isn't a file name"), "{error}");
+        }
 
         // Two downloads at once, of which neither has a file yet.
         given.add(&at("report.pdf"));
@@ -662,40 +601,21 @@ mod tests {
         given.0.remove("report.pdf");
         assert_eq!(desktop.new_download("report.pdf", &given).unwrap(), at("report.pdf"));
 
-        // The WebView can't write over the empty file that a failed download left either.
+        // The user's file, and the empty one that a failed download left: the WebView can't write over
+        // either.
+        device.write("Downloads/.env", "a");
+        assert_eq!(desktop.new_download(".env", &given).unwrap(), at(".env (1)"));
         let empty = PathBuf::from(device.write("Downloads/report.pdf", ""));
         assert!(desktop.remember(&empty));
-        assert_eq!(desktop.destination("report.pdf", &Given::default()).unwrap(), empty);
         assert_eq!(
             desktop.new_download("report.pdf", &Given::default()).unwrap(),
             at("report (1).pdf")
         );
-    }
 
-    #[test]
-    fn downloads_at_the_same_time_get_different_files() {
-        let device = Device::new();
-        let mut desktop = device.desktop();
-        let mut given = Given::default();
-        let next = |desktop: &Places, given: &mut Given| {
-            let path = desktop.destination("export.csv", given).unwrap();
-            given.add(&path);
-            path
-        };
-        let first = next(&desktop, &mut given);
-        let second = next(&desktop, &mut given);
-        assert_eq!(second, device.0.join("Downloads/export (1).csv"), "neither has a file yet");
-
-        // The guard makes the file empty and records it, and the server hasn't answered.
-        assert!(desktop.download(&shown(&first)).unwrap().is_some());
-        assert!(desktop.remember(&first));
-        given.add(&first);
-        assert_eq!(next(&desktop, &mut given), device.0.join("Downloads/export (2).csv"));
-
-        // The next run of the app gives an empty file again, and this one a deleted file's name.
-        assert_eq!(desktop.destination("export.csv", &Given::default()).unwrap(), first);
-        fs::remove_file(&first).unwrap();
-        assert_eq!(next(&desktop, &mut given), first);
+        // A name that this run gave is free again once its file is deleted.
+        given.add(&empty);
+        fs::remove_file(&empty).unwrap();
+        assert_eq!(desktop.new_download("report.pdf", &given).unwrap(), at("report.pdf"));
     }
 
     #[test]

@@ -1,6 +1,6 @@
 // Runs the offline page's own scripts with a fake clock and a fake server.
 //
-//   node --test crates/config/tests/page/
+//   node --test crates/config/tests/page/*.test.mjs
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';

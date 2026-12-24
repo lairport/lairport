@@ -1,6 +1,6 @@
 // The keys that go back, forward, and reload in the Linux app.
 //
-//   node --test crates/config/tests/page/
+//   node --test crates/config/tests/page/*.test.mjs
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';

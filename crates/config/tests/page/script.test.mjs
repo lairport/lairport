@@ -1,7 +1,7 @@
 // Runs the shell's page script against the real Inertia router, with a fake server. Needs the
 // packages of `packages/mobile`.
 //
-//   npm ci --prefix packages/mobile && node --test crates/config/tests/page/
+//   npm ci --prefix packages/mobile && node --test crates/config/tests/page/*.test.mjs
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, mock, test } from 'node:test';
