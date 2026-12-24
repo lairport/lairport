@@ -34,7 +34,9 @@
 - Pages that queue call `native.offline.sync()` when they mount. They subscribe with `native.offline.onSync(...)`, whose return value unsubscribes, and reload their props with `router.reload()` once it synced.
 - Never call `router.reload()` or `router.visit()` after a `queued` result, only after `status: 'sent'` with `response.ok`. An Inertia request with no connection replaces the page with the offline page, which hides the queued message and its confirmation.
 - For the same reason, a page that polls with `setInterval(() => router.reload(...))` skips the reload while `native.network.online()` is `false`.
-- On the server, add `lairport::idempotent` to the web middleware, so a resent form runs once.
+- On the server, add `lairport::idempotent` to the web middleware, so a resent form runs once. A handler that can take longer than 15 seconds needs it, or a queued job, because the phone stops waiting then and sends the form again.
+- A `failed` request whose `response.status` is 0 may have run on the server. Let the user decide before you call `native.offline.retry(id)`, which can save it twice.
+- An app that logs in or out with its own `fetch` calls `native.offline.as(null)` before it, and after it `native.offline.as(user.id)`, or `as(null)` again when nobody is signed in. In between, requests wait on the phone with the reason `waiting`. An Inertia login needs none of this.
 
 ## Privacy screen (Alpha)
 

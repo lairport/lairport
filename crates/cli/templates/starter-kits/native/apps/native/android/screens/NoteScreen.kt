@@ -39,7 +39,16 @@ fun NoteScreen(props: NoteProps, navigator: NativeNavigator) {
 
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             AppButton("Edit", onClick = { navigator.visit("/notes/${props.note.id}/edit") }, variant = Variant.Outline)
-            AppButton("Delete", onClick = { deleting = true }, enabled = !navigator.processing, variant = Variant.Destructive)
+            AppButton(
+                "Delete",
+                onClick = {
+                    // The dialog shows why its form failed, and not a form before it.
+                    navigator.clearErrors()
+                    deleting = true
+                },
+                enabled = !navigator.processing,
+                variant = Variant.Destructive,
+            )
         }
     }
 
@@ -57,14 +66,16 @@ private fun DeleteNoteDialog(note: Note, navigator: NativeNavigator, onDismiss: 
         shape = MaterialTheme.shapes.large,
         title = { Text("Delete this note?", style = TextStyle(fontSize = 18.sp, fontWeight = FontWeight.SemiBold)) },
         text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 SmallText("You cannot get it back.")
                 FormErrors(navigator, shown = emptyList())
+                FormFailure(navigator)
             }
         },
         confirmButton = {
             SubmitButton(navigator, "Delete note", variant = Variant.Destructive) {
-                navigator.post("/notes/${note.id}", mapOf("_method" to "delete"))
+                // The list takes this page's place, so Back does not open a deleted note.
+                navigator.post("/notes/${note.id}", mapOf("_method" to "delete"), replace = true)
             }
         },
         dismissButton = { AppButton("Cancel", onDismiss, enabled = !navigator.processing, variant = Variant.Secondary) },

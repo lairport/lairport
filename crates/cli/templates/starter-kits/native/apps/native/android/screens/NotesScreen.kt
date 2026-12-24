@@ -117,9 +117,10 @@ private fun SearchField(search: String, opening: Boolean, onType: () -> Unit, na
         navigator.visit(if (text.isEmpty()) "/notes" else "/notes?search=${Uri.encode(text)}", replace = true, keepState = true)
     }
 
-    LaunchedEffect(text, opening) {
+    // `visiting` covers the pages opened outside this screen, such as with a tap on a tab.
+    LaunchedEffect(text, opening, navigator.visiting) {
         delay(300)
-        if (!opening && text != searched) find()
+        if (!opening && !navigator.visiting && text != searched) find()
     }
 
     OutlinedTextField(

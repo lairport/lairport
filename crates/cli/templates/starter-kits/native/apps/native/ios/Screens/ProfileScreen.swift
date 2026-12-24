@@ -71,7 +71,7 @@ private struct DeleteAccountSheet: View {
     @ObservedObject var navigator: NativeNavigator
 
     @State private var password = ""
-    // The navigator keeps the last form's errors, which can be from before this sheet opened.
+    // The navigator keeps the last form's errors and failure, which can be from before this sheet opened.
     @State private var sent = false
     @FocusState private var focus: String?
     @Environment(\.dismiss) private var dismiss
@@ -81,7 +81,10 @@ private struct DeleteAccountSheet: View {
             Section {
                 FormField(navigator, "password", "Password", $password, .password, $focus, showError: sent) { send() }
                 SubmitButton(navigator, "Delete account", enabled: !password.isEmpty, role: .destructive) { send() }
-                if sent { FormErrors(navigator, shown: ["name", "email", "password"]) }
+                if sent {
+                    FormErrors(navigator, shown: ["name", "email", "password"])
+                    FormFailure(navigator)
+                }
             } header: {
                 Heading(
                     "Delete your account?",

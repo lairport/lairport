@@ -18,8 +18,12 @@ struct NoteScreen: View {
 
             Section {
                 Button("Edit") { navigator.visit("/notes/\(props.note.id)/edit") }
-                Button("Delete", role: .destructive) { deleting = true }
-                    .disabled(navigator.processing)
+                Button("Delete", role: .destructive) {
+                    // The sheet shows why its form failed, and not a form before it.
+                    navigator.clearErrors()
+                    deleting = true
+                }
+                .disabled(navigator.processing)
             }
         }
         .sheet(isPresented: $deleting) { DeleteNoteSheet(note: props.note, navigator: navigator) }
@@ -36,9 +40,11 @@ private struct DeleteNoteSheet: View {
         Form {
             Section {
                 SubmitButton(navigator, "Delete note", role: .destructive) {
-                    navigator.post("/notes/\(note.id)", ["_method": "delete"])
+                    // The list takes this page's place, so Back does not open a deleted note.
+                    navigator.post("/notes/\(note.id)", ["_method": "delete"], replace: true)
                 }
                 FormErrors(navigator, shown: [])
+                FormFailure(navigator)
             } header: {
                 Heading("Delete this note?", "You cannot get it back.")
             }

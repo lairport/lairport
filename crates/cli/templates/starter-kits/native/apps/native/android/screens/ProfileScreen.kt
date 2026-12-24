@@ -73,7 +73,7 @@ fun ProfileScreen(props: AccountProps, navigator: NativeNavigator) {
 @Composable
 private fun DeleteAccountDialog(navigator: NativeNavigator, onDismiss: () -> Unit) {
     var password by remember { mutableStateOf("") }
-    // The navigator keeps the last form's errors, which can be from before this dialog opened.
+    // The navigator keeps the last form's errors and failure, which can be from before this dialog opened.
     var sent by remember { mutableStateOf(false) }
 
     fun send() {
@@ -103,7 +103,10 @@ private fun DeleteAccountDialog(navigator: NativeNavigator, onDismiss: () -> Uni
                         "Please enter your password to confirm you would like to permanently delete your account.",
                 )
                 PasswordField(navigator, "password", "Password", password, { password = it }, showError = sent, onDone = ::send)
-                if (sent) FormErrors(navigator, shown = listOf("name", "email", "password"))
+                if (sent) {
+                    FormErrors(navigator, shown = listOf("name", "email", "password"))
+                    FormFailure(navigator)
+                }
             }
         },
         confirmButton = {

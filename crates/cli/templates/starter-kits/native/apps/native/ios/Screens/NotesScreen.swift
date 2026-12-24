@@ -51,8 +51,10 @@ struct NotesScreen: View {
             try? await Task.sleep(nanoseconds: 300_000_000)
             // This screen stays under the next page, for Back. Opening a page ends the typing, and
             // the search must not take that page's place.
-            if !Task.isCancelled && typing && text != searched { find() }
+            if !Task.isCancelled && typing && !navigator.visiting && text != searched { find() }
         }
+        // A page opened outside this screen, such as with a tap on a tab, ends the typing too.
+        .onChange(of: navigator.visiting) { if $0 { typing = false } }
     }
 
     private var searchField: some View {

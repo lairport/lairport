@@ -223,6 +223,15 @@ fun SubmitButton(
     AppButton(label, onClick, modifier.testTag("submit"), enabled && !navigator.processing, variant, busy = navigator.processing)
 }
 
+/**
+ * Why the last form failed, such as without a connection. The app says so over the page, where a
+ * dialog covers it, so a dialog with a form shows it itself.
+ */
+@Composable
+fun FormFailure(navigator: NativeNavigator) {
+    navigator.failure?.let { Text(it, style = TextStyle(fontSize = 14.sp), color = MaterialTheme.colorScheme.error) }
+}
+
 /** The message a handler flashed with `.with("status", ...)`, when there is one. */
 @Composable
 fun StatusMessage(status: String?) {

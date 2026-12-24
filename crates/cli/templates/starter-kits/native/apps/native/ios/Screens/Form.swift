@@ -143,6 +143,22 @@ struct SubmitButton: View {
     }
 }
 
+/// Why the last form failed, such as without a connection. The app says so over the page, where a
+/// sheet can cover it, so a sheet with a form shows it itself.
+struct FormFailure: View {
+    @ObservedObject private var navigator: NativeNavigator
+
+    init(_ navigator: NativeNavigator) {
+        self.navigator = navigator
+    }
+
+    var body: some View {
+        if let failure = navigator.failure {
+            Text(failure).font(.footnote).foregroundColor(.red)
+        }
+    }
+}
+
 /// The message a handler flashed with `.with("status", ...)`, when there is one. It can say that
 /// something failed too, so it has no icon. Put it first in the section under the heading.
 struct StatusMessage: View {

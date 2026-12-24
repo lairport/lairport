@@ -37,7 +37,8 @@ struct NoteFormScreen: View {
         if let note = props.note {
             navigator.post("/notes/\(note.id)", ["_method": "put", "title": title, "body": text])
         } else {
-            navigator.post("/notes", ["title": title, "body": text])
+            // The new note takes the form's place, so Back does not open an empty form.
+            navigator.post("/notes", ["title": title, "body": text], replace: true)
         }
     }
 }

@@ -32,7 +32,12 @@ fun NoteFormScreen(props: NoteFormProps, navigator: NativeNavigator) {
 
         SubmitButton(navigator, "Save", enabled = title.isNotBlank() && body.isNotBlank()) {
             val form = mapOf("title" to title, "body" to body)
-            if (note == null) navigator.post("/notes", form) else navigator.post("/notes/${note.id}", form + ("_method" to "put"))
+            if (note == null) {
+                // The new note takes the form's place, so Back does not open an empty form.
+                navigator.post("/notes", form, replace = true)
+            } else {
+                navigator.post("/notes/${note.id}", form + ("_method" to "put"))
+            }
         }
         FormErrors(navigator, shown = listOf("title", "body"))
     }
