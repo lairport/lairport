@@ -8,7 +8,7 @@ The `lairport init` command never moves your Laravel Rust files. Instead, it add
 my-app/
 ├── Cargo.toml          # your app, plus the [workspace] init adds
 ├── lairport.toml         # your mobile configuration
-├── src/                # your Laravel Rust server, unchanged
+├── src/                # your Laravel Rust server
 ├── resources/js/       # your Inertia frontend, unchanged
 ├── vite.config.ts      # yours, with two small edits by sync
 ├── resources/native/icon.png
@@ -41,7 +41,7 @@ Commit all of it, except `gen` and the icon sizes, which `.gitignore` leaves out
 
 ## Your Server
 
-Your server stays at the root of your project, exactly where `laravel new` created it. The `init` command adds a `[workspace]` table to your `Cargo.toml` file with `apps/native` and `crates/shared` as members, and leaves `shared` undeclared until a crate uses it. Your comments and formatting are preserved, and `cargo run` and `laravel dev` work just as they did before.
+Your server stays at the root of your project, exactly where `laravel new` created it. The `init` command adds a `[workspace]` table to your `Cargo.toml` file with `apps/native` and `crates/shared` as members, and leaves `shared` undeclared until a crate uses it. It also makes three small edits in `src`: `src/app.rs` registers the service provider and trusts this computer's proxies while you develop, and `src/http/middleware/handle_inertia_requests.rs` shares the `native` prop. [Adding Lairport to an Existing App](/one-repository/#adding-lairport-to-an-existing-app) shows them. Your comments and formatting are preserved, and `cargo run` and `laravel dev` work just as they did before.
 
 Your app talks to your server using ordinary Inertia requests, so there's no separate mobile API to write.
 

@@ -32,7 +32,7 @@ Most of `apps/native` is generated. You edit `src/lib.rs` to add your own Tauri 
 
 ## Building Only the Server
 
-The root `Cargo.toml` is both a package and a workspace, and it does not set `default-members`. Cargo therefore builds only the root package when you run a command from the root, so `cargo build` and `cargo test` compile your Laravel Rust server and nothing else. Your backend developers need neither Xcode nor the Android SDK to work on features, and they never build the native shell by accident.
+The root `Cargo.toml` is both a package and a workspace, and it does not set `default-members`. Cargo therefore builds only the root package when you run a command from the root, so `cargo build` and `cargo test` compile your Laravel Rust server and nothing else. Your backend developers need neither Xcode nor the Android SDK to work on features.
 
 To build or test the native shell, name it explicitly:
 
@@ -47,6 +47,20 @@ With a [paid plugin](/native-plugins/#keep-the-servers-build-independent) on, `l
 ```sh
 cd apps/native && cargo test
 ```
+
+### In Your Editor
+
+An editor is different. By default, rust-analyzer checks every crate in the workspace each time you save, the native shell too. So does any Cargo command with `--workspace`. On Linux, both need the [desktop libraries](/desktop-apps/#checking-your-computer).
+
+If you don't work on `apps/native`, tell rust-analyzer to check only the crate you're editing. In VS Code, add this to your settings:
+
+```json title=".vscode/settings.json"
+{
+    "rust-analyzer.check.workspace": false
+}
+```
+
+Other editors take the same setting, `check.workspace`, in their rust-analyzer options. When it opens your project, rust-analyzer still reads the whole workspace and runs its build scripts, so the first start takes a while. Leave the setting on if you edit `apps/native`, or a change in `crates/shared` could break the app without your editor saying so. That is why `init` doesn't set it for you. A new Laravel Rust app keeps `.vscode` out of Git, so each person on your team chooses for themselves.
 
 ## Updating Dependencies
 
@@ -82,11 +96,30 @@ Dependabot changes versions only, not the files that Lairport generates. When a 
 
 With a paid plugin, `apps/native` has a `Cargo.lock` of its own, which this example leaves alone. Run `cargo update` in that folder when you want newer versions there.
 
+## Resolving Merge Conflicts
+
+When two branches both change `lairport.toml`, Git may also report conflicts in the files that Lairport generates from it. Don't resolve those line by line:
+
+1. Resolve `lairport.toml` by hand, along with any file of your own, such as `apps/native/src/lib.rs` or `apps/native/Cargo.toml`.
+2. Take either side of each generated file, such as with `git checkout --ours`. It doesn't matter which side, because the next step writes the file again.
+3. Run `lairport sync`, and commit the result.
+
+For example, after two branches each added a permission:
+
+```sh
+git checkout --ours apps/native/Info.plist apps/native/Info.ios.plist apps/native/Entitlements.plist
+lairport sync
+git add lairport.toml apps/native
+git commit
+```
+
+[What Sync Rewrites](/upgrading/#what-sync-rewrites) lists the generated files. For a conflict in `Cargo.lock`, take either side too, then run `cargo check`, which adds what is missing.
+
 ## Adding Lairport to an Existing App
 
-Adding Lairport to an app that already works in the browser changes four existing files and `lairport.toml`. Each change is short, and none of them moves code.
+Adding Lairport to an app that already works in the browser takes a few short changes, and none of them moves code. The `init` command makes the ones in your server for you. When a file of yours looks different from a new app's, `init` leaves it alone and prints the line to add, so check that these are in place.
 
-First, register the service provider in `src/app.rs`. The provider serves the files that connect your app to the phone, such as the links for universal links, and it adds the `lairport:*` Artisan commands:
+In `src/app.rs`, `init` registers the service provider. The provider serves the files that connect your app to the phone, such as the links for universal links, and it adds the `lairport:*` Artisan commands:
 
 ```rust
 .with_providers(|providers| {
@@ -94,7 +127,19 @@ First, register the service provider in `src/app.rs`. The provider serves the fi
 })
 ```
 
-Second, share the device's details with every page. Add a `native` prop in `src/http/middleware/handle_inertia_requests.rs`, next to your existing props. The prop reads the app's user agent, so a page can tell whether it runs in the app, and on which platform, without a flash of the wrong layout:
+In the same file, it trusts proxies on your own computer while your app runs locally, so that forms work through `lairport dev --tunnel`:
+
+```rust
+.with_middleware(|middleware, config| {
+    // `lairport dev --tunnel` forwards https from this machine.
+    if config.app.env.is_local() {
+        middleware.trust_proxies(["127.0.0.1", "::1"]);
+    }
+    // ...your existing middleware
+})
+```
+
+In `src/http/middleware/handle_inertia_requests.rs`, it shares the device's details with every page, as a `native` prop next to your existing props. The prop reads the app's user agent, so a page can tell whether it runs in the app, and on which platform, without a flash of the wrong layout:
 
 ```rust
 Ok(props! {
@@ -103,7 +148,9 @@ Ok(props! {
 })
 ```
 
-Third, mark the phone in your root view. In `resources/views/app.html`, add `data-app` to the `<html>` element when the `native` prop says the page runs on a phone. Because the server writes the attribute, a page rendered with SSR has it from the first paint too:
+Three steps are left for you.
+
+First, mark the phone in your root view. In `resources/views/app.html`, add `data-app` to the `<html>` element when the `native` prop says the page runs on a phone. Because the server writes the attribute, a page rendered with SSR has it from the first paint too:
 
 ```html
 <html{% if page.props.native and page.props.native.platform in ["ios", "android"] %} data-app{% endif %} lang="en">
@@ -117,7 +164,7 @@ Then add a variant to `resources/css/app.css` that styles that attribute:
 
 With this variant in place, a class such as `app:h-11` gives a control a 44-point touch target on a phone and leaves it alone on the web.
 
-Fourth, let one layout choose the navigation. In your main layout, such as `resources/js/layouts/app/app-sidebar-layout.tsx`, test the platform in the `native` prop. On a phone, the layout leaves out the sidebar. When `useNativeChrome()` says that the native shell draws a header on this page, the layout leaves out its own header too:
+Second, let one layout choose the navigation. In your main layout, such as `resources/js/layouts/app/app-sidebar-layout.tsx`, test the platform in the `native` prop. On a phone, the layout leaves out the sidebar. When `useNativeChrome()` says that the native shell draws a header on this page, the layout leaves out its own header too:
 
 ```tsx
 const platform = usePage().props.native?.platform;
@@ -135,9 +182,9 @@ if (platform === 'ios' || platform === 'android') {
 // The web and desktop layout, unchanged.
 ```
 
-Last, describe the native shell in `lairport.toml`. Add a `[plugins]` section for the device features you use, and `[[tabs]]` if the app has a tab bar. The [configuration](/configuration/) reference lists every key.
+Third, describe the native shell in `lairport.toml`. Add a `[plugins]` section for the device features you use, and `[[tabs]]` if the app has a tab bar. The [configuration](/configuration/) reference lists every key.
 
-The hybrid starter kit already has all four changes, so you can read them working together. See [Starting from a Starter Kit](/installation/#starting-from-a-starter-kit).
+The hybrid starter kit already has all of these changes, so you can read them working together. See [Starting from a Starter Kit](/installation/#starting-from-a-starter-kit).
 
 ## Desktop Apps Use the Sidebar
 
@@ -196,6 +243,94 @@ Finally, run `lairport dev` in your project, where the new pages are, and scan i
 ```sh
 git worktree remove --force ../my-app-old
 ```
+
+## Deploying Your Server
+
+You deploy your server as you would without an app: a release build of the root package, with your frontend's assets beside it. The app needs one more file there, `lairport.toml`.
+
+Put `lairport.toml` in your application's base path, which is the folder that holds `public` and `resources`. Your server reads it from there when it starts. Without it your website works, but your server doesn't serve the app's links and rules, and in production the log has a warning that names the folder.
+
+The build needs more than the running server. When Cargo builds the root package, it also reads the `Cargo.toml` of every other crate in the workspace, though it doesn't compile them. Keep `apps/native` and `crates/shared` in the folder you build from, or Cargo stops with `failed to load manifest for workspace member`.
+
+### Building a Docker Image
+
+This `Dockerfile` builds the assets and the server in stages of their own, and copies only what your server reads into the last one. Change `my-app` to the package name in your `Cargo.toml`:
+
+```dockerfile title="Dockerfile"
+FROM node:24-slim AS assets
+WORKDIR /app
+COPY . .
+RUN npm ci && npm run build
+
+FROM rust:1-slim-trixie AS server
+WORKDIR /app
+COPY . .
+RUN cargo build --release --locked
+
+FROM debian:trixie-slim
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+WORKDIR /app
+COPY --from=server /app/target/release/my-app ./
+COPY --from=assets /app/public ./public
+COPY resources/views ./resources/views
+COPY lairport.toml ./
+RUN mkdir storage && chown www-data storage
+USER www-data
+ENV APP_ENV=production APP_DEBUG=false SERVER_HOST=0.0.0.0
+EXPOSE 8000
+CMD ["./my-app"]
+```
+
+If your app has a `lang` folder, or uses server-side rendering, copy `lang` or `bootstrap/ssr` into the last stage too.
+
+A `.dockerignore` file keeps your secrets and your own build output out of the image. Don't list `apps/native` or `crates/shared` in it:
+
+```text title=".dockerignore"
+.git
+.env*
+node_modules
+target
+public/build
+public/hot
+apps/native/gen
+```
+
+Since `.env` stays out, `npm run build` doesn't see its `VITE_` variables. If your pages use any, set them in the `assets` stage with `ENV`.
+
+The `--locked` option builds the exact versions in your `Cargo.lock`. The `init` command adds crates to `Cargo.toml` but doesn't run Cargo, so run `cargo check` once afterwards and commit the `Cargo.lock` it updates. Then build the image:
+
+```sh
+docker build -t my-app .
+```
+
+Your server's settings come from environment variables when the container starts. Set at least `APP_KEY`, `APP_URL`, and `DATABASE_URL`, such as in a file that you keep out of Git. Migrate the database first, then start the server:
+
+```sh
+docker run --rm --env-file .env.production my-app ./my-app migrate --force
+docker run -d --env-file .env.production -p 8000:8000 my-app
+```
+
+In production, your server answers only for the host in `APP_URL`, and sends a `400` for any other, such as `localhost`.
+
+Phones need HTTPS, which usually ends at a load balancer or proxy in front of the container. Trust that proxy with `middleware.trust_proxies` in `src/app.rs`, or your server redirects to `http://` addresses and forms fail in the app. The lines that `init` adds there count only while your app runs locally.
+
+### With a Paid Plugin
+
+A [paid plugin](/native-plugins/#premium-plugins) changes nothing here in most apps. `lairport sync` gives `apps/native` a workspace of its own, so the server's build doesn't read the plugin's registry and needs no token. An app that stays in one workspace does need one. Pass it to Docker as a build secret, as [On a Server With One Workspace](/native-plugins/#on-a-server-with-one-workspace) shows.
+
+### Checking a Deploy
+
+After a deploy, fetch the three files that the app and the phones' operating systems read from your server:
+
+```sh
+curl -i https://acme.com/.well-known/lairport/path-configuration.json
+curl -i https://acme.com/.well-known/assetlinks.json
+curl -i https://acme.com/.well-known/apple-app-site-association
+```
+
+Each one answers with a `200` and JSON, without a redirect. If the first is a `404`, your server didn't find `lairport.toml` or couldn't use it, and its log says why. The other two are for [links that open your app](/laravel-server/#serving-the-apps-files), so they answer with a `404` until you set `deep_links.hosts`, along with `deep_links.android_fingerprints` for Android and `ios.team_id` for iOS.
 
 ## What Works Without Changes
 

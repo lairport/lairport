@@ -29,11 +29,15 @@ cd my-app
 lairport init
 ```
 
-The `init` command works out your app's name, its bundle ID, and the production URL it should load from your `.env` and `Cargo.toml` files, then shows all three together so you can accept them with a single <kbd>Enter</kbd> or change any of them. When your `APP_URL` is `localhost`, which phones can't reach, `init` first asks for the production URL the app should load. Of course, you may press <kbd>Enter</kbd> to keep the local address until your app is deployed. The bundle ID is your `APP_URL` domain reversed, plus your package name, so `https://acme.com` and a package called `my-app` suggest `com.acme.myapp`. When `APP_URL` is a local address, such as `localhost`, a `.test` domain, or an IP address, or a shared hosting address, such as a `laravel.cloud` subdomain, it suggests `com.example.myapp` instead. Each part keeps only letters and digits. It then creates `lairport.toml`, the Tauri shell in `apps/native`, and the `crates/shared` crate, and adds them to your Cargo workspace. Finally, it adds the `@lairport/core` JavaScript adapter and the Tauri CLI to your `package.json` file and installs them, using npm, pnpm, Yarn, or Bun, whichever your lockfile shows you use:
+The `init` command works out your app's name, its bundle ID, and the production URL it should load from your `.env` and `Cargo.toml` files, then shows all three together so you can accept them with a single <kbd>Enter</kbd> or change any of them. When your `APP_URL` is `localhost`, which phones can't reach, `init` first asks for the production URL the app should load. Of course, you may press <kbd>Enter</kbd> to keep the local address until your app is deployed. The bundle ID is your `APP_URL` domain reversed, plus your package name, so `https://acme.com` and a package called `my-app` suggest `com.acme.myapp`. When `APP_URL` is a local address, such as `localhost`, a `.test` domain, or an IP address, or a shared hosting address, such as a `laravel.cloud` subdomain, it suggests `com.example.myapp` instead. Each part keeps only letters and digits. It then creates `lairport.toml`, the Tauri shell in `apps/native`, and the `crates/shared` crate, and adds them to your Cargo workspace. In your server, it edits two files: `src/app.rs`, to register the service provider and trust this computer's proxies while you develop, and `src/http/middleware/handle_inertia_requests.rs`, to share the `native` prop with your pages. Finally, it adds the `@lairport/core` JavaScript adapter and the Tauri CLI to your `package.json` file and installs them, using npm, pnpm, Yarn, or Bun, whichever your lockfile shows you use:
 
 ```text
 ◆ Created lairport.toml, apps/native, and crates/shared.
 ◆ Added apps/native and crates/shared to the Cargo workspace, and lairport to its dependencies.
+◆ Generated 24 native files from lairport.toml.
+◆ Registered NativeServiceProvider in src/app.rs.
+◆ Trusted this machine's proxies in src/app.rs, so forms work through `lairport dev --tunnel`.
+◆ Shared the native prop from src/http/middleware/handle_inertia_requests.rs.
 ◇ Running npm install...
 ◆ Added @lairport/core and @tauri-apps/cli to package.json and installed them.
 

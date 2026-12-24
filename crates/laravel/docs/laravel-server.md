@@ -21,7 +21,7 @@ Application::configure()
 
 ### When `lairport.toml` Has a Problem
 
-The provider reads `lairport.toml` when your server starts, so deploy the file with your server. In production, a problem in the file never takes your website down:
+The provider reads `lairport.toml` when your server starts, so deploy the file with your server, as [Deploying Your Server](/one-repository/#deploying-your-server) shows. In production, a problem in the file never takes your website down:
 
 - **A key your server doesn't know**, such as one from a newer version of Lairport, is left out, with a warning in the log. So is a value it can't use, such as an unknown tab icon. The rest of the file works as usual.
 - **A file it can't read or use** is logged as an error in production. Your website runs, but the server doesn't serve the app's links and rules, and `minimum_version` is off. In every other environment the application stops at boot, and the error lists each problem with its line, so you find it before you deploy.
