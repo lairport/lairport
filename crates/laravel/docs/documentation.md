@@ -17,8 +17,12 @@ These guides match the version of `lairport` this application depends on.
 - [Toasts and Action Sheets](toasts-and-action-sheets.md): Show a short message that goes by itself, and offer a list of actions from the bottom of the screen.
 - [Configuration](configuration.md): Every lairport.toml table and key, with types and defaults, generated from the CLI's JSON Schema.
 - [The Device](device.md): Read an ID for this install, the phone's model and battery, turn on the flashlight, and open your app's page in Settings.
+- [Local Databases](local-databases.md): Keep settings, rows, and encrypted values on the device with native.storage, native.sql, and native.vault, and choose the right one for your data.
+- [Logging](logging.md): Write what your pages do to a log on the device with native.log, find the log on each platform, and keep private data out of it.
 - [Playing Media](media.md): Play podcasts, music, and audiobooks that keep playing in the background, with controls on the lock screen and in the notification.
 - [The Microphone](microphone.md): Record from the phone's microphone with pause, resume, and a level meter, and upload the recording to your Laravel app.
+- [Network Requests](network-requests.md): Send HTTP requests and open WebSockets from the app itself with native.http and native.websocket, and choose which servers your pages may reach.
+- [NFC Tags](nfc.md): Read and write the text and links on NFC tags with native.nfc, set up the iOS entitlement, and handle phones without NFC.
 - [Files](files.md): Download and upload files with a progress bar and a Cancel button, read and write your app's own files, and learn which folders your pages can reach.
 - [Store Reviews](reviews.md): Ask for a rating with the store's own review prompt, Google Play's in-app review on Android and StoreKit's on iOS, without leaving your app.
 - [Directory Structure](structure.md): Where lairport init places your mobile app, which files are yours to edit, and which are generated for you.
