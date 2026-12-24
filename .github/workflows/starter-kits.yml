@@ -87,6 +87,8 @@ jobs:
         with:
           node-version: 24
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
 
       - name: Install the Laravel CLI
@@ -101,9 +103,10 @@ jobs:
         run: tests/starter-kits/make-app ${{ matrix.kit }} "$RUNNER_TEMP/app"
 
       # The chrome app is a test itself, and has none of its own.
+      # Lints and formatting only where the code is ours or Laravel's, not another project's.
       - name: Run the app's checks
         if: matrix.kit != 'chrome'
-        run: tests/starter-kits/check "$RUNNER_TEMP/app"
+        run: tests/starter-kits/check "$RUNNER_TEMP/app" ${{ contains(fromJSON('["existing", "hybrid", "native"]'), matrix.kit) && '--strict' || '' }}
 
       - name: Pack the app for the other jobs
         run: tests/starter-kits/pack-app "$RUNNER_TEMP/app" "$RUNNER_TEMP/${{ matrix.kit }}-app.tar.gz"

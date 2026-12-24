@@ -3,15 +3,37 @@
 # Needs DATABASE_URL to point at an empty PostgreSQL database.
 #
 #   tests/starter-kits/check /tmp/existing-app
+#   tests/starter-kits/check /tmp/hybrid-app --strict
+#
+# --strict adds formatting, lints and the app's own GitHub workflows, which a new app's CI must pass
+# on its first push. It is for the kits whose code is ours or Laravel's. It uses actionlint, or go to
+# fetch it.
 set -euo pipefail
 
-dir="${1:?usage: check <dir>}"
+usage="usage: check <dir> [--strict]"
+dir="${1:?$usage}"
+strict="${2:-}"
+templates="$(cd "$(dirname "$0")/../../crates/cli/templates" && pwd)"
+[[ $# -le 2 && ( -z "$strict" || "$strict" == --strict ) ]] || { echo "$usage" >&2; exit 2; }
 cd "$dir"
 
 echo "== types:check"
 npm run -s types:check
 echo "== build"
 npm run -s build > /dev/null
+if [[ -n "$strict" ]]; then
+    echo "== cargo fmt"
+    cargo fmt --check
+    echo "== cargo clippy"
+    cargo clippy --quiet --all-targets -- -D warnings
+    echo "== npm run check"
+    npm run -s check
+    echo "== actionlint"
+    actionlint=(actionlint)
+    command -v actionlint > /dev/null || actionlint=(go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12)
+    # Developers copy the release workflow from the docs, so `lairport init` doesn't write it.
+    "${actionlint[@]}" .github/workflows/*.yml "$templates/workflow-release.yml"
+fi
 echo "== cargo test"
 cargo test --quiet
 echo "Every check passed in $dir."
