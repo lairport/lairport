@@ -264,7 +264,7 @@ fn load_fonts_later(view: &str) -> String {
         let tag = &rest[start..start + len];
         out.push_str(&rest[..start]);
         rest = &rest[start + len..];
-        if tag.contains("fonts.bunny.net") && tag.contains(r#"rel="stylesheet""#) && !tag.contains("media=") {
+        if tag.contains(r#"href="https://fonts."#) && tag.contains(r#"rel="stylesheet""#) && !tag.contains("media=") {
             let line = out.rsplit('\n').next().unwrap_or_default();
             let indent: String = line.chars().take_while(|c| *c == ' ' || *c == '\t').collect();
             out.push_str(tag.trim_end_matches('/').trim_end());
@@ -352,6 +352,17 @@ mod tests {
         );
         assert!(!updated.contains("onload="), "the content security policy blocks inline handlers");
         assert_eq!(load_fonts_later(&updated), updated, "a second run changes nothing");
+    }
+
+    #[test]
+    fn a_web_font_from_any_font_host_loads_later() {
+        let fitted = |href: &str| load_fonts_later(&format!(r#"<link rel="stylesheet" href="{href}">"#));
+        for href in ["https://fonts.googleapis.com/css2?family=Inter", "https://fonts.bunny.net/css?family=inter"] {
+            assert!(fitted(href).contains(r#" media="print">"#), "{href}");
+        }
+        for href in ["/build/fonts.css", "https://cdn.acme.com/app.css"] {
+            assert!(!fitted(href).contains("media="), "{href}");
+        }
     }
 
     #[test]
