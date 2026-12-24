@@ -21,14 +21,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
-import kotlinx.serialization.json.JsonObject
 
 /**
  * The appearance settings page, drawn natively. The setting lives in the app rather than on the
  * server, so the screen reads and changes it through the navigator, and the web pages follow it.
  */
 @Composable
-fun AppearanceScreen(@Suppress("UNUSED_PARAMETER") props: JsonObject, navigator: NativeNavigator) {
+fun AppearanceScreen(props: StatusProps, navigator: NativeNavigator) {
     var theme by remember { mutableStateOf(navigator.theme()) }
 
     Column(
@@ -36,6 +35,7 @@ fun AppearanceScreen(@Suppress("UNUSED_PARAMETER") props: JsonObject, navigator:
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Text("Appearance", style = MaterialTheme.typography.headlineSmall)
+        StatusMessage(props.status)
         for ((value, label) in listOf("light" to "Light", "dark" to "Dark", "system" to "System")) {
             Row(
                 Modifier

@@ -24,7 +24,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import kotlinx.serialization.json.JsonObject
 
 /**
  * The profile settings page, drawn natively. The name and email start from the shared `auth.user`
@@ -32,9 +31,9 @@ import kotlinx.serialization.json.JsonObject
  * the `status` prop.
  */
 @Composable
-fun ProfileScreen(props: JsonObject, navigator: NativeNavigator) {
-    var name by rememberSaveable { mutableStateOf(props.text("auth", "user", "name") ?: "") }
-    var email by rememberSaveable { mutableStateOf(props.text("auth", "user", "email") ?: "") }
+fun ProfileScreen(props: AccountProps, navigator: NativeNavigator) {
+    var name by rememberSaveable { mutableStateOf(props.auth.user.name) }
+    var email by rememberSaveable { mutableStateOf(props.auth.user.email) }
     var password by remember { mutableStateOf("") }
     var confirmingDelete by remember { mutableStateOf(false) }
 
@@ -43,20 +42,20 @@ fun ProfileScreen(props: JsonObject, navigator: NativeNavigator) {
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text("Profile", style = MaterialTheme.typography.headlineSmall)
-        props.text("status")?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
+        StatusMessage(props.status)
 
-        FormField("Name", name, { name = it }, props.text("errors", "name"))
-        FormField("Email address", email, { email = it }, props.text("errors", "email"), KeyboardType.Email)
-        if (props.text("auth", "user", "email_verified_at") == null) {
+        FormField(navigator, "name", "Name", name, { name = it })
+        FormField(navigator, "email", "Email address", email, { email = it }, KeyboardType.Email)
+        if (props.auth.user.email_verified_at == null) {
             Text("Your email address is unverified.", style = MaterialTheme.typography.bodySmall)
-            TextButton(onClick = { navigator.post("/verify-email", emptyMap()) }) { Text("Resend the verification email") }
+            TextButton(onClick = { navigator.post("/verify-email") }, enabled = !navigator.processing) {
+                Text("Resend the verification email")
+            }
         }
-        Button(
-            onClick = { navigator.post("/settings/profile", mapOf("_method" to "patch", "name" to name, "email" to email)) },
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Text("Save")
+        SubmitButton(navigator, "Save") {
+            navigator.post("/settings/profile", mapOf("_method" to "patch", "name" to name, "email" to email))
         }
+        FormErrors(navigator, shown = listOf("name", "email", "password"))
 
         HorizontalDivider()
         OutlinedButton(onClick = { navigator.visit("/settings/password") }, modifier = Modifier.fillMaxWidth()) { Text("Password") }
@@ -65,10 +64,10 @@ fun ProfileScreen(props: JsonObject, navigator: NativeNavigator) {
         HorizontalDivider()
         Text("Delete account", style = MaterialTheme.typography.titleMedium)
         Text("Enter your password to delete your account and all of its data.", style = MaterialTheme.typography.bodySmall)
-        FormField("Password", password, { password = it }, props.text("errors", "password"), KeyboardType.Password)
+        FormField(navigator, "password", "Password", password, { password = it }, KeyboardType.Password)
         Button(
             onClick = { confirmingDelete = true },
-            enabled = password.isNotEmpty(),
+            enabled = password.isNotEmpty() && !navigator.processing,
             colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
             modifier = Modifier.fillMaxWidth(),
         ) {
