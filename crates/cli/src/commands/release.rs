@@ -3,15 +3,19 @@
 
 use std::path::Path;
 
-use miette::Result;
+use lairport_config::Config;
+use miette::{Result, miette};
 use serde_json::{Value, json};
 
-use crate::cloud::Cloud;
+use crate::cloud::{Cloud, add_dashboard_keys, built_app};
 use crate::commands::credentials::profile_flag;
 use crate::commands::profiles::confirm_production;
 use crate::commands::submit::{PASS_FORCE, confirm_release, release_steps};
 use crate::project::{PRODUCTION, Project};
 use crate::{PromoteArgs, RolloutArgs, ui};
+
+/// How many of an app's submissions Lairport Cloud lists at most.
+const LISTED: usize = 100;
 
 pub fn promote(cwd: &Path, args: PromoteArgs) -> Result<u8> {
     let project = Project::find(cwd)?;
@@ -21,20 +25,49 @@ pub fn promote(cwd: &Path, args: PromoteArgs) -> Result<u8> {
     let release = args.release.release()?;
     let cloud = Cloud::connect()?;
     let track = cloud.track(&app, &args.to)?;
-    let mut steps = vec![
-        format!("release version code {} of {app} to {} on Google Play", args.version_code, args.to),
-        format!("the {track} track"),
-    ];
     // Lairport Cloud asks for --profile when it was sent for more than one app ID, so only one is named.
     let submissions = cloud.get_retrying(&format!("/v1/projects/{app}/submissions"))?;
-    let sent = submissions.as_array().into_iter().flatten().find(|sent| {
-        sent["version_code"] == args.version_code
-            && sent["state"] == "succeeded"
-            && args.profile.as_deref().is_none_or(|name| sent["profile"].as_str().unwrap_or(PRODUCTION) == name)
-    });
+    let submissions = submissions.as_array().map(Vec::as_slice).unwrap_or_default();
+    let profile_of = |sent: &Value| sent["profile"].as_str().unwrap_or(PRODUCTION).to_owned();
+    let with_code: Vec<_> = submissions
+        .iter()
+        .filter(|sent| sent["version_code"] == args.version_code && sent["state"] == "succeeded")
+        .collect();
+    let sent = with_code.iter().find(|sent| args.profile.as_ref().is_none_or(|name| profile_of(sent) == *name));
+    if sent.is_none() {
+        // An older submission may have the profile, and the cloud looks through all of them.
+        if let (Some(name), [newest, ..], true) = (&args.profile, &with_code[..], submissions.len() < LISTED) {
+            let mut others: Vec<_> = with_code.iter().map(|sent| format!("`{}`", profile_of(sent))).collect();
+            others.sort();
+            others.dedup();
+            return Err(miette!(
+                code = "submit::bundle_mismatch",
+                help = format!(
+                    "pass `--profile {}`, or run `lairport builds` to find the build you mean",
+                    profile_of(newest)
+                ),
+                "version code {} was sent to Google Play with the {} {}, not `{name}`",
+                args.version_code,
+                others.join(" and "),
+                if others.len() == 1 { "profile" } else { "profiles" }
+            ));
+        }
+        ui::warn(format!(
+            "The app's latest submissions don't have version code {}, so its app ID and commit can't be shown.",
+            args.version_code
+        ));
+    }
+    let profile = sent.map(|sent| profile_of(sent)).or_else(|| args.profile.clone());
+    let package_id = sent.map_or(&Value::Null, |sent| &sent["package_id"]);
+    let built = built_app(&project, &config, profile.as_deref().unwrap_or(PRODUCTION), package_id);
+    let of = sent.map(|_| format!(" of {}", built.app.id)).unwrap_or_default();
+    let mut steps = vec![
+        format!("release version code {}{of} to {} on Google Play", args.version_code, args.to),
+        format!("the {track} track"),
+    ];
     if let Some(sent) = sent {
-        steps.push(format!("app ID {}", sent["package_id"].as_str().unwrap_or(&app)));
-        steps.push(format!("profile {}", sent["profile"].as_str().unwrap_or(PRODUCTION)));
+        steps.push(format!("app ID {}", built.app.id));
+        steps.push(format!("profile {}", profile_of(sent)));
         steps.extend(sent["git_sha"].as_str().map(|sha| format!("commit {sha}")));
     }
     steps.extend(release_steps(&release));
@@ -42,7 +75,7 @@ pub fn promote(cwd: &Path, args: PromoteArgs) -> Result<u8> {
         ui::plan("lairport promote would:", &steps);
         return Ok(0);
     }
-    let what = format!("{} version code {}", config.app.name, args.version_code);
+    let what = format!("{} version code {}", built.app.name, args.version_code);
     if track == PRODUCTION && !confirm_release(&what, &release, args.force, &steps)? {
         return Ok(1);
     }
@@ -82,7 +115,7 @@ pub fn promote(cwd: &Path, args: PromoteArgs) -> Result<u8> {
         );
     }
     ui::info(format!("Google Play's review state shows at {}.", cloud.app_url(&app, "/submissions")));
-    crate::cloud::warn_about_app_links(&project.config_with(args.profile.as_deref()).unwrap_or(config));
+    crate::cloud::warn_about_app_links(&built);
     Ok(0)
 }
 
@@ -96,10 +129,20 @@ pub(crate) fn with_profile(mut body: Value, profile: Option<&str>) -> Value {
 }
 
 pub fn rollout(cwd: &Path, args: RolloutArgs) -> Result<u8> {
-    let config = Project::find(cwd)?.config()?;
+    let project = Project::find(cwd)?;
+    let config = project.config()?;
     let app = &config.app.id;
     let cloud = Cloud::connect()?;
-    let rollout = format!("the rollout of {app} on {}", args.destination);
+    // A profile can have its own app on the track. Only the cloud knows one that lairport.toml doesn't define.
+    let mut built = project.config_with(args.profile.as_deref()).ok();
+    if let (Some(built), Some(name), false) = (&mut built, &args.profile, args.halt) {
+        add_dashboard_keys(&cloud, &config, name, built)?;
+    }
+    let named = |own: fn(&Config) -> &String| match (&built, &args.profile) {
+        (None, Some(name)) => format!("the {name} profile's app"),
+        (built, _) => own(built.as_ref().unwrap_or(&config)).clone(),
+    };
+    let rollout = format!("the rollout of {} on {}", named(|config| &config.app.id), args.destination);
     let everyone = (format!("complete {rollout}, which releases it to everyone"), "everyone".to_owned());
     // What to send, what it does, and who gets the release.
     let (body, (step, reach)) = match (args.percent, args.halt, args.resume) {
@@ -122,7 +165,7 @@ pub fn rollout(cwd: &Path, args: RolloutArgs) -> Result<u8> {
         return Ok(0);
     }
     if track.is_some_and(|track| track == PRODUCTION) {
-        let release = format!("{} to {reach}", config.app.name);
+        let release = format!("{} to {reach}", named(|config| &config.app.name));
         if !confirm_production(&release, PASS_FORCE, args.force, &steps)? {
             return Ok(1);
         }
@@ -135,7 +178,6 @@ pub fn rollout(cwd: &Path, args: RolloutArgs) -> Result<u8> {
     ui::data("rollout", &changed);
     let version = changed["version_code"].as_u64().unwrap_or_default();
     let on = &args.destination;
-    // A profile can have its own app on the track.
     let of = changed["package_id"].as_str().filter(|id| id != app).map(|id| format!(" of {id}")).unwrap_or_default();
     let flag = profile_flag(args.profile.as_deref());
     match (changed["status"].as_str(), changed["rollout"].as_f64()) {

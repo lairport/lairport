@@ -10,6 +10,7 @@ use yaml_rust2::{Yaml, YamlLoader};
 
 use crate::app_store::{ApiKey, AppStore};
 use crate::artifact::{self, BuildRecord, Ipa};
+use crate::commands::credentials::profile_flag;
 use crate::commands::profiles::confirm_production;
 use crate::commands::upgrade::{repository_root, workflows};
 use crate::play::{Play, Release, ServiceAccount};
@@ -136,7 +137,7 @@ pub fn run(cwd: &Path, args: SubmitArgs) -> Result<u8> {
     match args.platform {
         Platform::Android => {
             let track = args.track.clone().unwrap_or_else(|| play_track(&config));
-            let key = play_key(&config.app.id)?;
+            let key = play_key(&config.app.id, args.profile.as_deref())?;
             let account = ServiceAccount::read(&key)?;
             warn_about_media(&config);
             if args.dry_run {
@@ -722,8 +723,9 @@ pub(crate) fn app_play_key_file(app_id: &str) -> String {
 }
 
 /// The service account key: `GOOGLE_APPLICATION_CREDENTIALS`, Google's own variable for it, then
-/// this app's own key, then the one every app on this machine shares.
-pub(crate) fn play_key(app_id: &str) -> Result<PathBuf> {
+/// this app's own key, then the one every app on this machine shares. `profile` is the one that gives
+/// the app its ID, for the command that sets the account up.
+pub(crate) fn play_key(app_id: &str, profile: Option<&str>) -> Result<PathBuf> {
     if let Some(path) = std::env::var_os("GOOGLE_APPLICATION_CREDENTIALS").filter(|p| !p.is_empty()) {
         return Ok(PathBuf::from(path));
     }
@@ -736,9 +738,10 @@ pub(crate) fn play_key(app_id: &str) -> Result<PathBuf> {
     Err(miette!(
         code = "submit::no_service_account",
         help = format!(
-            "run `lairport credentials android setup`, which creates one with the gcloud CLI, saves its key to \
+            "run `lairport credentials android setup{}`, which creates one with the gcloud CLI, saves its key to \
              ~/{PLAY_KEY_FILE}, and shows how to invite it in Play Console. In CI, set \
-             GOOGLE_APPLICATION_CREDENTIALS to the key's path instead"
+             GOOGLE_APPLICATION_CREDENTIALS to the key's path instead",
+            profile_flag(profile)
         ),
         "Google Play needs a service account to accept uploads"
     ))

@@ -311,18 +311,18 @@ pub(crate) fn store(platform: Platform) -> &'static str {
 /// Whether this machine has the key that reads the platform's store.
 pub(crate) fn has_store_key(config: &Config, platform: Platform) -> bool {
     match platform {
-        Platform::Android => submit::play_key(&config.app.id).is_ok(),
+        Platform::Android => submit::play_key(&config.app.id, None).is_ok(),
         Platform::Ios => ApiKey::find().is_ok_and(|key| key.path.exists()),
         Platform::Desktop => false,
     }
 }
 
 /// The highest build number the platform's store has for the app, or 0 for none. For iOS, `version`
-/// asks about the builds of one version only.
-fn highest_in_store(config: &Config, platform: Platform, version: Option<&str>) -> Result<u64> {
+/// asks about the builds of one version only. `profile` is for the command an error suggests.
+fn highest_in_store(config: &Config, platform: Platform, version: Option<&str>, profile: Option<&str>) -> Result<u64> {
     let id = &config.app.id;
     if platform != Platform::Ios {
-        let account = ServiceAccount::read(&submit::play_key(id)?)?;
+        let account = ServiceAccount::read(&submit::play_key(id, profile)?)?;
         return Play::sign_in(&account)?.highest_version_code(id);
     }
     let store = AppStore::sign_in(&ApiKey::find()?)?;
@@ -340,7 +340,7 @@ fn highest_in_store(config: &Config, platform: Platform, version: Option<&str>) 
 /// The highest build number in the store, when `number` is not above it. An iOS build number only
 /// has to be new for its version.
 pub(crate) fn taken(config: &Config, platform: Platform, number: u32) -> Result<Option<u64>> {
-    let highest = highest_in_store(config, platform, Some(&config.app.version))?;
+    let highest = highest_in_store(config, platform, Some(&config.app.version), None)?;
     Ok((u64::from(number) <= highest).then_some(highest))
 }
 
@@ -354,7 +354,7 @@ fn build_number(config: &Config, args: &BuildArgs) -> Result<Option<u32>> {
     }
     let store = store(args.platform);
     ui::step(format!("Reading the highest build number from {store}..."));
-    let highest = highest_in_store(config, args.platform, None).map_err(|error| {
+    let highest = highest_in_store(config, args.platform, None, args.profile.as_deref()).map_err(|error| {
         let fix = error.help().map(|help| format!("{help}. Or ")).unwrap_or_default();
         miette!(
             code = "build::number_lookup_failed",
@@ -697,9 +697,10 @@ pub fn run(cwd: &Path, args: BuildArgs) -> Result<u8> {
             output.file_name().and_then(|n| n.to_str()).is_some_and(|name| name.ends_with("-unsigned.apk"))
         })
     {
-        ui::warn(
-            "This APK is unsigned, so Android won't install it as built. Sign it with `apksigner` / a debug key, run `lairport credentials android create` for release signing, or use `lairport build android --cloud`.",
-        );
+        let flag = crate::commands::credentials::profile_flag(args.profile.as_deref());
+        ui::warn(format!(
+            "This APK is unsigned, so Android won't install it as built. Sign it with `apksigner` / a debug key, run `lairport credentials android create{flag}` for release signing, or use `lairport build android --cloud{flag}`."
+        ));
     }
     if args.platform == Platform::Ios && args.simulator {
         ui::err_line(format_args!(

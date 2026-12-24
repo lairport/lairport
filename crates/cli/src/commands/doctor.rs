@@ -1675,7 +1675,7 @@ fn release_checks(project: &Project, config: &Config, platform: Option<Platform>
                 });
             }
         }
-        match crate::commands::submit::play_key(&config.app.id)
+        match crate::commands::submit::play_key(&config.app.id, profile)
             .and_then(|path| crate::play::ServiceAccount::read(&path))
         {
             Ok(account) => checks.push(Check::ok(G, "Google Play service account", account.client_email)),
