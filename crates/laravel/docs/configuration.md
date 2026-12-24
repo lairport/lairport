@@ -4,15 +4,15 @@
 
 ## Introduction
 
-You configure your iOS and Android apps in one file, `lairport.toml`, at the root of your project. Only `[app]` and `[server]` are required; every other key has a default that suits most apps, listed next to it below.
+You configure your iOS, Android, and desktop apps in one file, `lairport.toml`, at the root of your project. Only `[app]` and `[server]` are required; every other key has a default that suits most apps, listed next to it below.
 
-You never edit the native files by hand. `lairport sync` generates `tauri.conf.json`, `capabilities/mobile.json`, `Info.ios.plist`, the Android manifest permissions, `path-configuration.json` and the plugin registrations in `apps/native` from this file, and `dev` and `build` sync for you.
+You never edit the native files by hand. `lairport sync` generates `tauri.conf.json`, the files in `capabilities`, `Info.ios.plist`, `PrivacyInfo.xcprivacy`, the Android manifest permissions, `path-configuration.json`, and the plugin registrations in `apps/native` from this file, and `dev` and `build` sync for you.
 
 To check your file, run `lairport config check`. It reports every problem at once, each with its line and a suggested fix. Your editor completes keys too: `init` points `lairport.toml` at `apps/native/lairport.schema.json`. This page follows the latest release of the CLI, the version on crates.io; the [changelog](/changelog/) lists what isn't released yet.
 
 ## Example Configuration
 
-Here is a `lairport.toml` file that uses every section, so you can see how they fit together:
+Here is a `lairport.toml` file that sets the most common keys, so you can see how they fit together:
 
 ```toml title="lairport.toml"
 [app]
@@ -99,6 +99,10 @@ The app's name, identifier, and version. Required.
 
 The Laravel Rust server the app loads. Required.
 
+Only pages on `url`, and on `next_url` while you move your site, can use your app's plugins and commands. Pages on `allowed_hosts` open inside the app without them. [Native Access From Remote Pages](/auth-and-security/#native-access-from-remote-pages) lists the exceptions.
+
+Once your site has moved, keep redirecting the old address to the new one, because installed apps still open the old one. Your users need to log in again, and `deep_links.hosts` needs the new host too. [Moving to a New Domain](/updating-installed-apps/#moving-to-a-new-domain) shows the order.
+
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
 | `url` | string | required | The production URL the app loads. Must use `https`, except `localhost`. |
@@ -129,10 +133,34 @@ iOS settings.
 | `minimum_version` | string | `"15.0"` | The oldest iOS version the app runs on, as `MAJOR.MINOR`. Defaults to `15.0`, the oldest version current Xcode builds for. Tailwind CSS 4 needs `16.4`. |
 | `team_id` | string | unset | The 10-character Apple Developer team ID. Needed to run on a device. |
 | `app_store_id` | string | unset | The app's Apple ID in App Store Connect, such as `123456789`, under App Information. The page that asks users of an old version to update links to the App Store with it. Without it, the page has no link on iOS. |
-| `info_plist` | object | unset | Extra `Info.plist` entries, such as `LSApplicationQueriesSchemes = ["comgooglemaps"]` or `UIBackgroundModes = ["audio"]`. Strings, numbers, booleans, arrays, and tables all work. The app's name, ID, version, and `[permissions]` set their own keys. |
+| `info_plist` | table | unset | Extra `Info.plist` entries, such as `LSApplicationQueriesSchemes = ["comgooglemaps"]` or `UIBackgroundModes = ["audio"]`. Strings, numbers, booleans, arrays, and tables all work. The app's name, ID, version, and `[permissions]` set their own keys. |
 | `ipad` | boolean | `true` | Whether the app fills the screen of an iPad, `true` by default. With `false`, it is an iPhone app, which an iPad shows in a small window. Choose before your first release: once a version for iPad is in the App Store, Apple refuses an update that drops it. |
-| `entitlements` | object | unset | Extra entitlements, such as `"com.apple.security.application-groups" = ["group.com.acme.receipts"]`. Strings, numbers, booleans, arrays, and tables all work. `plugins.push-notifications` and `deep_links.hosts` set their own. Turn on the matching capability for your App ID at [https://developer.apple.com/account](https://developer.apple.com/account). |
-| `privacy` | Privacy | `{"tracking":false}` | What the app's privacy manifest, `PrivacyInfo.xcprivacy`, tells Apple. Lairport already declares the APIs that it and its plugins use, so add only what your own app does. |
+| `entitlements` | table | unset | Extra entitlements, such as `"com.apple.security.application-groups" = ["group.com.acme.receipts"]`. Strings, numbers, booleans, arrays, and tables all work. `plugins.push-notifications` and `deep_links.hosts` set their own. Turn on the matching capability for your App ID at [https://developer.apple.com/account](https://developer.apple.com/account). |
+| `privacy` | table | unset | What the app's privacy manifest, `PrivacyInfo.xcprivacy`, tells Apple. Lairport already declares the APIs that it and its plugins use, so add only what your own app does. |
+
+### `[ios.privacy]`
+
+The app's own entries in its iOS privacy manifest. Names are Apple's, without the `NSPrivacy...` prefix, such as `DiskSpace` for `NSPrivacyAccessedAPICategoryDiskSpace`.
+
+[The Privacy Manifest](/app-store-readiness/#the-privacy-manifest) lists what Lairport declares for you, and shows an example.
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `tracking` | boolean | `false` | Whether the app tracks people across other companies' apps and websites, `false` by default. Needs `tracking_domains`. |
+| `tracking_domains` | array of strings | unset | The domains the app tracks people with, such as `ads.acme.com`. iOS blocks them until the person allows tracking. |
+| `accessed_apis` | table | unset | Why your own Swift code or libraries use the APIs Apple asks a reason for, by category, such as `DiskSpace = ["E174.1"]`. The categories are `FileTimestamp`, `SystemBootTime`, `DiskSpace`, `ActiveKeyboards`, and `UserDefaults`. |
+| `collected_data` | array of tables | unset | The data the app or its server collects, one `[[ios.privacy.collected_data]]` for each type. Give the same answers under App Privacy in App Store Connect. |
+
+### `[[ios.privacy.collected_data]]`
+
+One type of data the app collects.
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `type` | string | required | Apple's name for the data, such as `EmailAddress` or `CrashData`. |
+| `linked` | boolean | `false` | Whether the data is linked to the person's identity, such as their account. `false` by default. |
+| `tracking` | boolean | `false` | Whether the data is used to track the person. `false` by default. |
+| `purposes` | array of strings | required | Why the app collects it: `AppFunctionality`, `Analytics`, `ProductPersonalization`, `DeveloperAdvertising`, `ThirdPartyAdvertising`, or `Other`. |
 
 ## `[android]`
 
@@ -145,7 +173,7 @@ Android settings.
 | `compile_sdk` | integer | unset | The Android API level the app compiles against, at least `target_sdk` and 36, which Tauri's Android libraries need. Without it, the app uses Tauri's. |
 | `required_features` | array of strings | unset | What a device must have to run the app, such as `android.hardware.camera`. Google Play hides the app from devices without it. Empty by default: Google Play then offers the app to devices without a camera, microphone, or GPS too, even when `[permissions]` asks for them. |
 | `photo_library` | boolean | `false` | Whether the app may ask to read every photo on the phone, for a plugin of your own that lists them. Google Play allows it only for an app whose main purpose needs it often, such as a photo editor, and asks you to declare why. Picking photos with `native.gallery` or a file input needs no permission. |
-| `meta_data` | object | unset | `<meta-data>` entries for the app's manifest, such as `"com.google.android.geo.API_KEY" = "${GOOGLE_MAPS_KEY}"`. `${NAME}` comes from the environment, then `.env`, so keys stay out of `lairport.toml`. A value starting with `@`, such as `@xml/config`, refers to a resource. |
+| `meta_data` | table | unset | `<meta-data>` entries for the app's manifest, such as `"com.google.android.geo.API_KEY" = "${GOOGLE_MAPS_KEY}"`. `${NAME}` comes from the environment, then `.env`, so keys stay out of `lairport.toml`. A value starting with `@`, such as `@xml/config`, refers to a resource. |
 
 ## `[desktop]`
 
@@ -155,7 +183,19 @@ The desktop app's window, and how its Windows installer is signed.
 | --- | --- | --- | --- |
 | `width` | integer | `1200` | The width of the window when the app first starts, at least 360. |
 | `height` | integer | `800` | The height of the window when the app first starts, at least 480. |
-| `windows` | WindowsSigning | `{}` | How `lairport build desktop` signs the Windows app and its installer: with a certificate on your machine, or with a command. Without either, Windows warns people who install the app. |
+| `windows` | table | unset | How `lairport build desktop` signs the Windows app and its installer: with a certificate on your machine, or with a command. Without either, Windows warns people who install the app. |
+
+### `[desktop.windows]`
+
+How `lairport build desktop` signs the Windows app and its installer: with a certificate on your machine, or with a command. Without either, Windows warns people who install the app.
+
+Set `certificate_thumbprint` or `sign_command`, but not both. [Signing the Windows App](/desktop-apps/#signing-the-windows-app) shows an example of each.
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `certificate_thumbprint` | string | unset | The SHA-1 thumbprint of the code signing certificate, from the certificate's details in Windows' certificate store. |
+| `timestamp_url` | string | unset | The timestamp server of the certificate's issuer, which keeps the signature valid after the certificate expires. Goes with `certificate_thumbprint`. |
+| `sign_command` | array of strings | unset | A command that signs one file, in place of `certificate_thumbprint`, for a certificate in the cloud: the program, then each argument. The argument `%1` becomes the file's path. |
 
 ## `[icon]`
 
@@ -209,6 +249,8 @@ Plugins to install, such as `haptics = true`.
 
 Plugins to install. Set one to `true`; `lairport sync` adds its crate, registers it, and grants its permissions.
 
+The `store` plugin opens only `.json` files in the app's own data folder.
+
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
 | `autostart` | boolean | `false` | Opens the desktop app when the user signs in to their computer, for `native.autostart`. It stays off until your page turns it on, so ask the user first. Alpha. |
@@ -253,11 +295,33 @@ Plugins to install. Set one to `true`; `lairport sync` adds its crate, registers
 | `transfer` | boolean | `false` | Downloads to a file and uploads from one, with progress, cancel and resume, for `native.files`. Alpha. |
 | `updater` | boolean | `false` | Updates the desktop app from your own server, for `native.updates`. Needs `updater.public_key`, which `lairport install updater` writes. Phones update through their stores. Alpha. |
 | `websocket` | boolean | `false` | WebSocket connections that the app opens itself, so a page can send headers, for `native.websocket`. Pages reach their own server and `network.hosts`. Alpha. |
-| `custom` | object | unset | Plugins without a key of their own: a community plugin, or one you wrote in Swift and Kotlin. Name each table after the plugin, such as `[plugins.custom.hello]`, and pages call it with `native.invoke('plugin:hello\|greet')`. Every script on your pages may use the permissions you list, and Lairport doesn't check what they send. |
+| `custom` | table | unset | Plugins without a key of their own: a community plugin, or one you wrote in Swift and Kotlin. Name each table after the plugin, such as `[plugins.custom.hello]`, and pages call it with `native.invoke('plugin:hello\|greet')`. Every script on your pages may use the permissions you list, and Lairport doesn't check what they send. |
+
+### `[plugins.custom.<name>]`
+
+A plugin that has no key under `[plugins]`. Get its crate from one of `version`, `path`, and `git`. An entry with only `permissions` serves a plugin you register in `src/lib.rs`, or one more of Tauri's own permissions, such as `core:window:allow-set-title`.
+
+[Writing Your Own Plugins](/custom-plugins/) shows how to add a community plugin and how to write one.
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `crate` | string | unset | The plugin's crate. Defaults to `tauri-plugin-` and the entry's name. |
+| `version` | string | unset | The crate's version on crates.io. Pin a community crate with `=`, so your app never gets a release you haven't tested. |
+| `path` | string | unset | The crate's folder, relative to the project root, for a plugin you wrote. |
+| `git` | string | unset | The crate's Git repository. Needs `rev` or `tag`, so a build can't change by itself. |
+| `rev` | string | unset | The commit to use from `git`. |
+| `tag` | string | unset | The tag to use from `git`. |
+| `features` | array of strings | unset | The crate's Cargo features to turn on. |
+| `init` | string | unset | The Rust code that builds the plugin. Defaults to the crate's `init()`, such as `tauri_plugin_hello::init()`. |
+| `permissions` | array of strings or tables | unset | The permissions your pages get, such as `hello:default`. To limit one, write it as `{ identifier = "hello:allow-open", allow = [{ path = "$APPDATA/*" }] }`, with the `allow` and `deny` entries that the plugin documents. |
+| `platforms` | array of `ios`, `android`, `macos`, `windows`, `linux` | `["ios","android"]` | The systems the plugin runs on: `ios`, `android`, `macos`, `windows`, and `linux`. Defaults to the phones. The plugin is left out of the app on the others. |
+| `config` | table | unset | The plugin's settings, which go under `plugins` in `tauri.conf.json`. A plugin that takes no settings stops the app at launch when it gets some. |
 
 ## `[network]`
 
 The servers that pages reach through the `http` and `websocket` plugins.
+
+[Network Requests](/network-requests/#choosing-the-hosts) shows how to choose the hosts.
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
@@ -267,21 +331,47 @@ The servers that pages reach through the `http` and `websocket` plugins.
 
 The programs that pages run through the `shell` plugin, on the desktop.
 
+Set `shell = true` under `[plugins]` too, then add a table for each program.
+
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
-| `commands` | object | unset | Each program that pages may run, in a table named after it, such as `[shell.commands.convert]`. Pages run it by that name, with `native.shell.run('convert')`. Defaults to none, so pages can run nothing. |
+| `commands` | table | unset | Each program that pages may run, in a table named after it, such as `[shell.commands.convert]`. Pages run it by that name, with `native.shell.run('convert')`. Defaults to none, so pages can run nothing. |
+
+### `[shell.commands.<name>]`
+
+A program that pages may run.
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `program` | string | required | The program, by its name or its full path. It must be installed on the user's computer. |
+| `args` | array of strings or tables | unset | The arguments the program gets, in order. Text is always sent as written, and `{ pattern = "[a-z]+" }` takes an argument from the page. Defaults to none. |
 
 ## `[cli]`
 
 The command line options that the desktop app reads through the `cli` plugin.
 
+Set `cli = true` under `[plugins]` too, then add a `[[cli.args]]` table for each option.
+
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
-| `args` | array of objects | unset | The options, each under its own `[[cli.args]]`. Pages read them with `native.cli.matches()`. Defaults to none. |
+| `args` | array of tables | unset | The options, each under its own `[[cli.args]]`. Pages read them with `native.cli.matches()`. Defaults to none. |
+
+### `[[cli.args]]`
+
+An option of the desktop app's command line, such as `--open /receipts`.
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `name` | string | required | The option's name, without the dashes: `open` for `--open`. |
+| `short` | string | unset | One letter or digit that also sets the option: `o` for `-o`. |
+| `takes_value` | boolean | `false` | Whether a value follows the option, as in `--open /receipts`. Defaults to `false`. |
+| `description` | string | unset | What the option does, for the app's `--help`. |
 
 ## `[updater]`
 
 Where the desktop app gets its updates, for the `updater` plugin. Phones update through their stores.
+
+Run `lairport install updater` to turn the plugin on and make the key. [Updating Installed Apps](/desktop-apps/#updating-installed-apps) shows how to publish an update.
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
@@ -311,9 +401,6 @@ Built-in icons: `bell`, `book`, `bookmark`, `calendar`, `camera`, `cart`, `chart
 The native header: a title bar above each page, with the page's `<Head title>` and a back button on pages below a tab's own page. `[header]` alone turns it on; turn it off for some pages with `header = false` in `[[rules]]`. A change to `[header]` needs a new build.
 
 The native header. It has no settings yet: its title comes from each page, and its colors from `[splash]`.
-
-| Key | Type | Default | Description |
-| --- | --- | --- | --- |
 
 ## `[[menu]]`
 
@@ -364,12 +451,38 @@ How `lairport build --release` builds for the stores. Secrets never go here.
 
 Lairport Cloud's settings for this app: the GitHub repo it builds, its automations, and the names of each environment's variables. `lairport link` writes it, and a push to the linked branch applies it. Dashboard changes come back as a pull request, and this file wins when the two disagree. Values and secrets never go here: set them in the dashboard or with `lairport environments set`.
 
+[Keeping Settings in lairport.toml](/cloud-services/#keeping-settings-in-lairporttoml) shows an example.
+
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
 | `repo` | string | required | The GitHub repo Lairport Cloud builds the app from, as `owner/name`, such as `acme/notes`. |
 | `branch` | string | unset | The branch whose pushes apply this section and that the dashboard's builds use. Defaults to the repo's default branch. |
-| `automations` | array of objects | unset | Builds Lairport Cloud starts on each push to a matching branch, or from its trigger URL. |
-| `environments` | object | unset | Lairport Cloud environments, such as `[cloud.environments.staging]`, with the names of the variables and secrets each build gets. A build uses the environment named like its profile. |
+| `automations` | array of tables | unset | Builds Lairport Cloud starts on each push to a matching branch, or from its trigger URL. |
+| `environments` | table | unset | Lairport Cloud environments, such as `[cloud.environments.staging]`, with the names of the variables and secrets each build gets. A build uses the environment named like its profile. |
+
+### `[[cloud.automations]]`
+
+Builds Lairport Cloud starts on each push to a matching branch, or from its trigger URL.
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `name` | string | required | The name the dashboard shows, such as `Staging builds`. Each automation has its own. |
+| `branch` | string | required | The branch whose pushes start a build. `*` matches anything, as in `release/*`. |
+| `platform` | `android`, `desktop` | unset | What it builds: `android` (the default) or `desktop`. |
+| `format` | string | unset | `apk` (the default) or `aab` for Android; `linux`, `windows`, or `linux,windows` (the default) for the desktop. |
+| `profile` | string | unset | The build profile, such as `staging`: one under `[profiles]`, or `development` or `preview`. |
+| `environment` | string | unset | The environment whose values the build gets. Defaults to the one named like the profile. |
+| `paths` | array of strings | unset | The files whose changes start a build, such as `apps/native/**`: `*` matches inside one folder, and `**` matches any depth. A push that changes none of them starts nothing. Defaults to every push. The trigger URL always builds. Up to 100 patterns, with 10,000 characters together. |
+| `ignore_paths` | array of strings | unset | Files that never start a build, written like `paths`, such as `**/*.md`. Defaults to none. Up to 100 patterns, with 10,000 characters together. |
+
+### `[cloud.environments.<name>]`
+
+Lairport Cloud environments, such as `[cloud.environments.staging]`, with the names of the variables and secrets each build gets. A build uses the environment named like its profile.
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `variables` | array of strings | unset | Names of the variables a build gets, such as `["SENTRY_DSN"]`. Set their values in the dashboard or with `lairport environments set`. |
+| `secrets` | array of strings | unset | Names of the secrets a build gets, such as `["STRIPE_SECRET"]`. Their values are sealed in Lairport Cloud and never read back. |
 
 ## `[profiles.<name>]`
 
@@ -381,3 +494,7 @@ app.id = "com.acme.receipts.staging"
 app.name = "Acme Staging"
 server.url = "https://staging.acme.com"
 ```
+
+## Next Steps
+
+Read [Building Your App](/building/) to build with a profile, and [Updating Installed Apps](/updating-installed-apps/) to see which changes need a new build.

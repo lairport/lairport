@@ -4,7 +4,7 @@
 
 ## Introduction
 
-You drive your mobile app with one command, `lairport`. This page lists every command and option, straight from the CLI's own help, so it always matches the latest release of the CLI. Add `--help` to any command to read the same text in your terminal.
+You run, build, and release your native apps with one command, `lairport`. This page lists every command and option, straight from the CLI's own help, so it always matches the latest release of the CLI. Add `--help` to any command to read the same text in your terminal.
 
 If you are just getting started, begin with the [installation guide](/installation/). Each feature's stage is on the [status and roadmap](/status/) page. This page follows the latest release of the CLI, the version on crates.io; the [changelog](/changelog/) lists what isn't released yet.
 
@@ -1070,3 +1070,7 @@ Sign out of your Lairport account on this machine.
 Revokes the token that `login` saved, then deletes ~/.lairport/cloud.json.
 
 **Usage:** `lairport logout`
+
+## Next Steps
+
+Read [Running Your App](/running/) to open your app on a phone, and [Building Your App](/building/) to make a build for the stores.
