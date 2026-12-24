@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Checks that `Survivor`, the WebViewClient in the generated LairportPlugin.kt, passes on every call
+# that WRY's own client handles. Survivor stands in for that client, so the app loses a call it
+# doesn't pass on, without an error. Run it after `lairport build android`, which writes WRY's client.
+#
+#   tests/starter-kits/check-webview-client /tmp/hybrid-app
+set -euo pipefail
+
+app="${1:?usage: check-webview-client <app dir>}"
+android="$app/apps/native/gen/android/app/src/main/java"
+
+source_of() {
+    local file
+    file="$(find "$android" -name "$1" 2> /dev/null | head -1)"
+    [[ -n "$file" ]] || { echo "There is no $1 in $android. Run \`lairport build android\` in $app first." >&2; exit 1; }
+    echo "$file"
+}
+wry="$(source_of RustWebViewClient.kt)"
+lairport="$(source_of LairportPlugin.kt)"
+
+# The class's own members have four spaces. Those of an object or a class inside it have more.
+calls="$(sed -n '/^class RustWebViewClient(/,/^}/p' "$wry" \
+    | sed -nE 's/^    ([a-z]+ )*override ([a-z]+ )*fun ([A-Za-z]+)\(.*/\3/p' | sort -u)"
+[[ -n "$calls" ]] || { echo "Couldn't read the RustWebViewClient class in $wry; update this script." >&2; exit 1; }
+survivor="$(sed -n '/^    private inner class Survivor(/,/^    }/p' "$lairport")"
+[[ -n "$survivor" ]] || { echo "Couldn't read the Survivor class in $lairport; update this script." >&2; exit 1; }
+
+failed=0
+for call in $calls; do
+    grep -q "^[^/]*tauri\.$call(" <<< "$survivor" || {
+        echo "WRY's WebViewClient now overrides $call. Forward it in Survivor (crates/config/src/generate.rs)." >&2
+        failed=1
+    }
+done
+if (( failed )); then exit 1; fi
+echo "Survivor passes on each call that WRY's WebViewClient handles: ${calls//$'\n'/, }."

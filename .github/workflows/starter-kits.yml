@@ -209,6 +209,11 @@ jobs:
           build || { sleep 60; build; }
           echo "BUNDLE=$PWD/$(find apps/native/gen/android -name '*.apk' | head -1)" >> "$GITHUB_ENV"
 
+      # The app takes the newest Tauri 2, so a new WRY shows here first.
+      - name: No WebView call is lost
+        if: matrix.platform == 'android'
+        run: tests/starter-kits/check-webview-client "$APP"
+
       - name: Build for the iOS simulator
         if: startsWith(matrix.platform, 'ios')
         working-directory: ${{ env.APP }}

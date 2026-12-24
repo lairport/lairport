@@ -1,0 +1,251 @@
+#!/usr/bin/env node
+// Checks this checkout against the newest pre-release of Tauri 3, which Lairport doesn't support yet,
+// so the work of moving to it is known early. It copies the free plugins and an app that has them all
+// (tests/plugins/make-app), pins every Tauri crate in the copies to its newest 3.x, and runs
+// `cargo check` on each plugin alone and on the app, for this computer and for Android. It changes
+// nothing in the checkout. Needs the Android NDK, from NDK_HOME or ANDROID_HOME, and the Rust target
+// aarch64-linux-android.
+//
+//   tests/starter-kits/next-tauri /tmp/next-tauri
+//
+// It ends with a table, in GitHub Actions also in the job's summary, and the first errors of each
+// check. What doesn't compile is the result, not a failure: it exits 1 only when it can't check.
+import { spawnSync } from "node:child_process";
+import { appendFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const ANDROID = "aarch64-linux-android";
+
+if (!process.argv[2]) stop("usage: next-tauri <dir>");
+const dir = resolve(process.argv[2]);
+const repo = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
+const lairport = process.env.LAIRPORT ?? join(repo, "target/debug/lairport");
+const target = process.env.CARGO_TARGET_DIR ?? join(dir, "target");
+const app = join(dir, "app");
+const manifest = join(app, "apps/native/Cargo.toml");
+const android = androidTools();
+
+const releases = new Map();
+const dropped = { features: new Set(), permissions: new Set() };
+const results = [];
+
+if (!process.env.LAIRPORT) run("cargo", ["build", "-q", "-p", "lairport"], repo);
+for (const folder of ["app", "plugins"]) rmSync(join(dir, folder), { recursive: true, force: true });
+mkdirSync(dir, { recursive: true });
+
+const plugins = [];
+for (const file of run("git", ["ls-files", "plugins"], repo).trim().split("\n")) {
+    if (/^plugins\/[^/]+\/Cargo\.toml$/.test(file)) plugins.push(file.split("/")[1]);
+    cpSync(join(repo, file), join(dir, file));
+}
+// One workspace gets one set of versions, so a plugin that asks for a feature Tauri dropped would
+// stop the others too.
+rmSync(join(dir, "plugins/Cargo.toml"));
+for (const plugin of plugins) {
+    const file = join(dir, "plugins", plugin, "Cargo.toml");
+    await pin(file);
+    writeFileSync(file, `${readFileSync(file, "utf8")}\n[workspace]\n`);
+    check(`lairport-${plugin}`, join(dir, "plugins", plugin));
+    // The app has a workspace of its own.
+    writeFileSync(file, readFileSync(file, "utf8").replace(/\n\[workspace\]\n$/, ""));
+}
+
+run(join(repo, "tests/plugins/make-app"), [app], repo, { LAIRPORT: lairport });
+const unreleased = await leaveOutUnreleased();
+await pin(manifest);
+const root = join(app, "Cargo.toml");
+writeFileSync(root, readFileSync(root, "utf8").replaceAll(`"${repo}/plugins/`, `"${dir}/plugins/`));
+check("The app with every free plugin", app, ["-p", "native"]);
+checkCli();
+
+report();
+
+/** The newest 3.x of a crate and its features, or nothing when it has no 3.x. */
+async function release(crate) {
+    if (!releases.has(crate)) {
+        const url = `https://index.crates.io/${crate.slice(0, 2)}/${crate.slice(2, 4)}/${crate}`;
+        const answer = await fetch(url);
+        if (!answer.ok) stop(`${url} answered ${answer.status}.`);
+        const versions = (await answer.text()).trim().split("\n").map((line) => JSON.parse(line));
+        const newest = versions.filter(({ vers, yanked }) => vers.startsWith("3.") && !yanked).at(-1);
+        const optional = newest?.deps.filter((dependency) => dependency.optional).map(({ name }) => name) ?? [];
+        const features = Object.keys({ ...newest?.features, ...newest?.features2 });
+        releases.set(crate, newest && { version: newest.vers, features: [...features, ...optional] });
+    }
+    return releases.get(crate);
+}
+
+/** The Tauri crates that a Cargo.toml asks for. */
+function tauriCrates(file) {
+    return new Set(readFileSync(file, "utf8").match(/^tauri(-[a-z-]+)?(?= = )/gm));
+}
+
+/**
+ * Pins each Tauri crate of a Cargo.toml to its newest 3.x, without the features that version doesn't
+ * have: Cargo would stop there, and say nothing about the code.
+ */
+async function pin(file) {
+    let toml = readFileSync(file, "utf8");
+    for (const crate of tauriCrates(file)) {
+        const newest = await release(crate);
+        if (!newest) stop(`${crate} in ${file} has no 3.x release.`);
+        toml = toml.replace(new RegExp(`^${crate} = .*$`, "gm"), (line) =>
+            line
+                .replace(/^(\S+ = (?:\{ version = )?)"[^"]*"/, `$1"=${newest.version}"`)
+                .replace(/(?<=\bfeatures = )\[.*?\]/, (list) => {
+                    const wanted = JSON.parse(list);
+                    for (const feature of wanted.filter((name) => !newest.features.includes(name))) {
+                        dropped.features.add(`\`${feature}\` of ${crate}`);
+                    }
+                    return JSON.stringify(wanted.filter((name) => newest.features.includes(name)));
+                }),
+        );
+    }
+    writeFileSync(file, toml);
+}
+
+/** Turns off the app's plugins whose crate has no 3.x yet, and returns those crates. */
+async function leaveOutUnreleased() {
+    const config = join(app, "lairport.toml");
+    const registry = readFileSync(join(repo, "crates/config/src/plugins.rs"), "utf8");
+    const crates = [];
+    for (const crate of tauriCrates(manifest)) {
+        if (await release(crate)) continue;
+        const key = registry.match(new RegExp(`"([a-z-]+)",\\s*"${crate}"`))?.[1];
+        writeFileSync(config, readFileSync(config, "utf8").replace(`\n${key} = true\n`, `\n${key} = false\n`));
+        crates.push(crate);
+    }
+    if (crates.length) run(lairport, ["sync"], app);
+    const left = crates.filter((crate) => tauriCrates(manifest).has(crate));
+    if (left.length) stop(`The app still has ${left.join(", ")}, with no 3.x release. Update this script.`);
+    return crates;
+}
+
+/** Checks the package in a folder for both systems, and keeps the result for the table. */
+function check(name, folder, packages = []) {
+    const cells = [[], ["--target", ANDROID]].map((system) => {
+        let { status, stderr } = cargoCheck(folder, [...packages, ...system]);
+        // Tauri stops at the first permission it doesn't know, before it compiles the app's own code.
+        for (let gone; status !== 0 && (gone = stderr.match(/Permission (\S+) not found/)?.[1]); ) {
+            removePermission(folder, gone);
+            ({ status, stderr } = cargoCheck(folder, [...packages, ...system]));
+        }
+        const result = status === 0 ? { text: "Compiles" } : failure(stderr);
+        console.log(`${name}, ${system[1] ?? "this computer"}: ${result.text}`);
+        return result;
+    });
+    results.push({ name, cells });
+}
+
+function cargoCheck(folder, options) {
+    return spawnSync("cargo", ["check", "--keep-going", "--message-format", "short", ...options], {
+        cwd: folder,
+        encoding: "utf8",
+        maxBuffer: 1 << 28,
+        env: { ...process.env, ...android, CARGO_TARGET_DIR: target, CARGO_TERM_COLOR: "never" },
+    });
+}
+
+/** Takes a permission that Tauri 3 doesn't have out of the app's capabilities. */
+function removePermission(folder, gone) {
+    const capabilities = join(folder, "apps/native/capabilities");
+    let found = false;
+    for (const name of existsSync(capabilities) ? readdirSync(capabilities) : []) {
+        const file = join(capabilities, name);
+        const capability = JSON.parse(readFileSync(file, "utf8"));
+        const kept = capability.permissions.filter((permission) => (permission.identifier ?? permission) !== gone);
+        found ||= kept.length < capability.permissions.length;
+        writeFileSync(file, JSON.stringify({ ...capability, permissions: kept }, null, 2));
+    }
+    if (!found) stop(`Tauri 3 doesn't have the permission ${gone}, and it isn't in ${capabilities}. Update this script.`);
+    dropped.permissions.add(`\`${gone}\``);
+}
+
+/** Which crates failed, and the first errors, without the text that Cargo prints around them. */
+function failure(stderr) {
+    const lines = stderr.replaceAll(`${dir}/`, "").split("\n");
+    const crates = lines.flatMap(
+        (line) => line.match(/^error: (?:could not compile|failed to run custom build command for) `([^` ]+)/)?.[1] ?? [],
+    );
+    const errors = lines.filter((line) => /: error(\[|:)/.test(line));
+    // A build script's own message comes after what it told Cargo.
+    const from = Math.max(lines.indexOf("  --- stderr") + 1, lines.findIndex((line) => line.startsWith("error")));
+    const shown = (errors.length ? errors : lines.slice(from)).filter((line) => line.trim());
+    return {
+        text: crates.length ? `Fails in ${[...new Set(crates)].join(", ")}` : "Cargo stops before it compiles",
+        errors: [
+            ...shown.slice(0, 10).map((line) => line.slice(0, 300)),
+            ...(shown.length > 10 ? [`and ${shown.length - 10} more lines`] : []),
+        ],
+    };
+}
+
+/** Whether Tauri's 3.x CLI installs in the app and reads its configuration. */
+function checkCli() {
+    const versions = JSON.parse(run("npm", ["view", "@tauri-apps/cli", "versions", "--json"], app));
+    const version = versions.filter((name) => name.startsWith("3.")).at(-1);
+    if (!version) stop("@tauri-apps/cli has no 3.x release.");
+    releases.set("@tauri-apps/cli", { version });
+    run("npm", ["install", "--no-audit", "--no-fund", "--loglevel=error", "--save-exact", `@tauri-apps/cli@${version}`], app);
+    // The smallest command that reads tauri.conf.json.
+    const { status, stderr } = spawnSync("npx", ["tauri", "inspect", "wix-upgrade-code"], { cwd: app, encoding: "utf8" });
+    const cell = status === 0 ? { text: "Reads the app's configuration" } : { text: "Fails", errors: stderr.trim().split("\n").slice(0, 10) };
+    results.push({ name: "`@tauri-apps/cli`", cells: [cell, { text: "" }] });
+}
+
+/** The NDK's compilers, for the crates that build C code. */
+function androidTools() {
+    const folder = join(process.env.ANDROID_HOME ?? "", "ndk");
+    const newest = existsSync(folder) && readdirSync(folder).sort((a, b) => a.localeCompare(b, "en", { numeric: true })).at(-1);
+    const ndk = process.env.NDK_HOME ?? (newest && join(folder, newest));
+    const host = ndk && join(ndk, "toolchains/llvm/prebuilt", process.platform === "darwin" ? "darwin-x86_64" : "linux-x86_64", "bin");
+    if (!host || !existsSync(host)) stop("The Android NDK is missing. Set NDK_HOME to its folder.");
+    const name = ANDROID.replaceAll("-", "_");
+    return {
+        [`CC_${name}`]: join(host, `${ANDROID}24-clang`),
+        [`CXX_${name}`]: join(host, `${ANDROID}24-clang++`),
+        [`AR_${name}`]: join(host, "llvm-ar"),
+        [`RANLIB_${name}`]: join(host, "llvm-ranlib"),
+    };
+}
+
+function report() {
+    const systems = [`This computer (${process.platform})`, `Android (${ANDROID})`];
+    const list = (names) => [...names].join(", ") || "none";
+    const pinned = ["tauri", "tauri-build", "tauri-utils", "tauri-plugin", "@tauri-apps/cli"];
+    const lines = [
+        "## Lairport on Tauri 3",
+        "",
+        `With ${pinned.map((name) => `${name} ${releases.get(name).version}`).join(", ")}.`,
+        "",
+        `| Checked | ${systems.join(" | ")} |`,
+        "| --- | --- | --- |",
+        ...results.map(({ name, cells }) => `| ${name} | ${cells.map(({ text }) => text).join(" | ")} |`),
+        "",
+        "Taken out of the copies first, so the rest could be checked:",
+        "",
+        `- Plugins with no 3.x release: ${list(unreleased)}`,
+        `- Features that 3.x doesn't have: ${list(dropped.features)}`,
+        `- Permissions that 3.x doesn't have: ${list(dropped.permissions)}`,
+    ];
+    for (const { name, cells } of results) {
+        for (const [index, { errors }] of cells.entries()) {
+            if (errors) lines.push("", `### ${name}: ${systems[index]}`, "", "```", ...errors, "```");
+        }
+    }
+    const text = `${lines.join("\n")}\n`;
+    console.log(`\n${text}`);
+    if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, text);
+}
+
+function run(command, args, cwd, env = {}) {
+    const { status, stdout, stderr, error } = spawnSync(command, args, { cwd, encoding: "utf8", maxBuffer: 1 << 28, env: { ...process.env, ...env } });
+    if (status !== 0) stop(`${[command, ...args].join(" ")} failed.\n${error?.message ?? stderr}`);
+    return stdout;
+}
+
+function stop(message) {
+    console.error(message);
+    process.exit(1);
+}
