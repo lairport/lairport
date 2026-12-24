@@ -24,7 +24,7 @@ export default function Show({ note }: Props) {
                 <h1 className="text-xl font-semibold tracking-tight break-words">{note.title}</h1>
                 <p className="break-words whitespace-pre-wrap">{note.body}</p>
 
-                <div className="flex gap-2">
+                <div className="flex flex-wrap gap-2">
                     <Button variant="outline" render={<Link href={`/notes/${note.id}/edit`} />}>
                         Edit
                     </Button>

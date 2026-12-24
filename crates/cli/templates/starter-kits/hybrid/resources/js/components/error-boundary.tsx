@@ -18,7 +18,7 @@ export function ErrorScreen({
                 <h1 className="text-xl font-medium">{title}</h1>
                 <p className="text-sm text-muted-foreground">{description}</p>
             </div>
-            <div className="flex gap-3">
+            <div className="flex flex-wrap justify-center gap-3">
                 <Button onClick={() => location.reload()}>Try again</Button>
                 <Button variant="outline" onClick={() => location.assign('/')}>
                     Home

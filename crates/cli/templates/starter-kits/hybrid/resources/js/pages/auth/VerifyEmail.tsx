@@ -30,7 +30,7 @@ export default function VerifyEmail({ status, email }: { status?: string; email:
                 </div>
             )}
 
-            <p className="mb-6 text-center text-sm text-muted-foreground">
+            <p className="mb-6 text-center text-sm break-words text-muted-foreground">
                 We've sent a verification link to {email}.
             </p>
 

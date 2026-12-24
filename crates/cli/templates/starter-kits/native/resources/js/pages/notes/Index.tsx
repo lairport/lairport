@@ -19,7 +19,7 @@ export default function Index({ search, notes }: Props) {
             <h1 className="sr-only">Notes</h1>
 
             <div className="flex w-full max-w-3xl flex-col gap-4 p-4">
-                <div className="flex gap-2">
+                <div className="flex flex-wrap gap-2">
                     <SearchField search={search ?? ''} />
                     <Button render={<Link href="/notes/create" />}>New note</Button>
                 </div>
@@ -46,7 +46,7 @@ export default function Index({ search, notes }: Props) {
                         {notes.data.map((note) => (
                             <li key={note.id}>
                                 <Link href={`/notes/${note.id}`} className="block px-4 py-3 hover:bg-accent">
-                                    <span className="block truncate font-medium">{note.title}</span>
+                                    <span className="line-clamp-2 font-medium break-words">{note.title}</span>
                                     <span className="block truncate text-sm text-muted-foreground">{note.body}</span>
                                 </Link>
                             </li>
@@ -87,7 +87,8 @@ function SearchField({ search }: { search: string }) {
     }
 
     return (
-        <div className="flex-1">
+        // Larger text on the phone needs a wider field, which then takes a row of its own.
+        <div className="grow basis-[calc(11rem*var(--lairport-text-scale,1))]">
             <Label htmlFor="search" className="sr-only">
                 Search notes
             </Label>

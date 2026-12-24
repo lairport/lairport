@@ -53,14 +53,14 @@ function Toaster({
                         {item.cancel && (
                             <ToastClose
                                 action={item.cancel.onCancel}
-                                className="ml-auto h-6 shrink-0 rounded-sm bg-muted px-2 text-xs font-medium"
+                                className="ml-auto min-h-6 shrink-0 rounded-sm bg-muted px-2 text-xs font-medium"
                             >
                                 {item.cancel.label}
                             </ToastClose>
                         )}
                         <ToastAction
                             className={cn(
-                                'h-6 shrink-0 rounded-sm bg-primary px-2 text-xs font-medium text-primary-foreground',
+                                'min-h-6 shrink-0 rounded-sm bg-primary px-2 text-xs font-medium text-primary-foreground',
                                 !item.cancel && 'ml-auto',
                             )}
                         />

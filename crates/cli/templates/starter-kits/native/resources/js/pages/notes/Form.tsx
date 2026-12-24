@@ -60,7 +60,7 @@ export default function NoteForm({ note }: Props) {
                             <InputError id="body-error" message={errors.body} />
                         </div>
 
-                        <div className="flex gap-2">
+                        <div className="flex flex-wrap gap-2">
                             <Button type="submit" disabled={processing}>
                                 Save
                             </Button>

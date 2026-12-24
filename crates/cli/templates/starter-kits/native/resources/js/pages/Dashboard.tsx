@@ -22,8 +22,8 @@ export default function Dashboard({ notes }: Props) {
                     <ul className="w-full divide-y rounded-xl border">
                         {notes.map((note) => (
                             <li key={note.id}>
-                                <Link href={`/notes/${note.id}`} className="block truncate px-4 py-3 hover:bg-accent">
-                                    {note.title}
+                                <Link href={`/notes/${note.id}`} className="block px-4 py-3 hover:bg-accent">
+                                    <span className="line-clamp-2 break-words">{note.title}</span>
                                 </Link>
                             </li>
                         ))}

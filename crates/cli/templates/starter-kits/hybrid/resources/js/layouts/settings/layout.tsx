@@ -49,7 +49,7 @@ export default function SettingsLayout({ children }: PropsWithChildren) {
                                 key={`${toUrl(item.href)}-${index}`}
                                 size="sm"
                                 variant="ghost"
-                                className={cn('w-full justify-start', {
+                                className={cn('w-full justify-start text-start', {
                                     'bg-muted': isCurrentOrParentUrl(item.href),
                                 })}
                                 render={<Link href={item.href} />}
@@ -66,7 +66,7 @@ export default function SettingsLayout({ children }: PropsWithChildren) {
                             <Separator className="my-4" />
                             <Button
                                 variant="ghost"
-                                className="w-full justify-start text-destructive"
+                                className="w-full justify-start text-start text-destructive"
                                 render={
                                     <Link
                                         href="/logout"
