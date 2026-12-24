@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -34,17 +35,17 @@ fun AppearanceScreen(props: StatusProps, navigator: NativeNavigator) {
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Text("Appearance", style = MaterialTheme.typography.headlineSmall)
+        Heading("Appearance")
         StatusMessage(props.status)
         for ((value, label) in listOf("light" to "Light", "dark" to "Dark", "system" to "System")) {
             Row(
                 Modifier
                     .fillMaxWidth()
+                    .heightIn(min = 48.dp)
                     .selectable(selected = theme == value, role = Role.RadioButton) {
                         theme = value
                         navigator.setTheme(value)
-                    }
-                    .padding(vertical = 8.dp),
+                    },
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 RadioButton(selected = theme == value, onClick = null)

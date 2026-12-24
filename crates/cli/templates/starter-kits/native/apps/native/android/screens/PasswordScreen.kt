@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -15,7 +14,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.unit.dp
 
 /**
@@ -27,6 +26,15 @@ fun PasswordScreen(props: StatusProps, navigator: NativeNavigator) {
     var current by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var confirmation by remember { mutableStateOf("") }
+    val ready = current.isNotEmpty() && password.isNotEmpty()
+
+    fun send() {
+        if (!ready) return
+        navigator.post(
+            "/settings/password",
+            mapOf("_method" to "put", "current_password" to current, "password" to password, "password_confirmation" to confirmation),
+        )
+    }
 
     // The same screen gets the page again after the form, so it reacts to the new props.
     LaunchedEffect(props.status) {
@@ -41,19 +49,17 @@ fun PasswordScreen(props: StatusProps, navigator: NativeNavigator) {
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text("Update password", style = MaterialTheme.typography.headlineSmall)
+        Heading("Update password")
         StatusMessage(props.status)
 
-        FormField(navigator, "current_password", "Current password", current, { current = it }, KeyboardType.Password)
-        FormField(navigator, "password", "New password", password, { password = it }, KeyboardType.Password)
-        FormField(navigator, "password_confirmation", "Confirm password", confirmation, { confirmation = it }, KeyboardType.Password)
+        FormField(navigator, "current_password", "Current password", current, { current = it }, ContentType.Password)
+        FormField(navigator, "password", "New password", password, { password = it }, ContentType.NewPassword)
+        FormField(
+            navigator, "password_confirmation", "Confirm password", confirmation, { confirmation = it },
+            ContentType.NewPassword, onDone = ::send,
+        )
 
-        SubmitButton(navigator, "Save password", enabled = current.isNotEmpty() && password.isNotEmpty()) {
-            navigator.post(
-                "/settings/password",
-                mapOf("_method" to "put", "current_password" to current, "password" to password, "password_confirmation" to confirmation),
-            )
-        }
+        SubmitButton(navigator, "Save password", ready, onClick = ::send)
         FormErrors(navigator, shown = listOf("current_password", "password", "password_confirmation"))
     }
 }

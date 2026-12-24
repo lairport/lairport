@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -16,7 +15,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.unit.dp
 
 /**
@@ -29,25 +28,32 @@ fun RegisterScreen(props: StatusProps, navigator: NativeNavigator) {
     var email by rememberSaveable { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var confirmation by remember { mutableStateOf("") }
+    val ready = name.isNotEmpty() && email.isNotEmpty() && password.isNotEmpty()
+
+    fun send() {
+        if (!ready) return
+        navigator.post(
+            "/register",
+            mapOf("name" to name, "email" to email, "password" to password, "password_confirmation" to confirmation),
+        )
+    }
 
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text("Create an account", style = MaterialTheme.typography.headlineSmall)
+        Heading("Create an account")
         StatusMessage(props.status)
 
-        FormField(navigator, "name", "Name", name, { name = it })
-        FormField(navigator, "email", "Email address", email, { email = it }, KeyboardType.Email)
-        FormField(navigator, "password", "Password", password, { password = it }, KeyboardType.Password)
-        FormField(navigator, "password_confirmation", "Confirm password", confirmation, { confirmation = it }, KeyboardType.Password)
+        FormField(navigator, "name", "Name", name, { name = it }, ContentType.PersonFullName)
+        FormField(navigator, "email", "Email address", email, { email = it }, ContentType.Username)
+        FormField(navigator, "password", "Password", password, { password = it }, ContentType.NewPassword)
+        FormField(
+            navigator, "password_confirmation", "Confirm password", confirmation, { confirmation = it },
+            ContentType.NewPassword, onDone = ::send,
+        )
 
-        SubmitButton(navigator, "Create account", enabled = name.isNotEmpty() && email.isNotEmpty() && password.isNotEmpty()) {
-            navigator.post(
-                "/register",
-                mapOf("name" to name, "email" to email, "password" to password, "password_confirmation" to confirmation),
-            )
-        }
+        SubmitButton(navigator, "Create account", ready, onClick = ::send)
         FormErrors(navigator, shown = listOf("name", "email", "password", "password_confirmation"))
 
         TextButton(onClick = { navigator.visit("/login") }) { Text("Already have an account? Log in") }

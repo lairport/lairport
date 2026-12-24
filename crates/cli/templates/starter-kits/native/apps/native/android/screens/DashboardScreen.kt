@@ -23,7 +23,7 @@ fun DashboardScreen(props: AccountProps, navigator: NativeNavigator) {
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text("Welcome back, ${props.auth.user.name}.", style = MaterialTheme.typography.headlineSmall)
+        Heading("Welcome back, ${props.auth.user.name}.")
         StatusMessage(props.status)
 
         OutlinedButton(onClick = { navigator.visit("/settings/profile") }, modifier = Modifier.fillMaxWidth()) {

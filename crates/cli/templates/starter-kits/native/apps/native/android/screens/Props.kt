@@ -14,6 +14,14 @@ class StatusProps(val status: String?)
 @Serializable
 class AccountProps(val auth: Auth, val status: String?)
 
+/** The props of the page a password reset link opens. The token and the email come from the link. */
+@Serializable
+class ResetPasswordProps(val token: String, val email: String)
+
+/** The props of the page that asks a new user to verify their email address. */
+@Serializable
+class VerifyEmailProps(val email: String, val status: String?)
+
 @Serializable
 class Auth(val user: User)
 

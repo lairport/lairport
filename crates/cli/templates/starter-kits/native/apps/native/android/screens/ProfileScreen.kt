@@ -21,8 +21,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.autofill.ContentType
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.unit.dp
 
 /**
@@ -34,27 +37,26 @@ import androidx.compose.ui.unit.dp
 fun ProfileScreen(props: AccountProps, navigator: NativeNavigator) {
     var name by rememberSaveable { mutableStateOf(props.auth.user.name) }
     var email by rememberSaveable { mutableStateOf(props.auth.user.email) }
-    var password by remember { mutableStateOf("") }
-    var confirmingDelete by remember { mutableStateOf(false) }
+    var deleting by rememberSaveable { mutableStateOf(false) }
+
+    fun save() = navigator.post("/settings/profile", mapOf("_method" to "patch", "name" to name, "email" to email))
 
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text("Profile", style = MaterialTheme.typography.headlineSmall)
+        Heading("Profile")
         StatusMessage(props.status)
 
-        FormField(navigator, "name", "Name", name, { name = it })
-        FormField(navigator, "email", "Email address", email, { email = it }, KeyboardType.Email)
+        FormField(navigator, "name", "Name", name, { name = it }, ContentType.PersonFullName)
+        FormField(navigator, "email", "Email address", email, { email = it }, ContentType.Username, onDone = ::save)
         if (props.auth.user.email_verified_at == null) {
             Text("Your email address is unverified.", style = MaterialTheme.typography.bodySmall)
             TextButton(onClick = { navigator.post("/verify-email") }, enabled = !navigator.processing) {
                 Text("Resend the verification email")
             }
         }
-        SubmitButton(navigator, "Save") {
-            navigator.post("/settings/profile", mapOf("_method" to "patch", "name" to name, "email" to email))
-        }
+        SubmitButton(navigator, "Save", onClick = ::save)
         FormErrors(navigator, shown = listOf("name", "email", "password"))
 
         HorizontalDivider()
@@ -62,34 +64,52 @@ fun ProfileScreen(props: AccountProps, navigator: NativeNavigator) {
         OutlinedButton(onClick = { navigator.visit("/settings/appearance") }, modifier = Modifier.fillMaxWidth()) { Text("Appearance") }
 
         HorizontalDivider()
-        Text("Delete account", style = MaterialTheme.typography.titleMedium)
-        Text("Enter your password to delete your account and all of its data.", style = MaterialTheme.typography.bodySmall)
-        FormField(navigator, "password", "Password", password, { password = it }, KeyboardType.Password)
+        Heading("Delete account", MaterialTheme.typography.titleMedium)
+        Text("Delete your account and all of its data.", style = MaterialTheme.typography.bodySmall)
         Button(
-            onClick = { confirmingDelete = true },
-            enabled = password.isNotEmpty() && !navigator.processing,
-            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+            onClick = { deleting = true },
+            enabled = !navigator.processing,
+            colors = destructiveColors(),
             modifier = Modifier.fillMaxWidth(),
         ) {
             Text("Delete account")
         }
     }
 
-    // A destructive form asks first, as the web page's dialog does.
-    if (confirmingDelete) {
-        AlertDialog(
-            onDismissRequest = { confirmingDelete = false },
-            title = { Text("Delete your account?") },
-            text = { Text("This can't be undone.") },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirmingDelete = false
-                    navigator.post("/settings/profile", mapOf("_method" to "delete", "password" to password))
-                }) {
-                    Text("Delete account", color = MaterialTheme.colorScheme.error)
-                }
-            },
-            dismissButton = { TextButton(onClick = { confirmingDelete = false }) { Text("Cancel") } },
-        )
-    }
+    if (deleting) DeleteAccountDialog(navigator, onDismiss = { deleting = false })
 }
+
+/** Asks for the password first, as the web page's dialog does, and shows here when it is wrong. */
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+private fun DeleteAccountDialog(navigator: NativeNavigator, onDismiss: () -> Unit) {
+    var password by remember { mutableStateOf("") }
+
+    fun send() {
+        if (password.isNotEmpty()) navigator.post("/settings/profile", mapOf("_method" to "delete", "password" to password))
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        // A dialog is a window of its own, so UI tests need this here too.
+        modifier = Modifier.semantics { testTagsAsResourceId = true },
+        title = { Text("Delete your account?") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Enter your password to delete your account and all of its data. This can't be undone.")
+                FormField(navigator, "password", "Password", password, { password = it }, ContentType.Password, onDone = ::send)
+                FormErrors(navigator, shown = listOf("name", "email", "password"))
+            }
+        },
+        confirmButton = {
+            SubmitButton(navigator, "Delete account", password.isNotEmpty(), destructiveColors(), onClick = ::send)
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+@Composable
+private fun destructiveColors() = ButtonDefaults.buttonColors(
+    containerColor = MaterialTheme.colorScheme.error,
+    contentColor = MaterialTheme.colorScheme.onError,
+)
