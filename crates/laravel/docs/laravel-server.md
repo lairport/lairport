@@ -97,7 +97,7 @@ The offline plugin sends this header on the requests it queues. The [status](/st
 
 ## Sending Push Notifications
 
-The `lairport::push` module sends push notifications to the phones that register for them, through a notification channel named `Push`. Its `Device`, `PushMessage`, and `DeviceGone` types are the parts you use in your code. The [Push Notifications](/push-notifications/) guide shows the setup, and push is Beta on Android and Alpha on iOS.
+The `lairport::push` module sends push notifications to the phones that register for them, through a notification channel named `Push`. Its `Device`, `PushMessage`, and `DeviceGone` types are the parts you use in your code. The [Push Notifications](/push-notifications/) guide shows the setup, and push is Stable on Android and Alpha on iOS.
 
 ## Next Steps
 
