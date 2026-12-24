@@ -167,6 +167,24 @@ async fn the_second_page_has_the_rest(app: Application) -> laravel::Result<()> {
 }
 
 #[laravel::test]
+async fn a_note_that_moved_to_the_next_page_shows_once(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    Note::factory().count(25).for_(Note::user, &user).create().await?;
+
+    let list = app.get("/notes").acting_as(&user).await;
+    Note::factory().for_(Note::user, &user).create().await?;
+    let more = app.get("/notes?page=2").acting_as(&user).await;
+
+    let page = serde_json::to_value(more.assert_inertia().page()).unwrap();
+    // Inertia adds the rows of the next page to `notes.data`, except the ones that match on this key.
+    assert_eq!(page["mergeProps"], json!(["notes.data"]));
+    assert_eq!(page["matchPropsOn"], json!(["notes.data.id"]));
+    let last = list.assert_inertia().prop("notes.data.19.id").cloned();
+    more.assert_inertia().equals("notes.data.0.id", last);
+    Ok(())
+}
+
+#[laravel::test]
 async fn a_form_sent_twice_saves_one_note(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
     // A key belongs to the logged-in user, so this test needs a real login.

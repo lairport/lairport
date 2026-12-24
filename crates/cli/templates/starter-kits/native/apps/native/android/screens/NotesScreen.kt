@@ -62,6 +62,16 @@ fun NotesScreen(props: NotesProps, navigator: NativeNavigator) {
         }
     }
 
+    // A list with the same key twice would crash, so each note shows once whatever the server sends.
+    val notes = remember(props.notes) { props.notes.data.distinctBy { it.id } }
+
+    // Set while a page the user opened is on its way, so a search doesn't take its place.
+    var opening by remember { mutableStateOf(false) }
+    fun open(url: String) {
+        opening = true
+        navigator.visit(url)
+    }
+
     LazyColumn(Modifier.fillMaxSize(), list, contentPadding = PaddingValues(vertical = 16.dp)) {
         item(key = "top") {
             Column(
@@ -70,15 +80,15 @@ fun NotesScreen(props: NotesProps, navigator: NativeNavigator) {
             ) {
                 Heading("Notes")
                 StatusMessage(props.status)
-                SearchField(props.search.orEmpty(), navigator)
-                Button(onClick = { navigator.visit("/notes/create") }, modifier = Modifier.fillMaxWidth()) { Text("New note") }
+                SearchField(props.search.orEmpty(), opening, onType = { opening = false }, navigator)
+                Button(onClick = { open("/notes/create") }, modifier = Modifier.fillMaxWidth()) { Text("New note") }
             }
         }
-        if (props.notes.data.isEmpty()) {
+        if (notes.isEmpty()) {
             item(key = "empty") { NoNotes(props.search) }
         }
-        items(props.notes.data, key = { it.id }) { note ->
-            NoteRow(note.title, note.body) { navigator.visit("/notes/${note.id}") }
+        items(notes, key = { it.id }) { note ->
+            NoteRow(note.title, note.body) { open("/notes/${note.id}") }
             HorizontalDivider()
         }
         if (navigator.hasMore("notes")) {
@@ -98,7 +108,7 @@ fun NotesScreen(props: NotesProps, navigator: NativeNavigator) {
 
 /** Searches once the typing pauses. Each search takes the last one's place, so Back leaves the list. */
 @Composable
-private fun SearchField(search: String, navigator: NativeNavigator) {
+private fun SearchField(search: String, opening: Boolean, onType: () -> Unit, navigator: NativeNavigator) {
     val keyboard = LocalSoftwareKeyboardController.current
     var text by rememberSaveable { mutableStateOf(search) }
     var searched by rememberSaveable { mutableStateOf(search) }
@@ -108,15 +118,18 @@ private fun SearchField(search: String, navigator: NativeNavigator) {
         navigator.visit(if (text.isEmpty()) "/notes" else "/notes?search=${Uri.encode(text)}", replace = true, keepState = true)
     }
 
-    LaunchedEffect(text) {
+    LaunchedEffect(text, opening) {
         delay(300)
-        if (text != searched) find()
+        if (!opening && text != searched) find()
     }
 
     OutlinedTextField(
         value = text,
         // The server takes a search of up to 255 characters.
-        onValueChange = { text = it.take(255) },
+        onValueChange = {
+            text = it.take(255)
+            onType()
+        },
         label = { Text("Search notes") },
         singleLine = true,
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),

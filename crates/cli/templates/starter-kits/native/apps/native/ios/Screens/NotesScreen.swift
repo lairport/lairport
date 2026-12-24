@@ -22,7 +22,7 @@ struct NotesScreen: View {
                 Section {
                     StatusMessage(status: props.status)
                     searchField.id("search")
-                    Button("New note") { navigator.visit("/notes/create") }
+                    Button("New note") { visit("/notes/create") }
                 } header: {
                     Heading("Notes")
                 }
@@ -30,7 +30,7 @@ struct NotesScreen: View {
                 Section {
                     if props.notes.data.isEmpty { NoNotes(search: props.search ?? "") }
                     ForEach(props.notes.data) { note in
-                        NoteRow(title: note.title, text: note.body) { navigator.visit("/notes/\(note.id)") }
+                        NoteRow(title: note.title, text: note.body) { visit("/notes/\(note.id)") }
                             .onAppear { if props.notes.data.suffix(5).contains(where: { $0.id == note.id }) { loadMore() } }
                     }
                     // A new row for each page of notes, so it loads the next one when it appears.
@@ -49,8 +49,8 @@ struct NotesScreen: View {
         // Searches once the typing pauses.
         .task(id: text) {
             try? await Task.sleep(nanoseconds: 300_000_000)
-            // This screen stays under the next page, for Back. Leaving it ends the typing, and the
-            // search must not take that page's place.
+            // This screen stays under the next page, for Back. Opening a page ends the typing, and
+            // the search must not take that page's place.
             if !Task.isCancelled && typing && text != searched { find() }
         }
     }
@@ -83,6 +83,11 @@ struct NotesScreen: View {
         }
         .frame(maxWidth: .infinity, minHeight: 44)
         .onAppear { loadMore() }
+    }
+
+    private func visit(_ url: String) {
+        typing = false
+        navigator.visit(url)
     }
 
     private func loadMore() {

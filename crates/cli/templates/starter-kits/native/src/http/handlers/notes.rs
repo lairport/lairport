@@ -36,7 +36,9 @@ pub async fn index(Authenticated(user): Authenticated<User>, Query(NoteSearch { 
                     .order_by(Note::id.desc())
                     .simple_paginate(20)
                     .await
-            }),
+            })
+            // A new note moves the others down a page. A row the list already has isn't added again.
+            .match_on("data.id"),
         },
     )
 }

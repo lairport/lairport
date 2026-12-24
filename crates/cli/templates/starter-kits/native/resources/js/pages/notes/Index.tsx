@@ -63,7 +63,20 @@ function SearchField({ search }: { search: string }) {
     const [text, setText] = useState(search);
     const pause = useRef<ReturnType<typeof setTimeout>>(undefined);
 
-    useEffect(() => () => clearTimeout(pause.current), []);
+    useEffect(() => {
+        // A search would cancel the visit to a page the user just opened. Loading more rows and
+        // prefetching are async, and don't stop it.
+        const stopListening = router.on('before', ({ detail: { visit } }) => {
+            if (!visit.async) {
+                clearTimeout(pause.current);
+            }
+        });
+
+        return () => {
+            stopListening();
+            clearTimeout(pause.current);
+        };
+    }, []);
 
     function find(text: string) {
         setText(text);
