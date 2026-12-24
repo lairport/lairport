@@ -61,7 +61,7 @@ Start your app with a quick tunnel:
 lairport dev --tunnel
 ```
 
-The output includes an `App` address that starts with `https://`, and a QR code for it. Keep this command running. Quick tunnel addresses stop working when `dev` stops, and the next run gets a new one.
+The output includes an `App` address that starts with `https://`, and one QR code for it. You scan that code from your app in a later step. The link below the code is for invited testers of Lairport Preview, so you may ignore it. Keep this command running. Quick tunnel addresses stop working when `dev` stops, and the next run gets a new one.
 
 The `--tunnel` option needs `cloudflared` or Expose installed. Without either one, `dev` stops and names the program to install.
 
@@ -73,7 +73,7 @@ Build the development profile on Lairport Cloud:
 lairport build android --cloud --profile development
 ```
 
-The command uploads your project, builds it on our servers, and downloads the APK to `target/mobile-cloud`. If the app has no upload key in the cloud yet, the command asks before it creates one. When the APK is ready, the command prints a QR code. Scan it with your Android phone's camera to install the app. The link works without signing in for 24 hours.
+The command uploads your project, builds it on our servers, and downloads the APK to `target/mobile-cloud`. If the app has no upload key in the cloud yet, the command asks before it creates one. When the APK is ready, this command prints a QR code of its own. Scan it with your Android phone's camera to install the app. The link works without signing in for 24 hours.
 
 Android may ask you to allow installs from the app that opened the link. Allow it, then open the app from your home screen. Its name comes from `app.name` in `lairport.toml`, such as My App. The app shows a connect screen. Scan the QR code that `lairport dev --tunnel` prints, and your app opens.
 
