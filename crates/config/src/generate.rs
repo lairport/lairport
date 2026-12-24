@@ -47,10 +47,6 @@ pub const ANDROID_GOOGLE_SERVICES: &str = "gen/android/app/google-services.json"
 const GOOGLE_SERVICES_CLASSPATH: &str =
     "        classpath(\"com.google.gms:google-services:4.6.0\") // lairport: push-notifications";
 
-/// APNs, in the iOS app's entitlements, for push notifications. Xcode turns it into
-/// `production` when it signs a build for the App Store.
-const APS_ENVIRONMENT: &str = "\t<key>aps-environment</key>\n\t<string>development</string>\n";
-
 /// The APIs Apple asks a reason for that every iOS app uses: the shell stores the theme, Rust's
 /// file code reads file dates, the dialog plugin reads those of a picked file, and the runtime
 /// measures elapsed time.
@@ -5619,12 +5615,6 @@ impl Config {
         self.capabilities(identifier, urls, PHONES).swap_remove(0)
     }
 
-    /// The first of [`Self::capabilities`] for the desktop app, without the plugins that only some
-    /// desktop systems have.
-    pub fn desktop_capability(&self, identifier: &str, urls: &[String]) -> Value {
-        self.capabilities(identifier, urls, DESKTOPS).swap_remove(0)
-    }
-
     /// What the app adds to its user agent on `platform`, such as
     /// `Lairport/1.2.0 (android; header; tabs; actions; lairport/0.14.0)`, so the server can tell the
     /// app, its platform, its version, the chrome it draws natively, and the Lairport version that
@@ -6532,26 +6522,6 @@ dependencies {{
             None => lines.insert(start, family),
         }
         lines.join("\n") + "\n"
-    }
-
-    /// `entitlements`, the iOS app's `.entitlements` plist, with `aps-environment` when push
-    /// notifications are on. A value the developer set stays.
-    pub fn patch_ios_entitlements(&self, entitlements: &str) -> String {
-        let without = entitlements.replace(APS_ENVIRONMENT, "");
-        if !self.push_notifications() {
-            return without.replace("<dict>\n</dict>", "<dict/>");
-        }
-        if without.contains("<key>aps-environment</key>") {
-            return without;
-        }
-        if without.contains("<dict/>") {
-            without.replacen("<dict/>", &format!("<dict>\n{APS_ENVIRONMENT}</dict>"), 1)
-        } else {
-            match without.rfind("</dict>") {
-                Some(at) => format!("{}{APS_ENVIRONMENT}{}", &without[..at], &without[at..]),
-                None => without,
-            }
-        }
     }
 
     /// The levels in `[android]` for the Gradle block, which override the values in Tauri's

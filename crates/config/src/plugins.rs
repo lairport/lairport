@@ -137,8 +137,6 @@ pub struct Plugin {
     /// `@lairport/core` does nothing there instead. An app may install it on fewer: see
     /// [`Config::platforms_of`].
     pub platforms: &'static [Os],
-    /// Whether `platforms` has a desktop system.
-    pub desktop: bool,
     /// Who maintains the crate.
     pub maintainer: Maintainer,
     /// How far to rely on the plugin, on the least proven of its `platforms`.
@@ -176,17 +174,6 @@ pub struct Plugin {
 const SQLITE_REASONS: &[(&str, &str)] = &[("DiskSpace", "E174.1")];
 const USER_DEFAULTS_REASONS: &[(&str, &str)] = &[("UserDefaults", "CA92.1")];
 
-const fn has_desktop(platforms: &[Os]) -> bool {
-    let mut at = 0;
-    while at < platforms.len() {
-        if matches!(platforms[at], Os::Macos | Os::Windows | Os::Linux) {
-            return true;
-        }
-        at += 1;
-    }
-    false
-}
-
 /// One of the Tauri team's plugins.
 const fn plugin(
     key: &'static str,
@@ -206,7 +193,6 @@ const fn plugin(
         npm,
         requires: None,
         platforms,
-        desktop: has_desktop(platforms),
         maintainer: Maintainer::Tauri,
         stage: Stage::Stable,
         license: "MIT OR Apache-2.0",
@@ -823,11 +809,6 @@ impl Config {
             .collect();
         keys.dedup();
         keys
-    }
-
-    /// Whether `plugin` goes in the iOS and Android apps.
-    pub fn on_phones(&self, plugin: &Plugin) -> bool {
-        self.platforms_of(plugin).iter().any(|os| PHONES.contains(os))
     }
 
     /// Whether the `[permissions]` key is set.

@@ -1268,7 +1268,7 @@ fn native_files_carry_the_config() {
 
     // Only the app's own origin may call native code, including the app's own commands, not the
     // OAuth host in allowed_hosts.
-    let capability = config.capability("mobile", &[config.origin_pattern()]);
+    let capability = config.capabilities("mobile", &[config.origin_pattern()], PHONES).remove(0);
     assert_eq!(capability["remote"]["urls"], json!(["https://acme.com/*"]));
     // Tauri counts the server, the window's start URL, as local, so `local` must stay on.
     assert!(capability.get("local").is_none(), "{capability}");
@@ -1350,7 +1350,8 @@ fn native_files_carry_the_config() {
     let preview = Config::parse(&format!("{MINIMAL}preview = true\n"), "lairport.toml").unwrap();
     assert!(preview.plugins_rs().contains("const PREVIEW: bool = true;"));
     // Like every other app, it lets only its own server call native code from the start.
-    let urls = |config: &Config| config.capability("mobile", &config.native_origins())["remote"]["urls"].clone();
+    let urls =
+        |config: &Config| config.capabilities("mobile", &config.native_origins(), PHONES)[0]["remote"]["urls"].clone();
     assert_eq!(urls(&preview), json!([preview.origin_pattern()]));
     assert_eq!(urls(&Config::parse(MINIMAL, "lairport.toml").unwrap()), json!([preview.origin_pattern()]));
     let android = preview.android_plugin();
@@ -2147,7 +2148,7 @@ fn the_android_app_name_follows_lairport_toml_after_a_rename() {
 fn the_desktop_app_leaves_out_phone_only_plugins() {
     let config = Config::parse(FULL, "lairport.toml").unwrap();
 
-    let capability = config.desktop_capability("desktop", &[config.origin_pattern()]);
+    let capability = config.capabilities("desktop", &[config.origin_pattern()], DESKTOPS).remove(0);
     assert_eq!(capability["platforms"], json!(["linux", "macOS", "windows"]));
     assert_eq!(capability["remote"]["urls"], json!(["https://acme.com/*"]));
     assert_eq!(
@@ -2170,7 +2171,7 @@ fn the_desktop_app_leaves_out_phone_only_plugins() {
             "allow-app-commands"
         ])
     );
-    assert_eq!(config.capability("mobile", &[])["platforms"], json!(["iOS", "android"]));
+    assert_eq!(config.capabilities("mobile", &[], PHONES)[0]["platforms"], json!(["iOS", "android"]));
 
     let tauri = config.tauri_config();
     assert_eq!(tauri["mainBinaryName"], "acme", "not every app's Cargo package name, `mobile`");
@@ -2791,11 +2792,13 @@ fn core_permissions_match_the_adapter() {
     let Ok(adapter) = std::fs::read_to_string("../../packages/mobile/src/index.ts") else { return };
 
     let config = Config::parse(MINIMAL, "lairport.toml").unwrap();
-    let mut granted: Vec<String> = [config.capability("mobile", &[]), config.desktop_capability("desktop", &[])]
-        .iter()
-        .flat_map(|capability| capability["permissions"].as_array().unwrap().clone())
-        .map(|permission| permission.as_str().unwrap().to_owned())
-        .collect();
+    let mut granted: Vec<String> =
+        [config.capabilities("mobile", &[], PHONES), config.capabilities("desktop", &[], DESKTOPS)]
+            .iter()
+            .flatten()
+            .flat_map(|capability| capability["permissions"].as_array().unwrap().clone())
+            .map(|permission| permission.as_str().unwrap().to_owned())
+            .collect();
     granted.extend(lairport_config::PLUGINS.iter().flat_map(|plugin| plugin.permissions).map(|&name| name.to_owned()));
 
     // A name the page builds, such as `plugin:media|${command}`, leaves the command empty.
@@ -2996,7 +2999,7 @@ fn every_paid_plugin_matches_its_crate() {
         let manifest = std::fs::read_to_string(format!("../../premium/{}/Cargo.toml", plugin.key)).unwrap();
         let package = &manifest.parse::<toml::Table>().unwrap()["package"];
         assert_eq!(package["name"].as_str(), Some(plugin.crate_name));
-        assert_eq!((package["license"].as_str(), plugin.license), (Some("UNLICENSED"), "Proprietary"));
+        assert_eq!((package["license-file"].as_str(), plugin.license), (Some("../LICENSE"), "Proprietary"));
         assert!(package["version"].as_str().unwrap().starts_with(&format!("{}.", plugin.version)), "{}", plugin.key);
         let name = package["links"].as_str().unwrap().trim_start_matches("tauri-plugin-");
         assert_eq!(plugin.permissions, [format!("{name}:default")]);
@@ -3103,15 +3106,11 @@ fn push_takes_the_phones_from_the_notification_plugin() {
     };
     let local = with("notification = true\n");
     assert_eq!(local.platforms_of(notification), EVERYWHERE);
-    assert!(local.on_phones(notification));
 
     let both = with("notification = true\npush-notifications = true\n");
     assert_eq!(both.platforms_of(notification), DESKTOPS);
-    assert!(!both.on_phones(notification));
 
     for plugin in PLUGINS {
-        let desktop = plugin.platforms.iter().any(|os| DESKTOPS.contains(os));
-        assert_eq!(plugin.desktop, desktop, "{}", plugin.key);
         assert_eq!(local.platforms_of(plugin), plugin.platforms, "{}", plugin.key);
     }
 }
@@ -3140,7 +3139,7 @@ fn secure_storage_is_granted_and_its_secrets_stay_out_of_backups() {
     let plugin = config.enabled_plugins().into_iter().find(|plugin| plugin.key == "secure-storage").unwrap();
     assert_eq!(plugin.registry, Some("lairport"));
 
-    let capability = config.capability("mobile", &[config.origin_pattern()]);
+    let capability = config.capabilities("mobile", &[config.origin_pattern()], PHONES).remove(0);
     assert!(capability["permissions"].as_array().unwrap().contains(&json!("lairport-secure-storage:default")));
     assert!(
         config
@@ -3168,9 +3167,9 @@ fn the_camera_comes_from_crates_io_and_the_gallery_needs_no_permission() {
     let plugin = config.enabled_plugins().into_iter().find(|plugin| plugin.key == "camera").unwrap();
     assert_eq!((plugin.crate_name, plugin.registry, plugin.version), ("lairport-camera", None, "=0.2.0-alpha.1"));
     assert!(!config.info_plist().contains("NSPhotoLibraryAddUsageDescription"));
-    assert!(!plugin.desktop);
+    assert_eq!(plugin.platforms, PHONES);
 
-    let capability = config.capability("mobile", &[config.origin_pattern()]);
+    let capability = config.capabilities("mobile", &[config.origin_pattern()], PHONES).remove(0);
     assert!(capability["permissions"].as_array().unwrap().contains(&json!("lairport-camera:default")));
     assert!(config.plugins_rs().contains("#[cfg(mobile)]\n    let builder = builder.plugin(lairport_camera::init());"));
     assert!(!config.android_permissions().iter().any(|permission| permission.contains("CAMERA")));
@@ -3197,9 +3196,9 @@ fn the_share_sheet_comes_from_crates_io_and_needs_no_permission() {
     let config = Config::parse(&format!("{MINIMAL}\n[plugins]\nshare = true\n"), "lairport.toml").unwrap();
     let plugin = config.enabled_plugins().into_iter().find(|plugin| plugin.key == "share").unwrap();
     assert_eq!((plugin.crate_name, plugin.registry, plugin.version), ("lairport-share", None, "=0.2.0-alpha.1"));
-    assert!(!plugin.desktop);
+    assert_eq!(plugin.platforms, PHONES);
 
-    let capability = config.capability("mobile", &[config.origin_pattern()]);
+    let capability = config.capabilities("mobile", &[config.origin_pattern()], PHONES).remove(0);
     assert!(capability["permissions"].as_array().unwrap().contains(&json!("lairport-share:default")));
     assert!(config.plugins_rs().contains("#[cfg(mobile)]\n    let builder = builder.plugin(lairport_share::init());"));
 }
@@ -3209,9 +3208,9 @@ fn the_in_app_browser_comes_from_crates_io_and_needs_no_permission() {
     let config = Config::parse(&format!("{MINIMAL}\n[plugins]\nbrowser = true\n"), "lairport.toml").unwrap();
     let plugin = config.enabled_plugins().into_iter().find(|plugin| plugin.key == "browser").unwrap();
     assert_eq!((plugin.crate_name, plugin.registry, plugin.version), ("lairport-browser", None, "=0.2.0-alpha.1"));
-    assert!(!plugin.desktop);
+    assert_eq!(plugin.platforms, PHONES);
 
-    let capability = config.capability("mobile", &[config.origin_pattern()]);
+    let capability = config.capabilities("mobile", &[config.origin_pattern()], PHONES).remove(0);
     assert!(capability["permissions"].as_array().unwrap().contains(&json!("lairport-browser:default")));
     assert!(
         config.plugins_rs().contains("#[cfg(mobile)]\n    let builder = builder.plugin(lairport_browser::init());")
@@ -3223,9 +3222,9 @@ fn the_keyboard_comes_from_crates_io_and_needs_no_permission() {
     let config = Config::parse(&format!("{MINIMAL}\n[plugins]\nkeyboard = true\n"), "lairport.toml").unwrap();
     let plugin = config.enabled_plugins().into_iter().find(|plugin| plugin.key == "keyboard").unwrap();
     assert_eq!((plugin.crate_name, plugin.registry, plugin.version), ("lairport-keyboard", None, "=0.2.0-alpha.1"));
-    assert!(!plugin.desktop);
+    assert_eq!(plugin.platforms, PHONES);
 
-    let capability = config.capability("mobile", &[config.origin_pattern()]);
+    let capability = config.capabilities("mobile", &[config.origin_pattern()], PHONES).remove(0);
     assert!(capability["permissions"].as_array().unwrap().contains(&json!("lairport-keyboard:default")));
     assert!(
         config.plugins_rs().contains("#[cfg(mobile)]\n    let builder = builder.plugin(lairport_keyboard::init());")
@@ -3238,7 +3237,7 @@ fn the_device_plugin_comes_from_crates_io_for_phones_only() {
     let plugin = config.enabled_plugins().into_iter().find(|plugin| plugin.key == "device").unwrap();
     assert_eq!((plugin.crate_name, plugin.registry, plugin.requires), ("lairport-device", None, None));
 
-    let capability = config.capability("mobile", &[config.origin_pattern()]);
+    let capability = config.capabilities("mobile", &[config.origin_pattern()], PHONES).remove(0);
     assert!(capability["permissions"].as_array().unwrap().contains(&json!("lairport-device:default")));
     assert!(config.plugins_rs().contains("#[cfg(mobile)]\n    let builder = builder.plugin(lairport_device::init());"));
 }
@@ -3249,7 +3248,7 @@ fn the_review_plugin_comes_from_crates_io_for_phones_only() {
     let plugin = config.enabled_plugins().into_iter().find(|plugin| plugin.key == "review").unwrap();
     assert_eq!((plugin.crate_name, plugin.registry, plugin.requires), ("lairport-review", None, None));
 
-    let capability = config.capability("mobile", &[config.origin_pattern()]);
+    let capability = config.capabilities("mobile", &[config.origin_pattern()], PHONES).remove(0);
     assert!(capability["permissions"].as_array().unwrap().contains(&json!("lairport-review:default")));
     assert!(config.plugins_rs().contains("#[cfg(mobile)]\n    let builder = builder.plugin(lairport_review::init());"));
 }
@@ -3260,7 +3259,7 @@ fn the_media_player_comes_from_crates_io_and_plays_in_the_background_on_ios() {
     let plugin = config.enabled_plugins().into_iter().find(|plugin| plugin.key == "media").unwrap();
     assert_eq!((plugin.crate_name, plugin.registry, plugin.requires), ("lairport-media", None, None));
 
-    let capability = config.capability("mobile", &[config.origin_pattern()]);
+    let capability = config.capabilities("mobile", &[config.origin_pattern()], PHONES).remove(0);
     assert!(capability["permissions"].as_array().unwrap().contains(&json!("lairport-media:default")));
     assert!(config.plugins_rs().contains("#[cfg(mobile)]\n    let builder = builder.plugin(lairport_media::init());"));
     assert!(
@@ -3309,7 +3308,7 @@ fn the_microphone_comes_from_crates_io_and_needs_its_reason() {
         ("lairport-microphone", None, Some("microphone"))
     );
 
-    let capability = config.capability("mobile", &[config.origin_pattern()]);
+    let capability = config.capabilities("mobile", &[config.origin_pattern()], PHONES).remove(0);
     assert!(capability["permissions"].as_array().unwrap().contains(&json!("lairport-microphone:default")));
     assert!(
         config.plugins_rs().contains("#[cfg(mobile)]\n    let builder = builder.plugin(lairport_microphone::init());")
@@ -3329,7 +3328,7 @@ fn biometric_login_needs_the_biometrics_reason() {
         "lairport.toml",
     )
     .unwrap();
-    let capability = config.capability("mobile", &[config.origin_pattern()]);
+    let capability = config.capabilities("mobile", &[config.origin_pattern()], PHONES).remove(0);
     assert!(capability["permissions"].as_array().unwrap().contains(&json!("lairport-biometric-login:default")));
     assert!(config.plugins_rs().contains("builder.plugin(lairport_biometric_login::init())"));
     assert!(config.android_backup_rules()[0].contents.contains(r#"path="lairport_biometric_login.xml""#));
@@ -3338,7 +3337,7 @@ fn biometric_login_needs_the_biometrics_reason() {
 #[test]
 fn sqlite_is_granted_and_its_database_stays_in_backups() {
     let config = Config::parse(&format!("{MINIMAL}\n[plugins]\nsqlite = true\n"), "lairport.toml").unwrap();
-    let capability = config.capability("mobile", &[config.origin_pattern()]);
+    let capability = config.capabilities("mobile", &[config.origin_pattern()], PHONES).remove(0);
     assert!(capability["permissions"].as_array().unwrap().contains(&json!("lairport-sqlite:default")));
     assert!(config.plugins_rs().contains("builder.plugin(lairport_sqlite::init())"));
     assert!(!config.android_backup_rules()[0].contents.contains("databases"));
@@ -3347,7 +3346,7 @@ fn sqlite_is_granted_and_its_database_stays_in_backups() {
 #[test]
 fn offline_is_granted_and_its_outbox_stays_out_of_backups() {
     let config = Config::parse(&format!("{MINIMAL}\n[plugins]\noffline = true\n"), "lairport.toml").unwrap();
-    let capability = config.capability("mobile", &[config.origin_pattern()]);
+    let capability = config.capabilities("mobile", &[config.origin_pattern()], PHONES).remove(0);
     assert!(capability["permissions"].as_array().unwrap().contains(&json!("lairport-offline:default")));
     assert!(config.plugins_rs().contains("builder.plugin(lairport_offline::init())"));
     for rules in config.android_backup_rules() {
@@ -4023,21 +4022,6 @@ fn push_notifications_set_up_firebase_on_android_and_apns_on_ios() {
     assert!(screens.android_plugin().contains("private var screens: ScreenHost? = LairportScreens(activity)"));
     assert!(off.android_plugin().contains("private var screens: ScreenHost? = null"));
     assert!(!off.android_screens().contains("import"), "a WebView-only app compiles no Compose");
-
-    // Tauri's entitlements start empty; aps-environment comes and goes with push.
-    let empty = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\">\n<dict/>\n</plist>\n";
-    let entitled = on.patch_ios_entitlements(empty);
-    assert!(
-        entitled.contains("<dict>\n\t<key>aps-environment</key>\n\t<string>development</string>\n</dict>"),
-        "{entitled}"
-    );
-    assert_eq!(on.patch_ios_entitlements(&entitled), entitled);
-    assert_eq!(off.patch_ios_entitlements(&entitled), empty);
-    let groups = "<plist version=\"1.0\">\n<dict>\n\t<key>com.apple.security.application-groups</key>\n\t<array/>\n</dict>\n</plist>\n";
-    assert!(on.patch_ios_entitlements(groups).contains("<array/>\n\t<key>aps-environment</key>"));
-    let production =
-        groups.replace("<array/>\n", "<array/>\n\t<key>aps-environment</key>\n\t<string>production</string>\n");
-    assert_eq!(on.patch_ios_entitlements(&production), production, "a value the developer set stays");
 }
 
 #[test]
@@ -6218,7 +6202,7 @@ fn a_saved_screens_form_waits_on_the_phone_with_the_offline_plugin() {
         assert_eq!(page.matches(include_str!("../src/queue.js")).count(), 1, "{page}");
     }
     // Tauri counts the offline page as local, so the capability of the server's pages is its own too.
-    let capability = with.capability("mobile", &[with.origin_pattern()]);
+    let capability = with.capabilities("mobile", &[with.origin_pattern()], PHONES).remove(0);
     assert!(capability["permissions"].as_array().unwrap().contains(&json!("lairport-offline:default")));
     assert!(capability.get("local").is_none(), "{capability}");
 
@@ -7146,7 +7130,7 @@ fn both_addresses_of_a_site_that_moves_are_the_apps_own() {
     let config = Config::parse(&moving, "lairport.toml").unwrap();
     let origins = config.native_origins();
     assert_eq!(origins, ["https://acme.com/*", "https://acme.io/*"]);
-    assert_eq!(config.capability("mobile", &origins)["remote"]["urls"], json!(origins));
+    assert_eq!(config.capabilities("mobile", &origins, PHONES)[0]["remote"]["urls"], json!(origins));
     for file in config.generated_files(&[]) {
         if matches!(file.path.as_str(), "capabilities/mobile.json" | "capabilities/desktop.json") {
             assert!(file.contents.contains("https://acme.io/*"), "{}", file.path);
