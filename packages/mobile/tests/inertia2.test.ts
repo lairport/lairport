@@ -345,6 +345,42 @@ describe.each<[Version]>([[2], [3]])('with Inertia %i', (version) => {
             expect(await paused()).toBe(false);
         });
 
+        // Inertia 2 asks for the deferred props before it says that the page is there.
+        it('does not wait after a form or a visit that lands on a page with deferred props', async () => {
+            const deferredProps = { default: ['stats'] };
+            // Each `init()` of an earlier test has the router ask once more, so there can be several.
+            const stats = () => requests.at(-1)!.answer(200, page('/home', { stats: 1 }), inertia);
+            await load(version, '/login', user(1));
+            await answered(page('/home', user(2), { deferredProps }), () => router.post('/login', {}));
+            expect(requests.at(-1)).toMatchObject({ method: 'get', headers: { 'X-Inertia-Partial-Data': 'stats' } });
+            expect(userChanges()).toBe(1);
+            expect(await paused()).toBe(false);
+            await stats();
+            expect(await owner()).toBe('2');
+
+            await answered(page('/home', user(3), { deferredProps }), () => router.visit('/home'));
+            expect(userChanges()).toBe(2);
+            expect(await owner()).toBe('3');
+        });
+
+        it('does not wait after a form with errors on a page with deferred props', async () => {
+            await load(version, '/home', user(1));
+            const errors = { title: 'Required' };
+            await answered(page('/home', { ...user(1), errors }, { deferredProps: { default: ['stats'] } }), () => router.post('/home', {}));
+            expect(await paused()).toBe(false);
+        });
+
+        it('does not wait after a form while the page reloads a part of itself', async () => {
+            await load(version, '/home', user(1));
+            router.reload({ only: ['stats'] });
+            await answered(page('/home', { ...user(1), stats: 1 }), () => router.reload({ only: ['other'] }));
+            router.post('/home', {});
+            await settle();
+            await requests[2].answer(200, page('/home', user(2)), inertia);
+            expect(await paused()).toBe(false);
+            expect(await owner()).toBe('2');
+        });
+
         it('is the last known user on a page that a full load takes from the history', async () => {
             await connect(version, '/a');
             (globals.window as Window).sessionStorage.setItem('lairport.user', JSON.stringify({ user: { id: '2' } }));
@@ -440,6 +476,36 @@ describe.each<[Version]>([[2], [3]])('with Inertia %i', (version) => {
             await requests.find(({ url }) => url.endsWith('/1'))!.answer(500);
             expect(events).toEqual([version === 3 ? 'httpException' : 'invalid']);
             expect(failures()).toEqual([]);
+        });
+
+        it("a failed poll of the page is not taken for the screen's reload of the same URL", async () => {
+            const handled: boolean[] = [];
+            for (const name of ['invalid', 'httpException']) {
+                (globals.document as EventTarget).addEventListener(`inertia:${name}`, (event) => {
+                    handled.push(event.defaultPrevented);
+                    event.preventDefault();
+                });
+            }
+            shell.__lairportReload();
+            router.reload();
+            await settle();
+            expect(requests[0].url).toBe(requests[1].url);
+            await requests[1].answer(500);
+            expect(handled).toEqual([false]);
+            expect(failures()).toEqual([]);
+            await requests[0].answer(503);
+            expect(failures()).toEqual([{ status: 503 }]);
+        });
+
+        // Inertia 2 asks again, because it compares the callbacks of the two visits.
+        it.runIf(version === 3)('a visit opens a page that Inertia prefetched', async () => {
+            router.prefetch('/notes/1', {}, { cacheFor: 60_000 });
+            await settle();
+            await requests[0].answer(200, page('/notes/1'), inertia);
+            shell.__lairportVisit('/notes/1');
+            await settle();
+            expect(requests).toHaveLength(1);
+            expect(shell.__lairportPage).toMatchObject({ url: '/notes/1' });
         });
 
         it('more rows come after the ones it has', async () => {

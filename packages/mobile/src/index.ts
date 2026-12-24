@@ -6542,8 +6542,7 @@ interface InertiaResponse {
 
 /** The parts of an Axios request that tell which visit sent it. */
 interface SentRequest {
-    method?: string;
-    url?: string;
+    headers?: Record<string, unknown>;
 }
 
 /** The parts of Inertia's router that the app's tab bar, sheets, and native screens use. */
@@ -6567,6 +6566,7 @@ interface InertiaPage {
     url: string;
     props: Record<string, unknown>;
     scrollProps?: Record<string, { pageName: string; nextPage: string | number | null }>;
+    deferredProps?: Record<string, string[]>;
 }
 
 /** The parts of an Inertia visit about to start that the app reads. Older Inertia versions lack some. */
@@ -6589,8 +6589,11 @@ interface InertiaVisit {
     method: string;
     only?: string[];
     except?: string[];
+    headers?: Record<string, string>;
     cancelled?: boolean;
     interrupted?: boolean;
+    /** Called with the page of its answer, just before the `beforeUpdate` event. */
+    onBeforeUpdate?: (page: InertiaPage) => unknown;
 }
 
 interface RouterWindow {
@@ -6706,31 +6709,39 @@ function tellFailure(visit: string, status: number, reason?: 'expired'): void {
     tellApp('plugin:lairport|visit_failed', { status, ...(reason && { reason }) });
 }
 
+/** Names the visit of a native screen that sent a request, in Inertia 2. */
+const VISIT_HEADER = 'X-Lairport-Visit';
+
 /**
  * Inertia's router for the visits of native screens. Inertia 2 has no `onHttpException` and
  * `onNetworkError`, only an event for every visit of the page, so this finds the visit that sent
  * the request. Inertia 3 calls both itself and fires neither event.
  */
 function screenRouter(router: InertiaRouter): Pick<InertiaRouter, 'visit' | 'reload'> {
-    const running = new Map<InertiaVisit, InertiaVisitOptions>();
+    const running = new Map<string, InertiaVisitOptions>();
+    let lastId = 0;
     const tracked = (options: InertiaVisitOptions): InertiaVisitOptions => {
-        let started: InertiaVisit | undefined;
+        const id = String(++lastId);
 
         return {
             ...options,
             onStart: (visit) => {
-                started = visit;
-                running.set(visit, options);
+                // The page can ask for the same URL, such as with a poll, so the request says whose it
+                // is. In the options, the header would keep Inertia 3 from using a prefetched page.
+                if (visit.id === undefined) {
+                    visit.headers = { ...visit.headers, [VISIT_HEADER]: id };
+                    running.set(id, options);
+                }
+
                 options.onStart?.(visit);
             },
             onFinish: () => {
-                running.delete(started!);
+                running.delete(id);
                 options.onFinish?.();
             },
         };
     };
-    const optionsOf = (request?: SentRequest) =>
-        [...running].find(([{ method, url }]) => request?.method === method && request.url === url.href.split('#')[0])?.[1];
+    const optionsOf = (request?: SentRequest) => running.get(String(request?.headers?.[VISIT_HEADER]));
     router.on('invalid', (event) => {
         const { response } = event.detail;
 
@@ -7042,15 +7053,49 @@ export function connectRouter(router: InertiaRouter): void {
             sendHeaderItems();
         }
     };
-    // The visits that run now, by their ID. Inertia 2 gives them none, and doesn't say which one an
-    // answer belongs to.
+    // The visits that run now, by their ID. Inertia 2 gives them none.
     const visits = new Map<string | InertiaVisit, InertiaVisit>();
+    // The page of the answer that is about to show, which the `error` event of Inertia 2 lacks, and
+    // the visit it answers.
+    let arriving: { page: InertiaPage; visit?: InertiaVisit } | undefined;
+    let answering: InertiaVisit | undefined;
+    router.on('beforeUpdate', (event) => {
+        arriving = { page: event.detail.page, visit: answering };
+        answering = undefined;
+    });
+    // The visits that an answer can belong to: one, unless Inertia is older than 2.2. By the time
+    // Inertia 2 tells of a page, the reloads for its deferred props run too, and they didn't bring it.
+    const answeredBy = (page?: InertiaPage, visitId?: string): InertiaVisit[] => {
+        const visit = visitId === undefined ? arriving?.visit : visits.get(visitId);
+
+        if (visit || visitId !== undefined) {
+            return visit ? [visit] : [];
+        }
+
+        const deferred = Object.values(page?.deferredProps ?? {}).map(String);
+
+        return [...visits.values()].filter(({ only = [] }) => !deferred.includes(String(only)));
+    };
+    // The forms that no page object has answered yet. When an answer can belong to one of several
+    // visits, a form still counts as unanswered, so offline requests wait for one more page.
+    const unanswered = new Set<string | InertiaVisit>();
     // Reads the user from an answer, unless it's a partial one that left the user out. Inertia fills
     // such a page up with the props it had, which after going back can name a user who has left.
-    const readAnswer = (page: InertiaPage, visitId?: string) => {
+    const readAnswer = (page: InertiaPage | undefined, visitId?: string) => {
+        const sources = answeredBy(page, visitId);
+        arriving = undefined;
+
+        if (sources.length === 1) {
+            unanswered.delete(sources[0].id ?? sources[0]);
+        }
+
+        if (!page) {
+            return false;
+        }
+
         const names = (props: string[]) => props.some((prop) => ['auth', 'auth.user', 'auth.user.id'].includes(prop));
         const asksUser = ({ only = [], except = [] }: InertiaVisit) => (only.length === 0 || names(only)) && !names(except);
-        const asked = [...visits].every(([key, visit]) => (visitId !== undefined && key !== visitId) || asksUser(visit));
+        const asked = sources.every(asksUser);
 
         // The server can still send the user, such as with the login page after the session ended.
         const last = page === shell.__lairportPage ? pageBefore : (shell.__lairportPage as InertiaPage | undefined);
@@ -7082,32 +7127,13 @@ export function connectRouter(router: InertiaRouter): void {
             sendHeaderItems(true);
         }
     });
-    // The page of the answer that is about to show, which the `error` event of Inertia 2 lacks.
-    let arriving: InertiaPage | undefined;
-    router.on('beforeUpdate', (event) => {
-        arriving = event.detail.page;
-    });
-    // The forms that no page object has answered yet. When Inertia 2 answers one of several visits, a
-    // form still counts as unanswered, so offline requests wait for one more page.
-    const unanswered = new Set<string | InertiaVisit>();
-    const answered = (visitId?: string) => {
-        arriving = undefined;
-
-        if (visitId !== undefined) {
-            unanswered.delete(visitId);
-        } else if (visits.size <= 1) {
-            unanswered.clear();
-        }
-    };
     router.on('success', (event) => {
         const { page, visitId } = event.detail;
-        answered(visitId);
         changed(page, readAnswer(page, visitId));
     });
     router.on('error', (event) => {
-        const answer = event.detail.page ?? arriving;
-        answered(event.detail.visitId);
-        const userChanged = answer !== undefined && readAnswer(answer, event.detail.visitId);
+        const answer = event.detail.page ?? arriving?.page;
+        const userChanged = readAnswer(answer, event.detail.visitId);
         const last = shell.__lairportPage as InertiaPage | undefined;
         const page = answer ?? (last && { ...last, props: { ...last.props, errors: event.detail.errors } });
         if (page) {
@@ -7120,6 +7146,15 @@ export function connectRouter(router: InertiaRouter): void {
     router.on('start', (event) => {
         const { visit } = event.detail;
         visits.set(visit.id ?? visit, visit);
+
+        if (visit.id === undefined) {
+            const { onBeforeUpdate } = visit;
+            visit.onBeforeUpdate = (page) => {
+                answering = visit;
+
+                return onBeforeUpdate?.(page);
+            };
+        }
 
         if (visit.method !== 'get') {
             loginsRunning++;
@@ -7135,6 +7170,11 @@ export function connectRouter(router: InertiaRouter): void {
         const lost = visitLost;
         visitLost = false;
         visits.delete(visit.id ?? visit);
+
+        // The page of its answer never showed, such as when its code failed to load.
+        if (arriving?.visit === visit) {
+            arriving = undefined;
+        }
 
         if (method !== 'get') {
             loginsRunning = Math.max(0, loginsRunning - 1);
