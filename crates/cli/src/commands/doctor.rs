@@ -7,7 +7,9 @@ use std::process::Command;
 use lairport_config::{Config, ConfigError};
 use miette::{Result, miette};
 use semver::Version;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use ureq::ResponseExt;
 
 use crate::commands::sync;
 use crate::commands::upgrade::{self, Skew};
@@ -1000,66 +1002,319 @@ pub(crate) fn app_link_checks(config: &Config) -> Vec<Check> {
         );
         return checks;
     }
-    let paste = serde_json::json!([{
-        "relation": ["delegate_permission/common.handle_all_urls", "delegate_permission/common.get_login_creds"],
-        "target": { "namespace": "android_app", "package_name": config.app.id, "sha256_cert_fingerprints": wanted },
-    }]);
-    let agent: ureq::Agent = ureq::Agent::config_builder()
+    for host in &config.deep_links.hosts {
+        checks.push(asset_links_check(config, &wanted, &play, host, &format!("https://{host}")));
+    }
+    checks
+}
+
+/// Whether the assetlinks.json at `origin`, which is `host`'s, lists the `wanted` keys. `play` are
+/// the ones Google Play signs with.
+fn asset_links_check(config: &Config, wanted: &[String], play: &[String], host: &str, origin: &str) -> Check {
+    const G: &str = "Release";
+    let file = lairport_config::FILE_NAME;
+    let url = format!("{origin}/.well-known/assetlinks.json");
+    let links = live_json(&url);
+    // The keys that no statement for the app gives `relation`.
+    let lacking = |relation: &str| -> Vec<&str> {
+        let relation = format!("delegate_permission/common.{relation}");
+        let listed: Vec<String> = links
+            .iter()
+            .flat_map(|links| {
+                fingerprints_where(links, |statement| {
+                    statement["target"]["package_name"] == config.app.id.as_str()
+                        && statement["relation"].as_array().is_some_and(|all| all.iter().any(|each| *each == relation))
+                })
+            })
+            .collect();
+        wanted.iter().filter(|key| !listed.contains(key)).map(String::as_str).collect()
+    };
+    let missing = lacking("handle_all_urls");
+    let mut served = config.clone();
+    served.deep_links.android_fingerprints = wanted.to_vec();
+    let paste = served.asset_links().unwrap_or_default();
+    // lairport-laravel serves android_fingerprints, so a missing Play key goes there.
+    let unset: Vec<String> = missing
+        .iter()
+        .filter(|key| {
+            play.iter().any(|each| each == *key)
+                && !config.deep_links.android_fingerprints.iter().any(|each| each.eq_ignore_ascii_case(key))
+        })
+        .map(|key| format!("\"{key}\""))
+        .collect();
+    let fix = match unset.as_slice() {
+        [] => format!("serve this at {url}: {paste}"),
+        keys => format!(
+            "add {} to android_fingerprints under [deep_links] in {file} and deploy, so lairport-laravel serves it, or serve this at {url}: {paste}",
+            keys.join(", ")
+        ),
+    };
+    let name = format!("{host} assetlinks.json");
+    if links.is_none() {
+        return Check::fail(G, name, format!("{url} can't be read")).hint(fix);
+    }
+    if !missing.is_empty() {
+        return Check::fail(G, name, format!("doesn't list {}", missing.join(", "))).hint(fix);
+    }
+    let no_passkeys = if config.deep_links.credentials { lacking("get_login_creds") } else { Vec::new() };
+    if !no_passkeys.is_empty() {
+        return Check::warn(
+            G,
+            name,
+            format!(
+                "links open the app, but its passkeys won't work: get_login_creds is missing for {}",
+                no_passkeys.join(", ")
+            ),
+        )
+        .hint(format!("{fix}. Without passkeys, set `credentials = false` under [deep_links] in {file} instead"));
+    }
+    Check::ok(G, name, format!("lists {} key(s) for {}", wanted.len(), config.app.id))
+}
+
+/// The key fingerprints, in capitals, of the statements in an assetlinks.json that `matches`.
+fn fingerprints_where(links: &Value, matches: impl Fn(&Value) -> bool) -> Vec<String> {
+    let statements = links.as_array().into_iter().flatten().filter(|statement| matches(statement));
+    let keys = statements.filter_map(|statement| statement["target"]["sha256_cert_fingerprints"].as_array()).flatten();
+    keys.filter_map(|key| key.as_str().map(str::to_uppercase)).collect()
+}
+
+/// Whether iOS opens the links of `host`, whose address is `origin`, in the app that `team` signs:
+/// its live apple-app-site-association must list the app.
+fn apple_link_check(config: &Config, team: &str, host: &str, origin: &str) -> Check {
+    const G: &str = "Release";
+    let app_id = format!("{team}.{}", config.app.id);
+    let url = format!("{origin}/.well-known/apple-app-site-association");
+    let mut served = config.clone();
+    served.ios.team_id = Some(team.to_owned());
+    let paste = served.apple_app_site_association().unwrap_or_default();
+    let file = lairport_config::FILE_NAME;
+    let deploy = match &config.ios.team_id {
+        Some(_) => format!("deploy {file} with your server"),
+        None => format!("set `team_id = \"{team}\"` under [ios] in {file} and deploy it with your server"),
+    };
+    let fix = format!("{deploy}, so lairport-laravel serves the file, or serve this at {url}: {paste}");
+    let name = format!("{host} apple-app-site-association");
+    // Apple doesn't follow a redirect to this file.
+    let response = live_agent().get(&url).config().max_redirects(0).build().call();
+    if response.as_ref().is_ok_and(|response| response.status().is_redirection()) {
+        return Check::fail(G, name, format!("{url} redirects, which Apple doesn't follow")).hint(fix);
+    }
+    let Some(association) = response.ok().and_then(json_body) else {
+        return Check::fail(G, name, format!("{url} can't be read")).hint(fix);
+    };
+    let details = association["applinks"]["details"].as_array().into_iter().flatten();
+    // `appID` is the older spelling, for one app.
+    let mut listed = details
+        .flat_map(|detail| detail["appIDs"].as_array().into_iter().flatten().chain(std::iter::once(&detail["appID"])));
+    match listed.any(|each| *each == app_id) {
+        true => Check::ok(G, name, format!("lists {app_id}")),
+        false => Check::fail(G, name, format!("doesn't list {app_id}")).hint(fix),
+    }
+}
+
+/// Asks a live server, which has 10 seconds for the whole answer.
+fn live_agent() -> ureq::Agent {
+    ureq::Agent::config_builder()
         .http_status_as_error(false)
         .timeout_global(Some(std::time::Duration::from_secs(10)))
         .build()
-        .into();
-    for host in &config.deep_links.hosts {
-        let url = format!("https://{host}/.well-known/assetlinks.json");
-        let listed: Option<Vec<String>> = agent
-            .get(&url)
-            .call()
-            .ok()
-            .filter(|response| response.status().is_success())
-            .and_then(|mut response| response.body_mut().read_json::<serde_json::Value>().ok())
-            .map(|links| {
-                links
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter(|statement| statement["target"]["package_name"] == config.app.id.as_str())
-                    .flat_map(|statement| {
-                        statement["target"]["sha256_cert_fingerprints"].as_array().cloned().unwrap_or_default()
-                    })
-                    .filter_map(|key| key.as_str().map(str::to_uppercase))
-                    .collect()
-            });
-        let missing: Vec<&str> = wanted
-            .iter()
-            .filter(|key| !listed.as_ref().is_some_and(|keys| keys.contains(key)))
-            .map(String::as_str)
-            .collect();
-        // lairport-laravel serves android_fingerprints, so a missing Play key goes there.
-        let unset: Vec<&str> = missing
-            .iter()
-            .copied()
-            .filter(|key| {
-                play.iter().any(|each| each == key)
-                    && !config.deep_links.android_fingerprints.iter().any(|each| each.eq_ignore_ascii_case(key))
-            })
-            .collect();
-        let fix = match unset.as_slice() {
-            [] => format!("serve this at {url}: {paste}"),
-            keys => format!(
-                "add {} to android_fingerprints under [deep_links] in {file} and deploy, so lairport-laravel serves it, or serve this at {url}: {paste}",
-                keys.iter().map(|key| format!("\"{key}\"")).collect::<Vec<_>>().join(", ")
-            ),
-        };
-        let name = format!("{host} assetlinks.json");
-        match listed {
-            None => checks.push(Check::fail(G, name, format!("{url} can't be read")).hint(fix)),
-            Some(_) if missing.is_empty() => {
-                checks.push(Check::ok(G, name, format!("lists {} key(s) for {}", wanted.len(), config.app.id)))
+        .into()
+}
+
+/// The JSON that `url` answers with, or `None` when it can't be read.
+fn live_json(url: &str) -> Option<Value> {
+    json_body(live_agent().get(url).call().ok()?)
+}
+
+fn json_body(mut response: ureq::http::Response<ureq::Body>) -> Option<Value> {
+    response.status().is_success().then(|| response.body_mut().read_json().ok()).flatten()
+}
+
+/// What the server at `server.url` answers now, before a store build relies on it.
+fn live_server_checks(project: &Project, config: &Config, routes: Option<&[Route]>) -> Vec<Check> {
+    let page = format!("{}{}", config.server.url.trim_end_matches('/'), config.server.start_path);
+    match live_agent().get(&page).call() {
+        Ok(response) => {
+            let mut checks = live_page_checks(project, config, &page, &response);
+            checks.push(released_paths_check(project, config, routes));
+            checks
+        }
+        Err(error) => vec![
+            Check::warn("Release", "Live server", format!("{page} can't be read: {error}"))
+                .hint("deploy your server before you send the app to a store, since the app opens this page"),
+        ],
+    }
+}
+
+/// Whether `page`, the first one the app opens, answers from an address the app trusts and limits
+/// its scripts.
+fn live_page_checks(
+    project: &Project,
+    config: &Config,
+    page: &str,
+    response: &ureq::http::Response<ureq::Body>,
+) -> Vec<Check> {
+    const G: &str = "Release";
+    const NAME: &str = "Live server";
+    let host = |url: &str| crate::project::host(url).map(|(host, _)| host).unwrap_or_default();
+    let answered = host(&response.get_uri().to_string());
+    if !config.native_origins().iter().any(|origin| host(origin) == answered) {
+        return vec![
+            Check::warn(
+                G,
+                NAME,
+                format!("{page} redirects to {answered}, where the app's pages can't use its device features"),
+            )
+            .hint(format!(
+                "if your site is moving there, set `next_url = \"https://{answered}\"` under [server] in {} and release that build before the redirect starts; if not, set `url` to the address your site stays at",
+                project.config_file()
+            )),
+        ];
+    }
+    if !response.status().is_success() {
+        return vec![
+            Check::warn(G, NAME, format!("{page} answers with status {}", response.status().as_u16()))
+                .hint("fix the page before you send the app to a store, since the app opens it first"),
+        ];
+    }
+    const POLICY: &str = "Content-Security-Policy";
+    vec![
+        Check::ok(G, NAME, format!("{page} answers from {answered}")),
+        match response.headers().contains_key(POLICY) {
+            true => Check::ok(G, POLICY, "set"),
+            false => Check::warn(
+                G,
+                POLICY,
+                "no Content-Security-Policy, so a script injected into a page can use the app's device features",
+            )
+            .hint(format!(
+                "add `middleware.web(|web| {{ web.append(lairport::content_security_policy); }})` to {}, and deploy",
+                project.server_path("src/app.rs")
+            )),
+        },
+    ]
+}
+
+/// A GET route, as `route:list --json` prints it.
+#[derive(Debug, Deserialize)]
+struct Route {
+    uri: String,
+    handler: String,
+}
+
+impl Route {
+    /// Whether the route answers `path`. A parameter matches any one part, and a wildcard the rest.
+    fn answers(&self, path: &str) -> bool {
+        // A fallback answers every path, usually with the 404 page.
+        if self.uri.ends_with("{fallback}") {
+            return false;
+        }
+        let path = path.split(['?', '#']).next().unwrap_or_default();
+        let mut parts = path.split('/').filter(|part| !part.is_empty());
+        for wanted in self.uri.split('/').filter(|part| !part.is_empty()) {
+            let (text, parameter) = match wanted.split_once('{') {
+                Some((text, parameter)) => (text, Some(parameter)),
+                None => (wanted, None),
+            };
+            let matches = match (parts.next(), parameter) {
+                (Some(part), None) => part == text,
+                (Some(part), Some(parameter)) => {
+                    let matches = part.len() > text.len() && part.starts_with(text);
+                    if matches && parameter.starts_with('*') {
+                        return true;
+                    }
+                    matches
+                }
+                (None, parameter) => text.is_empty() && parameter.is_some_and(|name| name.ends_with("?}")),
+            };
+            if !matches {
+                return false;
             }
-            Some(_) => checks.push(Check::fail(G, name, format!("doesn't list {}", missing.join(", "))).hint(fix)),
+        }
+        parts.next().is_none()
+    }
+
+    /// Whether the route renders a page, and doesn't send the app to another one.
+    fn renders(&self, path: &str) -> bool {
+        !self.handler.starts_with("redirect ") && self.answers(path)
+    }
+}
+
+/// The app's GET routes. `None` when the app doesn't build or start.
+fn routes(project: &Project) -> Option<Vec<Route>> {
+    ui::step("Building the app to list its routes...");
+    let output = Command::new("cargo")
+        .args(["run", "--", "route:list", "--json", "--method=GET"])
+        .current_dir(&project.root)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .ok()
+        .filter(|output| output.status.success())?;
+    // The app may log to stdout before it prints the routes.
+    String::from_utf8_lossy(&output.stdout).lines().rev().find_map(|line| serde_json::from_str(line).ok())
+}
+
+/// The paths installed apps open on their own: the tabs, the menu, and the start path.
+fn app_paths(config: &Config) -> Vec<(&'static str, &str)> {
+    let mut paths = vec![("start_path", config.server.start_path.as_str())];
+    paths.extend(config.tabs.iter().map(|tab| ("tab", tab.path.as_str())));
+    paths.extend(config.menu.iter().map(|item| ("menu", item.path.as_str())));
+    paths
+}
+
+/// Whether each path the app opens on its own has a route.
+fn app_paths_check(project: &Project, config: &Config, routes: Option<&[Route]>) -> Check {
+    const G: &str = "Release";
+    const NAME: &str = "App paths";
+    let Some(routes) = routes else {
+        return Check::warn(G, NAME, "not checked, because the app doesn't build or start")
+            .hint("run `cargo run -- route:list` to see why");
+    };
+    let lost: Vec<String> = app_paths(config)
+        .into_iter()
+        .filter(|(_, path)| !routes.iter().any(|route| route.answers(path)))
+        .map(|(kind, path)| format!("{path} ({kind})"))
+        .collect();
+    if lost.is_empty() {
+        return Check::ok(G, NAME, "every tab, menu and start path has a route");
+    }
+    Check::warn(G, NAME, format!("no GET route for {}", lost.join(", ")))
+        .hint(format!("add a route that renders the page, or correct the path in {}", project.config_file()))
+}
+
+/// Whether the paths the last deploy gave to installed apps still work after the next one. A tab
+/// or menu path is part of the installed app, so it outlives its entry in `lairport.toml`.
+fn released_paths_check(project: &Project, config: &Config, routes: Option<&[Route]>) -> Check {
+    const G: &str = "Release";
+    const NAME: &str = "Released paths";
+    let url = format!("{}/.well-known/lairport/path-configuration.json", config.server.url.trim_end_matches('/'));
+    let file = project.config_file();
+    let Some(deployed) = live_json(&url) else {
+        return Check::warn(G, NAME, format!("{url} can't be read")).hint(format!(
+            "deploy {file} with your server, in the folder it starts in, so lairport-laravel serves it"
+        ));
+    };
+    let settings = &deployed["settings"];
+    let listed = |key: &str| settings[key].as_array().into_iter().flatten().filter_map(|each| each["path"].as_str());
+    let kept = app_paths(config);
+    let mut gone: Vec<&str> = Vec::new();
+    for path in listed("tabs").chain(listed("menu")).chain(settings["start_path"].as_str()) {
+        if !kept.iter().any(|(_, each)| *each == path) && !gone.contains(&path) {
+            gone.push(path);
         }
     }
-    checks
+    gone.retain(|path| !routes.is_some_and(|routes| routes.iter().any(|route| route.renders(path))));
+    if gone.is_empty() {
+        return Check::ok(G, NAME, "every path of the deployed app still works");
+    }
+    let gone = gone.join(", ");
+    let detail = match routes {
+        Some(_) => format!("installed apps still open {gone}, and no route renders it any more"),
+        None => format!("installed apps still open {gone}, which {file} no longer has"),
+    };
+    Check::warn(G, NAME, detail).hint(
+        "keep a route that renders the page at the old path. A redirect isn't enough, because an installed app then hides its tab bar",
+    )
 }
 
 /// What the desktop app needs on this computer. Phones are what most apps ship, so a missing
@@ -1103,6 +1358,11 @@ fn release_checks(project: &Project, config: &Config, platform: Option<Platform>
         ));
     } else {
         checks.push(Check::ok(G, "server.url", config.server.url.clone()));
+    }
+    let routes = routes(project);
+    checks.push(app_paths_check(project, config, routes.as_deref()));
+    if checks[0].status == Status::Ok {
+        checks.extend(live_server_checks(project, config, routes.as_deref()));
     }
 
     if platform.is_none_or(|p| p == Platform::Android) {
@@ -1161,7 +1421,12 @@ fn release_checks(project: &Project, config: &Config, platform: Option<Platform>
 
     if platform.is_none_or(|p| p == Platform::Ios) {
         match config.ios.team_id.clone().or_else(|| std::env::var("APPLE_DEVELOPMENT_TEAM").ok()) {
-            Some(team) => checks.push(Check::ok(G, "Apple team", team)),
+            Some(team) => {
+                for host in &config.deep_links.hosts {
+                    checks.push(apple_link_check(config, &team, host, &format!("https://{host}")));
+                }
+                checks.push(Check::ok(G, "Apple team", team));
+            }
             None => checks.push(Check::fail(G, "Apple team", "ios.team_id is not set").hint(format!(
                 "set ios.team_id in {} to your 10-character team ID from https://developer.apple.com/account",
                 project.config_file()
@@ -1378,7 +1643,220 @@ fn fix_command(cwd: &Path, fix: &str) -> Command {
 
 #[cfg(test)]
 mod tests {
-    use super::java_major;
+    use super::*;
+
+    /// An app whose `server.url` is `url`, with `more` in its `lairport.toml`.
+    fn app(url: &str, more: &str) -> (tempfile::TempDir, Project, Config) {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("Cargo.toml"),
+            "[package]\nname = \"acme\"\n\n[dependencies]\nlaravel-rust = \"0.5\"\n",
+        )
+        .unwrap();
+        let source = format!(
+            "[app]\nname = \"Acme\"\nid = \"com.acme.app\"\nversion = \"1.0.0\"\n\n[server]\nurl = \"https://acme.com\"\n{more}"
+        );
+        let mut config = Config::parse(&source, "lairport.toml").unwrap();
+        config.server.url = url.to_owned();
+        let project = Project::find(dir.path()).unwrap();
+        (dir, project, config)
+    }
+
+    fn route(uri: &str) -> Route {
+        Route { uri: uri.into(), handler: "app::http::handlers::page".into() }
+    }
+
+    fn named<'a>(checks: &'a [Check], name: &str) -> &'a Check {
+        checks.iter().find(|check| check.name == name).unwrap_or_else(|| panic!("no {name} in {checks:?}"))
+    }
+
+    #[test]
+    fn every_request_to_a_live_server_has_ten_seconds() {
+        let limits = live_agent().config().timeouts();
+        assert_eq!(limits.global, Some(std::time::Duration::from_secs(10)));
+    }
+
+    #[test]
+    fn doctor_reads_the_apple_app_site_association() {
+        let mut server = mockito::Server::new();
+        let (_dir, _, config) =
+            app("https://acme.com", "\n[deep_links]\nhosts = [\"acme.com\"]\n\n[ios]\nteam_id = \"ABCDE12345\"\n");
+        let path = "/.well-known/apple-app-site-association";
+        let check = |team: &str, server: &mockito::Server| apple_link_check(&config, team, "acme.com", &server.url());
+
+        server.mock("GET", path).with_body(config.apple_app_site_association().unwrap().to_string()).create();
+        let ok = check("ABCDE12345", &server);
+        assert_eq!((ok.status, ok.detail.as_str()), (Status::Ok, "lists ABCDE12345.com.acme.app"));
+
+        let other = check("OTHER12345", &server);
+        assert_eq!((other.status, other.detail.as_str()), (Status::Fail, "doesn't list OTHER12345.com.acme.app"));
+        assert!(other.hint.unwrap().contains(r#""appIDs":["OTHER12345.com.acme.app"]"#));
+
+        server.reset();
+        server
+            .mock("GET", path)
+            .with_body(r#"{"applinks":{"details":[{"appID":"ABCDE12345.com.acme.app"}]}}"#)
+            .create();
+        assert_eq!(check("ABCDE12345", &server).status, Status::Ok, "the older spelling");
+
+        server.reset();
+        let missing = check("ABCDE12345", &server);
+        assert_eq!(missing.status, Status::Fail);
+        assert!(missing.detail.ends_with("can't be read"), "{}", missing.detail);
+
+        server.mock("GET", path).with_status(301).with_header("location", "/elsewhere").create();
+        let moved = check("ABCDE12345", &server);
+        assert_eq!(moved.status, Status::Fail);
+        assert!(moved.detail.ends_with("redirects, which Apple doesn't follow"), "{}", moved.detail);
+    }
+
+    #[test]
+    fn a_key_without_passkeys_in_assetlinks_is_a_warning() {
+        let mut server = mockito::Server::new();
+        let key = vec!["AB"; 32].join(":");
+        let more = format!("\n[deep_links]\nhosts = [\"acme.com\"]\nandroid_fingerprints = [\"{key}\"]\n");
+        let (_dir, _, mut config) = app("https://acme.com", &more);
+        let wanted = [key];
+        let serve = |server: &mut mockito::Server, links: &Value| {
+            server.reset();
+            server.mock("GET", "/.well-known/assetlinks.json").with_body(links.to_string()).create();
+        };
+        let check = |config: &Config, server: &mockito::Server| {
+            asset_links_check(config, &wanted, &[], "acme.com", &server.url())
+        };
+        let all = config.asset_links().unwrap();
+
+        serve(&mut server, &all);
+        assert_eq!(check(&config, &server).status, Status::Ok);
+
+        let mut links_only = all.clone();
+        links_only[0]["relation"] = serde_json::json!(["delegate_permission/common.handle_all_urls"]);
+        serve(&mut server, &links_only);
+        let warned = check(&config, &server);
+        assert_eq!(warned.status, Status::Warn);
+        assert!(warned.detail.starts_with("links open the app, but its passkeys won't work"), "{}", warned.detail);
+        assert!(
+            warned.hint.unwrap().contains(&all.to_string()),
+            "the text to paste is the one the server crate serves"
+        );
+        config.deep_links.credentials = false;
+        assert_eq!(check(&config, &server).status, Status::Ok, "the app doesn't ask for passkeys");
+
+        let mut passkeys_only = all;
+        passkeys_only[0]["relation"] = serde_json::json!(["delegate_permission/common.get_login_creds"]);
+        serve(&mut server, &passkeys_only);
+        assert_eq!(check(&config, &server).status, Status::Fail, "its links open in the browser");
+    }
+
+    #[test]
+    fn a_redirect_to_a_host_the_app_does_not_know_is_a_warning() {
+        let mut old = mockito::Server::new();
+        let mut new = mockito::Server::new();
+        new.mock("GET", "/").with_body("home").create();
+        old.mock("GET", "/login").with_body("log in").create();
+        let (_dir, project, mut config) = app(&old.url(), "");
+        let live = |config: &Config| named(&live_server_checks(&project, config, None), "Live server").clone();
+
+        old.mock("GET", "/").with_status(302).with_header("location", "/login").create();
+        assert_eq!(live(&config).status, Status::Ok, "a redirect on its own host");
+
+        old.reset();
+        let address = new.url().replace("127.0.0.1", "localhost");
+        old.mock("GET", "/").with_status(301).with_header("location", &format!("{address}/")).create();
+        let moved = live(&config);
+        assert_eq!(moved.status, Status::Warn);
+        assert!(moved.detail.contains("redirects to localhost"), "{}", moved.detail);
+        assert!(moved.hint.unwrap().contains("next_url = \"https://localhost\""));
+
+        config.server.next_url = Some(address);
+        assert_eq!(live(&config).status, Status::Ok, "the site is moving to next_url");
+
+        old.reset();
+        old.mock("GET", "/").with_status(503).create();
+        assert!(live(&config).detail.ends_with("answers with status 503"));
+
+        // Nothing listens on the discard port, so there is one warning and no second wait.
+        config.server.url = "http://127.0.0.1:9".into();
+        let checks = live_server_checks(&project, &config, None);
+        assert_eq!(checks.len(), 1);
+        assert!(checks[0].detail.contains("can't be read"), "{}", checks[0].detail);
+    }
+
+    #[test]
+    fn a_page_without_a_content_security_policy_is_a_warning() {
+        let mut server = mockito::Server::new();
+        let (_dir, project, config) = app(&server.url(), "");
+        let policy = || named(&live_server_checks(&project, &config, None), "Content-Security-Policy").clone();
+
+        server.mock("GET", "/").create();
+        let warned = policy();
+        assert_eq!(warned.status, Status::Warn);
+        assert!(warned.detail.starts_with("no Content-Security-Policy"), "{}", warned.detail);
+        assert!(warned.hint.unwrap().contains("lairport::content_security_policy"));
+
+        server.reset();
+        server.mock("GET", "/").with_header("content-security-policy", "script-src 'self'").create();
+        assert_eq!(policy().status, Status::Ok);
+    }
+
+    #[test]
+    fn a_route_answers_the_paths_its_parameters_match() {
+        for (uri, path, answers) in [
+            ("/", "/", true),
+            ("/", "/lists", false),
+            ("/lists", "/lists?sort=new", true),
+            ("/lists", "/lists/3", false),
+            ("/{household}/lists", "/home/lists", true),
+            ("/{household}/lists", "/lists", false),
+            ("/lists/{list:slug}", "/lists/food", true),
+            ("/lists/{list?}", "/lists", true),
+            ("/post-{id}", "/post-3", true),
+            ("/post-{id}", "/page-3", false),
+            ("/docs/{*page}", "/docs/a/b", true),
+            ("/docs/{*page}", "/docs", false),
+            ("/{fallback}", "/lists", false),
+        ] {
+            assert_eq!(route(uri).answers(path), answers, "{uri} for {path}");
+        }
+    }
+
+    #[test]
+    fn released_paths_need_a_route_that_renders_the_page() {
+        let mut server = mockito::Server::new();
+        let tabs = |second: &str| {
+            format!(
+                "\n[[tabs]]\ntitle = \"Home\"\npath = \"/\"\nicon = \"home\"\n\n[[tabs]]\ntitle = \"Lists\"\npath = \"{second}\"\nicon = \"list\"\n"
+            )
+        };
+        let (_dir, project, config) = app(&server.url(), &tabs("/lists"));
+        let (_old, _, deployed) = app(&server.url(), &tabs("/shopping"));
+        let url = "/.well-known/lairport/path-configuration.json";
+        let served = |server: &mut mockito::Server, config: &Config| {
+            server.reset();
+            server.mock("GET", url).with_body(config.path_configuration().to_string()).create();
+        };
+        let check = |routes: Option<&[Route]>| released_paths_check(&project, &config, routes);
+        let now = [route("/"), route("/lists")];
+
+        served(&mut server, &config);
+        assert_eq!(check(Some(&now)).status, Status::Ok);
+        assert_eq!(check(None).status, Status::Ok, "nothing is gone");
+
+        served(&mut server, &deployed);
+        let warned = check(Some(&now));
+        assert_eq!(warned.status, Status::Warn);
+        assert!(warned.detail.contains("still open /shopping, and no route"), "{}", warned.detail);
+        assert!(warned.hint.unwrap().contains("A redirect isn't enough"));
+        assert_eq!(check(None).status, Status::Warn, "the routes are unknown");
+        assert_eq!(check(Some(&[route("/shopping")])).status, Status::Ok);
+        let redirect = Route { uri: "/shopping".into(), handler: "redirect 301 → /lists".into() };
+        assert_eq!(check(Some(&[redirect])).status, Status::Warn);
+
+        server.reset();
+        let missing = check(Some(&now));
+        assert_eq!(missing.status, Status::Warn);
+        assert!(missing.detail.ends_with("path-configuration.json can't be read"), "{}", missing.detail);
+    }
 
     #[test]
     fn java_major_reads_old_and_new_versions() {

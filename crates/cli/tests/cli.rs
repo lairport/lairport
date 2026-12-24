@@ -2189,6 +2189,11 @@ fn doctor_reports_the_native_build_folder_and_fix_never_deletes_it() {
     assert!(report["fixes"].is_array(), "--fix runs under --json and reports its fixes: {report}");
 }
 
+/// Sends the command's own requests to a proxy that isn't there, and keeps Cargo offline.
+fn without_internet(command: &mut Command) -> &mut Command {
+    command.env("ALL_PROXY", "http://127.0.0.1:9").env("CARGO_NET_OFFLINE", "true")
+}
+
 /// `doctor` with `args`, on a machine whose shell writes each fix to `fixes.log` and runs none.
 /// Returns its JSON and what the shell was asked to run.
 #[cfg(unix)]
@@ -2201,7 +2206,7 @@ fn doctor_with_a_recording_shell(root: &Path, args: &[&str]) -> (serde_json::Val
     home(command.args(["doctor", "--json", "--platform", "android"]).args(args), &root.join("home"))
         .env("PATH", root.join("bin"))
         .env("ANDROID_HOME", root.join("sdk"));
-    let output = command.output().unwrap();
+    let output = without_internet(&mut command).output().unwrap();
     assert_eq!(output.status.code(), Some(1));
     (serde_json::from_slice(&output.stdout).unwrap(), std::fs::read_to_string(log).unwrap_or_default())
 }
@@ -4608,7 +4613,7 @@ fn doctor_release_checks_what_the_stores_need() {
     let release = |name: &str| {
         let mut command = cli(root);
         crate::home(command.args(["doctor", "--json", "--release", "--platform", "android"]), &home);
-        let output = command.output().unwrap();
+        let output = without_internet(&mut command).output().unwrap();
         let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
         report["checks"].as_array().unwrap().iter().find(|check| check["name"] == name).cloned()
     };
@@ -4660,6 +4665,46 @@ fn doctor_release_checks_what_the_stores_need() {
     assert_eq!(release("server.url").unwrap()["status"], "fail");
     std::fs::write(root.join("lairport.toml"), toml.replace("https://acme.com", "https://192.168.1.20")).unwrap();
     assert_eq!(release("server.url").unwrap()["status"], "fail");
+}
+
+#[cfg(unix)]
+#[test]
+fn doctor_release_checks_that_each_app_path_has_a_route() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let toml = root.join("lairport.toml");
+    let tabs = "\n[[tabs]]\ntitle = \"Home\"\npath = \"/\"\nicon = \"home\"\n\n[[tabs]]\ntitle = \"Lists\"\npath = \"/home/lists\"\nicon = \"list\"\n";
+    std::fs::write(&toml, std::fs::read_to_string(&toml).unwrap() + tabs).unwrap();
+    let app_paths = |cargo: &str| {
+        fake_program(&root.join("bin/cargo"), cargo);
+        let mut command = cli(root);
+        command.args(["doctor", "--json", "--release", "--platform", "android"]).env("PATH", root.join("bin"));
+        let output = without_internet(&mut command).output().unwrap();
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        check(report["checks"].as_array().unwrap(), "App paths").clone()
+    };
+    let routes = |uris: &[&str]| {
+        let routes: Vec<_> = uris
+            .iter()
+            .map(|uri| serde_json::json!({ "methods": ["GET", "HEAD"], "uri": uri, "domain": null, "handler": "app::page", "middleware": [] }))
+            .collect();
+        format!(
+            "[ \"$*\" = 'run -- route:list --json --method=GET' ] || exit 1\necho 'a log line'\necho '{}'\n",
+            serde_json::Value::from(routes)
+        )
+    };
+
+    assert_eq!(app_paths(&routes(&["/", "/{household}/lists"]))["status"], "ok");
+
+    let warned = app_paths(&routes(&["/", "/lists"]));
+    assert_eq!(warned["status"], "warn");
+    assert_eq!(warned["detail"], "no GET route for /home/lists (tab)");
+    assert!(warned["hint"].as_str().unwrap().contains("correct the path in lairport.toml"), "{warned}");
+
+    let skipped = app_paths("exit 101\n");
+    assert_eq!(skipped["status"], "warn");
+    assert_eq!(skipped["detail"], "not checked, because the app doesn't build or start");
 }
 
 /// What a running `dev` for `platform` leaves on disk: its marker, with process groups by ID and
