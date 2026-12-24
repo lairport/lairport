@@ -445,7 +445,7 @@ fn registered_screens(text: &str, separator: &str) -> BTreeSet<String> {
 }
 
 /// The version of `@lairport/core` in the nearest `node_modules` that has it.
-fn installed_core(project: &Project) -> Option<Version> {
+pub fn installed_core(project: &Project) -> Option<Version> {
     let package = tauri::js_roots(&project.root).find_map(|dir| {
         std::fs::read_to_string(dir.join("node_modules").join(CORE_PACKAGE).join("package.json")).ok()
     })?;

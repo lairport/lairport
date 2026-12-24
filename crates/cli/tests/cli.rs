@@ -11536,7 +11536,15 @@ fn init_finishes_a_partial_run() {
     init_with(root, &[])
         .code(1)
         .stderr(predicate::str::contains("init::already_initialized"))
+        .stderr(predicate::str::contains("run `npm install` to finish the setup"))
         .stderr(predicate::str::contains("run `lairport sync`"));
+    let core = root.join("node_modules/@lairport/core");
+    std::fs::create_dir_all(&core).unwrap();
+    std::fs::write(core.join("package.json"), "{ \"version\": \"0.14.0\" }").unwrap();
+    init_with(root, &[])
+        .code(1)
+        .stderr(predicate::str::contains("run `lairport sync`"))
+        .stderr(predicate::str::contains("npm install").not());
 
     let whole = snapshot(root, &["Cargo.toml", "src", "package.json"]);
     let lib = root.join("apps/native/src/lib.rs");

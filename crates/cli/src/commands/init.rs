@@ -11,7 +11,7 @@ use toml_edit::{Array, DocumentMut, Item, Table, value};
 use crate::InitArgs;
 use crate::commands::install::{self, Feature};
 use crate::commands::starter_kit::{self, StarterKit};
-use crate::commands::{sync, upgrade};
+use crate::commands::{doctor, sync, upgrade};
 use crate::process::Process;
 use crate::project::{NATIVE_DIR, Project, SHARED_DIR, cannot_read, cannot_write, local_url, write_atomic};
 use crate::tauri::{self, PackageManager};
@@ -117,9 +117,19 @@ pub fn run(cwd: &Path, args: InitArgs) -> Result<u8> {
     let foreign_native = had_native && !had_settings && !is_lairports(&project);
     if !args.force {
         if had_settings {
+            let help = "run `lairport sync` to regenerate the native files, or pass --force to replace lairport.toml and the starter files in apps/native";
+            // As Ctrl+C during the install leaves it.
+            let help = match doctor::installed_core(&project) {
+                Some(_) => help.to_owned(),
+                None => format!(
+                    "run `{}` to finish the setup, because {} isn't installed. Once it is, {help}",
+                    PackageManager::detect(&project.root).install(),
+                    tauri::CORE_PACKAGE
+                ),
+            };
             return Err(miette!(
                 code = "init::already_initialized",
-                help = "run `lairport sync` to regenerate the native files, or pass --force to replace lairport.toml and the starter files in apps/native",
+                help = help,
                 "this project already has {FILE_NAME}"
             ));
         }

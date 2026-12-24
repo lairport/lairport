@@ -2,6 +2,7 @@
 //! Cargo reads the registry of every crate in a `Cargo.lock`, so in one shared with the native app
 //! a paid plugin would make the server's build ask for a Lairport token.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use lairport_config::Config;
@@ -10,7 +11,7 @@ use toml_edit::{Array, DocumentMut, Item, Table, TableLike, value};
 
 use crate::paid;
 use crate::process::Process;
-use crate::project::{NATIVE_DIR, Project, member_dirs, workspace_path};
+use crate::project::{NATIVE_DIR, Project, member_dirs, workspace_path, write_atomic};
 use crate::ui;
 
 /// The app's workflow, whose Cargo command for the native app older releases ran at the root.
@@ -269,7 +270,7 @@ pub fn target_dir(project: &Project) -> Option<String> {
     (!named).then(|| format!("{}target", "../".repeat(native.split('/').count())))
 }
 
-/// Says that `apps/native` moved, and takes the crates only it used out of the server's
+/// Says that `apps/native` moved, and takes the crates only the other one uses out of each
 /// `Cargo.lock`, which `cargo build --locked` needs.
 pub fn finish(project: &Project) {
     ui::success(format!(
@@ -277,7 +278,42 @@ pub fn finish(project: &Project) {
     ));
     if Server::find(project).is_some_and(|server| server.lock().exists()) {
         prune_lock(project);
+        if !prune_native_lock(project) {
+            ui::info(format!(
+                "{NATIVE_DIR}/Cargo.lock still lists your server's crates. The app's next build takes them out, so commit the file after it."
+            ));
+        }
     }
+}
+
+/// Takes the crates only the server uses out of the native app's `Cargo.lock`, and returns whether
+/// it could. Without a network Cargo locks a crate that is new, such as the paid plugin, at an old
+/// version it has here, so the file then stays as it was for the next build.
+fn prune_native_lock(project: &Project) -> bool {
+    let path = project.path(NATIVE_DIR).join("Cargo.lock");
+    let Ok(before) = std::fs::read_to_string(&path) else { return false };
+    let args = ["metadata", "--format-version", "1", "--offline"];
+    let mut metadata = Process::new("cargo", "cargo", &args, NATIVE_DIR).command(project);
+    if !metadata.output().is_ok_and(|output| output.status.success()) {
+        return false;
+    }
+    let Ok(after) = std::fs::read_to_string(&path) else { return false };
+    let known = packages(&before);
+    if packages(&after).is_subset(&known) {
+        return true;
+    }
+    if let Err(error) = write_atomic(&path, before) {
+        ui::warn(format!("Could not put {NATIVE_DIR}/Cargo.lock back: {error}. Read `git diff` before you commit it."));
+    }
+    false
+}
+
+/// The name, version and source of each package in a `Cargo.lock`.
+fn packages(lock: &str) -> HashSet<[String; 3]> {
+    let doc = lock.parse::<DocumentMut>().unwrap_or_default();
+    let packages = doc.get("package").and_then(Item::as_array_of_tables);
+    let text = |package: &Table, key| package.get(key).and_then(Item::as_str).unwrap_or_default().to_owned();
+    packages.into_iter().flatten().map(|package| ["name", "version", "source"].map(|key| text(package, key))).collect()
 }
 
 /// The server's `Cargo.lock`, when it still lists the native app, which has a workspace of its own.
@@ -328,4 +364,43 @@ pub fn prune_lock(project: &Project) -> bool {
         "Your server's Cargo.lock still lists crates that only the native app uses, so `cargo build --locked` fails. Fix the error above, then run `lairport sync` again and commit Cargo.lock.",
     );
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_native_lock_loses_the_servers_crates_and_gains_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = Project { root: dir.path().to_path_buf(), package_name: "app".into() };
+        let native = project.path(NATIVE_DIR);
+        for (folder, name, rest) in [
+            ("", "native", "[dependencies]\nshared = { path = \"shared\" }\n\n[workspace]\n"),
+            ("shared", "shared", ""),
+            ("added", "added", ""),
+        ] {
+            std::fs::create_dir_all(native.join(folder).join("src")).unwrap();
+            std::fs::write(native.join(folder).join("src/lib.rs"), "").unwrap();
+            let manifest = format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n\n{rest}");
+            std::fs::write(native.join(folder).join("Cargo.toml"), manifest).unwrap();
+        }
+        let package = |name: &str| format!("\n[[package]]\nname = \"{name}\"\nversion = \"0.1.0\"\n");
+        let native_package = package("native") + "dependencies = [\n \"shared\",\n]\n";
+        let copy = format!("version = 4\n{native_package}{}{}", package("server"), package("shared"));
+        let lock = native.join("Cargo.lock");
+        std::fs::write(&lock, &copy).unwrap();
+
+        assert!(prune_native_lock(&project));
+        let pruned = std::fs::read_to_string(&lock).unwrap();
+        assert!(pruned.contains("\"shared\"") && !pruned.contains("\"server\""), "{pruned}");
+
+        // A crate the lock doesn't have yet waits for a build, which can ask the registry.
+        std::fs::write(&lock, &copy).unwrap();
+        let manifest = std::fs::read_to_string(native.join("Cargo.toml")).unwrap();
+        let manifest = manifest.replace("[dependencies]\n", "[dependencies]\nadded = { path = \"added\" }\n");
+        std::fs::write(native.join("Cargo.toml"), manifest).unwrap();
+        assert!(!prune_native_lock(&project));
+        assert_eq!(std::fs::read_to_string(&lock).unwrap(), copy);
+    }
 }
