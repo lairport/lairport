@@ -39,7 +39,7 @@ jobs:
               run: |
                   icon="$(sed -nE "s/^ *(icon\.)?source *= *[\"']([^\"']+).*/\2/p" lairport.toml)"
                   if git diff --name-only --exit-code "$BASE" HEAD -- \
-                      lairport.toml apps/native/ crates/shared/ resources/native/ Cargo.toml Cargo.lock \
+                      lairport.toml apps/native/ crates/shared/ resources/native/ lang/ Cargo.toml Cargo.lock \
                       .cargo/ .agents/ .claude/ 'vite.config.*' .github/workflows/lairport.yml \
                       "${icon:-resources/native/}"
                   then
@@ -59,6 +59,8 @@ jobs:
             CARGO_BUILD_BUILD_DIR: ${{ github.workspace }}/target
         steps:
             - uses: actions/checkout@v7
+              with:
+                  fetch-depth: 0
 
             # Pull requests from forks and Dependabot don't get your secrets. The tests of crates/shared
             # run without them, unless the root Cargo.lock names a paid plugin.
@@ -97,11 +99,21 @@ jobs:
             - name: Install lairport
               run: cargo install lairport --version "$(cat apps/native/.lairport-version)" --locked
 
+            # Warns on a pull request when installed apps lack a change until a new build is in the
+            # stores, such as a new host. It only reports, so it never fails the check.
+            - name: Look for changes that need a store release
+              if: github.event_name == 'pull_request'
+              continue-on-error: true
+              env:
+                  BASE: ${{ github.base_ref }}
+              run: lairport diff "origin/$BASE"
+
             - name: Native files match lairport.toml
               run: lairport sync --check
 
-            # Paid plugins need a token: add a read-only one from your Lairport dashboard as the
-            # secret LAIRPORT_CLOUD_TOKEN. Only this step sees it, so the later ones run offline.
+            # Paid plugins need a token: make one with the `registry` scope, "Paid plugins only" in
+            # your Lairport dashboard, and add it as the secret LAIRPORT_CLOUD_TOKEN. Only this step
+            # sees it, so the later ones run offline.
             - name: Download crates
               if: steps.plugins.outputs.shared == 'true'
               env:

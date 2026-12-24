@@ -113,8 +113,9 @@ jobs:
             - name: Install npm packages
               run: npm ci
 
-            # Paid plugins need a token: add a read-only one from your Lairport dashboard as the
-            # secret LAIRPORT_CLOUD_TOKEN. Only this step sees it, so the build runs offline.
+            # Paid plugins need a token: make one with the `registry` scope, "Paid plugins only" in
+            # your Lairport dashboard, and add it as the secret LAIRPORT_CLOUD_TOKEN. Only this step
+            # sees it, so the build runs offline.
             - name: Download crates
               env:
                   LAIRPORT_CLOUD_TOKEN: ${{ secrets.LAIRPORT_CLOUD_TOKEN }}
