@@ -245,6 +245,17 @@ jobs:
           echo "Simulator: $device"
           xcrun simctl boot "$device"
           xcrun simctl bootstatus "$device" -b
+          # iOS offers a strong password over a new password field, in a sheet of its own that takes
+          # the keys AXe types. Settings › Passwords › AutoFill turns it off. The simulator keeps that
+          # switch as a restriction, which it reads as it boots, so it boots again once it is off.
+          xcrun simctl shutdown "$device"
+          plist="$HOME/Library/Developer/CoreSimulator/Devices/$device/data/Containers/Shared/SystemGroup/systemgroup.com.apple.configurationprofiles/Library/ConfigurationProfiles/UserSettings.plist"
+          [[ -f "$plist" ]] || { mkdir -p "$(dirname "$plist")"; plutil -create xml1 "$plist"; }
+          plutil -extract restrictedBool xml1 -o /dev/null "$plist" 2>/dev/null || plutil -insert restrictedBool -dictionary "$plist"
+          plutil -replace restrictedBool.allowPasswordAutoFill -dictionary "$plist"
+          plutil -insert restrictedBool.allowPasswordAutoFill.value -bool NO "$plist"
+          xcrun simctl boot "$device"
+          xcrun simctl bootstatus "$device" -b
           echo "SIMULATOR=$device" >> "$GITHUB_ENV"
 
       - name: Build for the desktop

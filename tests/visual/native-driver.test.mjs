@@ -200,20 +200,29 @@ test('iOS swipes from the edges, from the bar of a sheet, and down the page', as
 
 test('iOS taps by ID, then by label, and types over the old text', async () => {
     const calls = [];
+    // What the field holds after typing: what was typed, or a sheet's leftover.
+    let holds = (typed) => typed;
+    let value;
     const axe = (...list) => {
         calls.push(list.join(' '));
-        if (list[0] === 'describe-ui') return { status: 0, stdout: JSON.stringify([{ AXLabel: 'Acme', frame: { width: 400, height: 800 }, children: [{ AXUniqueId: 'submit', AXLabel: 'Log in', AXValue: null }, { AXUniqueId: 'email' }] }]) };
+        if (list[0] === 'type') value = holds(list[1]);
+        if (list[0] === 'describe-ui') return { status: 0, stdout: JSON.stringify([{ AXLabel: 'Acme', frame: { width: 400, height: 800 }, children: [{ AXUniqueId: 'submit', AXLabel: 'Log in', AXValue: null }, { AXUniqueId: 'email', AXValue: value }] }]) };
         return { status: list.includes('--id') && list.includes('Log in') ? 1 : 0 };
     };
     const ios = iosDriver({ axe, sleep, log() {} });
     await ios.tap('Log in');
     await ios.fill('email', 'a b');
-    assert.equal(await ios.text(), 'Acme | Log in');
+    assert.equal(await ios.text(), 'Acme | Log in | a b');
     assert.deepEqual(calls, [
         'tap --id Log in', 'tap --label Log in',
-        'describe-ui', 'tap --id email', 'key-combo --modifiers 227 --key 4', 'key 42', 'type a b',
+        'describe-ui', 'tap --id email', 'key-combo --modifiers 227 --key 4', 'key 42', 'type a b', 'describe-ui',
         'describe-ui',
     ]);
+    // A password field shows a dot for each character, and one that lost keys has fewer.
+    holds = (typed) => '•'.repeat(typed.length);
+    await ios.fill('email', 'secret');
+    holds = () => '•';
+    await assert.rejects(ios.fill('email', 'secret'), /The email field held "•" after typing/);
     assert.equal(await iosDriver({ axe: () => ({ status: 0, stdout: '[]' }), sleep, log() {} }).text(), null);
 });
 
@@ -221,9 +230,14 @@ test('iOS taps by ID, then by label, and types over the old text', async () => {
 const longPage = (rows) => {
     const calls = [];
     let top = 0;
+    // A field holds what was typed after a tap on it.
+    const values = {};
+    let tapped;
     const axe = (...list) => {
+        if (list[0] === 'type') values[tapped] = list[1];
+        if (list[0] === 'tap') tapped = list[2];
         if (list[0] === 'describe-ui') {
-            const children = rows.map(([name, y]) => ({ AXLabel: name, frame: { x: 0, y: y - top, width: 400, height: 40 } }));
+            const children = rows.map(([name, y]) => ({ AXUniqueId: name, AXLabel: name, AXValue: values[name], frame: { x: 0, y: y - top, width: 400, height: 40 } }));
             return { status: 0, stdout: JSON.stringify([{ AXLabel: 'Acme', frame: { x: 0, y: 0, width: 400, height: 800 }, children }]) };
         }
         calls.push(list.join(' '));
