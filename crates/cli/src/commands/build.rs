@@ -151,11 +151,7 @@ fn cloud(project: &Project, config: &Config, args: &BuildArgs) -> Result<u8> {
         project,
         config,
         kind,
-        // Without a number, the cloud picks one above the store's highest itself.
-        match args.build_number {
-            Some(BuildNumber::Number(number)) => Some(number),
-            Some(BuildNumber::Auto) | None => None,
-        },
+        args.build_number,
         profile.as_deref().filter(|name| *name != PRODUCTION),
         args.environment.as_deref(),
         !args.no_wait,
@@ -362,19 +358,26 @@ fn build_number(config: &Config, args: &BuildArgs) -> Result<Option<u32>> {
             "cannot read the highest build number from {store}: {error}"
         )
     })?;
-    let next = u32::try_from(highest + 1).ok().filter(|next| *next <= BuildNumber::HIGHEST).ok_or_else(|| {
+    let next = next_number(args.platform, highest).map_err(|help| {
         miette!(
             code = "build::no_higher_number",
-            help = match args.platform {
-                Platform::Ios =>
-                    "raise app.version in lairport.toml, then pass `--build-number 1`: a new version may start again",
-                _ => "publish the app under a new app.id, because Google Play takes no higher number",
-            },
+            help = help,
             "{store} already has build {highest}, and build numbers end at {}",
             BuildNumber::HIGHEST
         )
     })?;
     Ok(Some(next.max(config.app.build)))
+}
+
+/// The build number after the store's `highest`, or how to go on when there is none.
+pub(crate) fn next_number(platform: Platform, highest: u64) -> Result<u32, &'static str> {
+    let next = u32::try_from(highest).ok().and_then(|highest| highest.checked_add(1));
+    next.filter(|next| *next <= BuildNumber::HIGHEST).ok_or(match platform {
+        Platform::Ios => {
+            "raise app.version in lairport.toml, then pass `--build-number 1`: a new version may start again"
+        }
+        _ => "publish the app under a new app.id, because Google Play takes no higher number",
+    })
 }
 
 /// Says before a long build that the store will refuse its number. A store that can't be read does
@@ -383,12 +386,18 @@ fn warn_when_taken(project: &Project, config: &Config, platform: Platform, numbe
     let store = store(platform);
     match taken(config, platform, number) {
         Ok(None) => {}
-        Ok(Some(highest)) => ui::warn(format!(
-            "This is build {number}, but {store} already has build {highest}. Pass `--build-number auto`, or set \
-             `build = {}` under [app] in {}.",
-            highest + 1,
-            project.config_file()
-        )),
+        Ok(Some(highest)) => {
+            let taken = format!("This is build {number}, but {store} already has build {highest}");
+            ui::warn(match next_number(platform, highest) {
+                Ok(next) => format!(
+                    "{taken}. Pass `--build-number auto`, or set `build = {next}` under [app] in {}.",
+                    project.config_file()
+                ),
+                Err(help) => {
+                    format!("{taken}, and build numbers end at {}. To go on, {help}.", BuildNumber::HIGHEST)
+                }
+            });
+        }
         Err(error) => ui::warn(format!("Could not check whether {store} already has build {number}: {error}.")),
     }
 }
@@ -502,7 +511,7 @@ pub fn tauri_build(project: &Project, config: &Config, args: &BuildArgs, number:
     process.args.extend(tauri);
     process.env.extend(signing_env);
     if cfg!(target_os = "macos") && args.platform == Platform::Desktop && !passes(args, "--no-sign") {
-        let (set, unset) = macos::tauri_env(&macos::env, |name| std::env::var_os(name).is_some());
+        let (set, unset) = macos::tauri_env(&macos::env);
         process.env.extend(set);
         process.unset = unset;
     }

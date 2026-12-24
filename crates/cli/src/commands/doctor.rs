@@ -20,7 +20,7 @@ use crate::commands::upgrade::{self, Skew};
 use crate::project::{ANDROID_SCREENS, IOS_SCREENS, PRODUCTION, Project, SHARED_DIR, cli_version, local_url};
 use crate::source::without_comments;
 use crate::tauri::{self, CORE_PACKAGE, PackageManager, Probe, Source};
-use crate::{DoctorArgs, Platform, macos, ui};
+use crate::{BuildNumber, DoctorArgs, Platform, macos, ui};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -1800,7 +1800,7 @@ fn macos_checks(env: macos::Env, native: &Path, identities: &str) -> Vec<Check> 
                 .hint(format!("run `export {}=\"{name}\"`, and add it to your shell profile", macos::IDENTITY)),
             None => Check::fail(G, NAME, "this Mac has none to sign the app with").hint(create),
         }
-    } else if macos::has_certificate(env) {
+    } else if macos::has_certificate(env) && macos::other_certificate(env).is_none() {
         Check::ok(G, NAME, "from APPLE_CERTIFICATE")
     } else {
         // `codesign` takes part of the name, or the certificate's hash.
@@ -1921,16 +1921,17 @@ fn build_number_check(project: &Project, config: &Config, platform: Platform) ->
     Some(match build::taken(config, platform, number) {
         Ok(None) => Check::ok(G, NAME, format!("{number} is free in {store}")),
         Ok(Some(highest)) => {
-            let next = highest + 1;
-            Check::warn(
-                G,
-                NAME,
-                format!("app.build is {number}, but {store} already has build {highest}; the next free one is {next}"),
-            )
-            .hint(format!(
-                "set `build = {next}` under [app] in {}, or build with `--build-number auto`",
-                project.config_file()
-            ))
+            let taken = format!("app.build is {number}, but {store} already has build {highest}");
+            match build::next_number(platform, highest) {
+                Ok(next) => Check::warn(G, NAME, format!("{taken}; the next free one is {next}")).hint(format!(
+                    "set `build = {next}` under [app] in {}, or build with `--build-number auto`",
+                    project.config_file()
+                )),
+                Err(help) => {
+                    Check::warn(G, NAME, format!("{taken}, and build numbers end at {}", BuildNumber::HIGHEST))
+                        .hint(help)
+                }
+            }
         }
         Err(error) => {
             let check = Check::warn(G, NAME, format!("not checked in {store}: {error}"));
@@ -2202,6 +2203,17 @@ mod tests {
 
         let ci = check(&[("APPLE_CERTIFICATE", "MIIK"), ("APPLE_CERTIFICATE_PASSWORD", "x")], "");
         assert_eq!(named(&ci, "Developer ID").status, Status::Ok);
+        let secrets = |identity: &str| {
+            let vars = [
+                ("APPLE_CERTIFICATE", "MIIK"),
+                ("APPLE_CERTIFICATE_PASSWORD", ""),
+                ("APPLE_SIGNING_IDENTITY", identity),
+            ];
+            named(&check(&vars, ""), "Developer ID").status
+        };
+        assert_eq!(secrets("Developer ID Application: Acme (ABCDE12345)"), Status::Ok, "an empty password");
+        assert_eq!(secrets(""), Status::Fail, "a missing password");
+        assert_eq!(secrets("Apple Development: Meir (XYZ)"), Status::Fail);
     }
 
     #[test]

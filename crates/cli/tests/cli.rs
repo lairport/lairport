@@ -5227,10 +5227,11 @@ fn a_release_build_warns_about_a_number_the_store_has() {
     std::fs::write(keys.join("com.acme.app.properties"), key_properties(&root.join("Cargo.toml"))).unwrap();
     let mut server = mockito::Server::new();
     play_with_bundles(&mut server, &[41], 3);
+    let url = server.url();
     let build = |args: &[&str]| {
         let mut command = cli(root);
         crate::home(command.args(["build", "android"]).args(args), &home)
-            .env("LAIRPORT_GOOGLE_API", server.url())
+            .env("LAIRPORT_GOOGLE_API", &url)
             .env("ANDROID_HOME", root.join("sdk"));
         command.assert().success()
     };
@@ -5239,6 +5240,49 @@ fn a_release_build_warns_about_a_number_the_store_has() {
     build(&["--release", "--build-number", "41"]).stderr(predicate::str::contains(taken));
     build(&["--release", "--build-number", "42"]).stderr(predicate::str::contains("already has build").not());
     build(&["--aab"]).stderr(predicate::str::contains("already has build").not());
+
+    // After the last number there is no next one to suggest.
+    server.reset();
+    play_with_bundles(&mut server, &[2_100_000_000], 1);
+    build(&["--release"])
+        .stderr(predicate::str::contains("already has build 2100000000, and build numbers end at 2100000000."))
+        .stderr(predicate::str::contains("publish the app under a new app.id"))
+        .stderr(predicate::str::contains("--build-number auto").not());
+}
+
+#[test]
+fn doctor_suggests_a_new_version_after_the_last_build_number() {
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    // With a server of this machine, nothing here asks the internet.
+    cli(root).args(["config", "set", "server.url", "http://localhost:8000"]).assert().success();
+    let home = root.join("home");
+    let apple = save_apple_key(&home);
+    let mut server = mockito::Server::new();
+    server
+        .mock("GET", "/v1/apps")
+        .match_query(mockito::Matcher::Any)
+        .with_body(r#"{"data":[{"id":"app-1","attributes":{"bundleId":"com.acme.app","name":"Acme"}}]}"#)
+        .create();
+    server
+        .mock("GET", "/v1/builds")
+        .match_query(mockito::Matcher::Any)
+        .with_body(r#"{"data":[{"attributes":{"version":"202612231200"}}],"links":{}}"#)
+        .create();
+    let mut command = cli(root);
+    crate::home(command.args(["doctor", "--json", "--release", "--platform", "ios"]), &home)
+        .env("LAIRPORT_APPLE_API", server.url())
+        .envs(apple);
+    let output = command.output().unwrap();
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let number = check(report["checks"].as_array().unwrap(), "Build number");
+    assert_eq!(number["status"], "warn");
+    assert_eq!(
+        number["detail"],
+        "app.build is 1, but App Store Connect already has build 202612231200, and build numbers end at 2100000000"
+    );
+    assert!(number["hint"].as_str().unwrap().starts_with("raise app.version in lairport.toml"), "{number}");
 }
 
 #[test]
@@ -5248,18 +5292,30 @@ fn a_cloud_build_picks_its_own_number_for_auto() {
     init(root);
     lock_packages(root);
     let mut server = mockito::Server::new();
-    server.mock("GET", "/v1/projects").with_body("[]").create();
+    let projects = |credentials: &str| {
+        format!(r#"[{{"app_id":"com.acme.app","credentials":[{{"kind":"android-upload-key"}}{credentials}]}}]"#)
+    };
+    server.mock("GET", "/v1/projects").with_body(projects("")).create();
     let asked = server
         .mock("POST", "/v1/builds")
         .match_body(mockito::Matcher::PartialJson(serde_json::json!({ "build_number": null })))
         .with_status(422)
         .with_body(r#"{"error":"test","message":"The request arrived."}"#)
+        .expect(4)
         .create();
-    cloud_build(root, &server.url())
-        .args(["--build-number", "auto"])
-        .assert()
-        .code(1)
-        .stderr(predicate::str::contains("The request arrived."));
+    let url = server.url();
+    let build = |args: &[&str]| {
+        let built = cloud_build(root, &url).args(args).assert().code(1);
+        built.stderr(predicate::str::contains("The request arrived."))
+    };
+    // The cloud reads Google Play only for a bundle, and only with a service account.
+    build(&["--build-number", "auto"]).stderr(predicate::str::contains("only for a bundle, not for an APK"));
+    build(&["--release", "--build-number", "auto"])
+        .stderr(predicate::str::contains("has no Google Play service account for com.acme.app"))
+        .stderr(predicate::str::contains("lairport credentials android push"));
+    build(&["--release"]).stderr(predicate::str::contains("highest build number").not());
+    server.mock("GET", "/v1/projects").with_body(projects(r#",{"kind":"play-service-account"}"#)).create();
+    build(&["--release", "--build-number", "auto"]).stderr(predicate::str::contains("highest build number").not());
     asked.assert();
 }
 

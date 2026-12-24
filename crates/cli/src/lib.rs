@@ -995,7 +995,9 @@ pub struct BuildArgs {
 
     /// Use this build number instead of app.build. Stores reject a number they have already seen.
     /// `auto` is one above the highest number in Google Play or App Store Connect, or app.build if
-    /// that is higher. It reads the store with the key that `submit` uses.
+    /// that is higher. It reads the store with the key that `submit` uses. With --cloud, Lairport
+    /// Cloud reads Google Play, for a bundle and with the service account you sent it; without
+    /// them, it uses the number of the cloud build.
     #[arg(long, value_name = "NUMBER", value_parser = BuildNumber::parse)]
     pub build_number: Option<BuildNumber>,
 

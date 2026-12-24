@@ -30,7 +30,7 @@ use crate::play::Release;
 use crate::project::{
     DEVELOPMENT, NATIVE_DIR, PRODUCTION, Project, cannot_read, cannot_write, member_dirs, workspace_path,
 };
-use crate::{DesktopTarget, Platform, ui};
+use crate::{BuildNumber, DesktopTarget, Platform, ui};
 
 /// Above this size, warn that the project is unusually large. The cloud enforces the plan's limit.
 const WARN_UPLOAD: u64 = 150 * 1000 * 1000;
@@ -398,7 +398,7 @@ pub fn build(
     project: &Project,
     config: &Config,
     kind: Kind,
-    build_number: Option<u32>,
+    number: Option<BuildNumber>,
     profile: Option<&str>,
     environment: Option<&str>,
     wait: bool,
@@ -450,6 +450,15 @@ pub fn build(
     if submit.is_some() {
         check_submission(&cloud, &signed_as)?;
     }
+    // The cloud picks the number itself when it gets none.
+    let build_number = match number {
+        Some(BuildNumber::Number(number)) => Some(number),
+        Some(BuildNumber::Auto) => {
+            warn_when_not_read(&cloud, &signed_as, format);
+            None
+        }
+        None => None,
+    };
     // Read before packing, which can take long enough for another commit.
     let git = commit(root);
     if let Some(to) = submit
@@ -1055,6 +1064,30 @@ fn check_submission(cloud: &Cloud, signed_as: &SignedAs) -> Result<()> {
         "Lairport Cloud needs a Google Play service account to upload {}",
         config.app.id
     ))
+}
+
+/// Says that `--build-number auto` will not be above Google Play's highest: the cloud reads Google
+/// Play only for a bundle, and only with a service account.
+fn warn_when_not_read(cloud: &Cloud, signed_as: &SignedAs, format: &str) {
+    const INSTEAD: &str = "It uses the number of this cloud build, or app.build if that is higher.";
+    if format != "aab" {
+        ui::warn(format!(
+            "Lairport Cloud reads the highest build number from Google Play only for a bundle, not for an APK. {INSTEAD} \
+             Pass --aab for a bundle."
+        ));
+        return;
+    }
+    // A cloud that can't say goes on, as in `check_signing`.
+    let Ok(projects) = cloud.call("GET", "/v1/projects", None) else { return };
+    if !signed_as.has(&projects, "play-service-account") {
+        ui::warn(format!(
+            "Lairport Cloud has no Google Play service account for {}, so it can't read the highest build number there. \
+             {INSTEAD} Run `lairport credentials android push{}` first, or pass the number yourself, such as \
+             `--build-number 42`.",
+            signed_as.app.app.id,
+            signed_as.flag()
+        ));
+    }
 }
 
 /// `submit android --build <number>`: has Lairport Cloud send a build it already made, without

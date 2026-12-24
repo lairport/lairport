@@ -67,10 +67,12 @@ impl Process {
         let program =
             if self.program.contains('/') { dir.join(&self.program) } else { executable(&self.program).into() };
         let mut command = Command::new(program);
-        command.args(&self.args).envs(self.env.iter().cloned()).current_dir(dir);
+        command.args(&self.args).current_dir(dir);
+        // Removed first, as in the displayed line, so a variable in both lists ends up set.
         for name in &self.unset {
             command.env_remove(name);
         }
+        command.envs(self.env.iter().cloned());
         command
     }
 

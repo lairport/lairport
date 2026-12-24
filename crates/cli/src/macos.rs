@@ -15,6 +15,17 @@ pub const IDENTITY: &str = "APPLE_SIGNING_IDENTITY";
 const CERTIFICATE: &str = "APPLE_CERTIFICATE";
 const CERTIFICATE_PASSWORD: &str = "APPLE_CERTIFICATE_PASSWORD";
 
+/// How the names of Apple's other certificates start. Apple doesn't notarize an app signed with one.
+const OTHER_CERTIFICATES: [&str; 7] = [
+    "Apple Development",
+    "Apple Distribution",
+    "Mac Developer",
+    "3rd Party Mac Developer",
+    "iPhone Developer",
+    "iPhone Distribution",
+    "Developer ID Installer",
+];
+
 /// The variables Tauri notarizes the app with.
 const NOTARIZATION: [&str; 6] =
     ["APPLE_ID", "APPLE_PASSWORD", "APPLE_TEAM_ID", "APPLE_API_KEY", "APPLE_API_ISSUER", "APPLE_API_KEY_PATH"];
@@ -22,22 +33,36 @@ const NOTARIZATION: [&str; 6] =
 pub const NOTARIZATION_HELP: &str = "set `APPLE_API_ISSUER`, `APPLE_API_KEY`, and `APPLE_API_KEY_PATH`, or \
                                      `APPLE_ID`, `APPLE_PASSWORD`, and `APPLE_TEAM_ID`";
 
-/// Reads a variable. An empty one counts as unset, as a secret that GitHub Actions doesn't have is.
+/// Reads a variable, also an empty one.
 pub type Env<'a> = &'a dyn Fn(&str) -> Option<String>;
 
 pub fn env(name: &str) -> Option<String> {
-    std::env::var(name).ok().filter(|value| !value.is_empty())
+    std::env::var_os(name).map(|value| value.to_string_lossy().into_owned())
 }
 
-/// Whether the variables hold the certificate itself, as in CI.
+/// Reads a variable. An empty one counts as unset, as a secret that GitHub Actions doesn't have is.
+fn filled(env: Env, name: &str) -> Option<String> {
+    env(name).filter(|value| !value.is_empty())
+}
+
+/// Whether the variables hold the certificate itself, as in CI. Its password may be empty when the
+/// identity is named too; without one, an empty password is a missing secret.
 pub fn has_certificate(env: Env) -> bool {
-    env(CERTIFICATE).is_some() && env(CERTIFICATE_PASSWORD).is_some()
+    let password = env(CERTIFICATE_PASSWORD);
+    filled(env, CERTIFICATE).is_some()
+        && password.is_some_and(|password| !password.is_empty() || filled(env, IDENTITY).is_some())
+}
+
+/// The identity, when its name says that it is not a Developer ID. `codesign` also takes part of a
+/// name, or the certificate's hash, which don't tell.
+pub fn other_certificate(env: Env) -> Option<String> {
+    filled(env, IDENTITY).filter(|identity| OTHER_CERTIFICATES.iter().any(|kind| identity.starts_with(kind)))
 }
 
 /// Whether Tauri signs the app with the generated ad-hoc identity, `-`, because the variables name
 /// no other. It ignores a certificate without its password.
 pub fn signs_ad_hoc(env: Env) -> bool {
-    match env(IDENTITY) {
+    match filled(env, IDENTITY) {
         Some(identity) => identity == "-",
         None => !has_certificate(env),
     }
@@ -46,6 +71,7 @@ pub fn signs_ad_hoc(env: Env) -> bool {
 /// What Tauri notarizes the app with, or why it can't. `native` is the native app's folder, where
 /// Tauri runs. This follows `notarize_auth` in tauri-bundler.
 pub fn notarization(env: Env, native: &Path) -> Result<String, String> {
+    let env = |name: &str| filled(env, name);
     match (env("APPLE_ID"), env("APPLE_PASSWORD"), env("APPLE_TEAM_ID")) {
         (Some(id), Some(_), Some(_)) => return Ok(format!("Apple ID {id}")),
         // Tauri stops here, even when the API key is set too.
@@ -86,14 +112,18 @@ pub fn check_release(args: &BuildArgs, env: Env, native: &Path) -> Result<()> {
             "--release makes a signed app on a Mac, and --no-sign skips signing"
         ));
     }
-    if signs_ad_hoc(env) {
+    let why = match other_certificate(env) {
+        Some(identity) => Some(format!("{IDENTITY} is {identity}, which is not a Developer ID")),
+        None => signs_ad_hoc(env).then(|| "this Mac has no Developer ID to sign the app with".to_owned()),
+    };
+    if let Some(why) = why {
         return Err(miette!(
             code = "build::ad_hoc_signature",
             help = format!(
                 "set `{IDENTITY}` to the name of your {DEVELOPER_ID} certificate, or `{CERTIFICATE}` and \
                  `{CERTIFICATE_PASSWORD}` to the certificate itself, or {TEST_BUILD}"
             ),
-            "this Mac has no Developer ID to sign the app with, so other Macs would refuse to open it"
+            "{why}, so other Macs would refuse to open it"
         ));
     }
     notarization(env, native).map(drop).map_err(|why| {
@@ -108,18 +138,21 @@ pub fn check_release(args: &BuildArgs, env: Env, native: &Path) -> Result<()> {
 /// The variables to set and to remove for Tauri's build.
 ///
 /// Tauri notarizes whenever it finds a key, such as the one that `submit ios` uses, and Apple
-/// refuses to notarize an ad-hoc signature. It also takes an empty variable as set.
-pub fn tauri_env(env: Env, is_set: impl Fn(&str) -> bool) -> (Vec<(String, String)>, Vec<String>) {
+/// notarizes only a Developer ID's signature. It also takes an empty variable as set.
+pub fn tauri_env(env: Env) -> (Vec<(String, String)>, Vec<String>) {
     let ad_hoc = signs_ad_hoc(env);
+    let other = other_certificate(env).is_some();
+    // Tauri ignores a certificate whose password is not set, so an empty one stays.
+    let useless = |name: &str| filled(env, name).is_none() && !(name == CERTIFICATE_PASSWORD && has_certificate(env));
     let unset = [IDENTITY, CERTIFICATE, CERTIFICATE_PASSWORD]
         .into_iter()
         .chain(NOTARIZATION)
-        .filter(|name| is_set(name) && (ad_hoc || env(name).is_none()))
+        .filter(|name| env(name).is_some() && (ad_hoc || useless(name) || (other && NOTARIZATION.contains(name))))
         .map(str::to_owned)
         .collect();
     // Tauri requires the certificate's name to contain the identity, which tauri.conf.json sets to
     // `-` for test builds.
-    let set = match !ad_hoc && env(IDENTITY).is_none() {
+    let set = match !ad_hoc && filled(env, IDENTITY).is_none() {
         true => vec![(IDENTITY.to_owned(), DEVELOPER_ID.to_owned())],
         false => Vec::new(),
     };
@@ -131,6 +164,8 @@ mod tests {
     use clap::Parser;
 
     use super::*;
+    use crate::process::Process;
+    use crate::project::Project;
     use crate::{Cli, Command};
 
     const SIGNED: (&str, &str) = (IDENTITY, "Developer ID Application: Acme (ABCDE12345)");
@@ -144,7 +179,7 @@ mod tests {
 
     fn reader(vars: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
         let vars: Vec<(String, String)> = vars.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
-        move |name| vars.iter().find(|(key, value)| key == name && !value.is_empty()).map(|(_, value)| value.clone())
+        move |name| vars.iter().find(|(key, _)| key == name).map(|(_, value)| value.clone())
     }
 
     #[test]
@@ -167,6 +202,22 @@ mod tests {
         }
         for signed in [&[SIGNED][..], &[(CERTIFICATE, "MIIK"), (CERTIFICATE_PASSWORD, "secret")]] {
             assert_eq!(refusal("", signed, native.path()).unwrap().0, "build::not_notarized", "{signed:?}");
+        }
+        // Apple notarizes no other certificate's signature.
+        for identity in ["Apple Development: Meir (XYZ)", "Apple Distribution: Acme (ABCDE12345)", "Mac Developer"] {
+            let (code, message) = refusal("", &[(IDENTITY, identity)], native.path()).unwrap();
+            assert_eq!(code, "build::ad_hoc_signature");
+            assert_eq!(
+                message,
+                format!(
+                    "APPLE_SIGNING_IDENTITY is {identity}, which is not a Developer ID, so other Macs would refuse to \
+                     open it"
+                )
+            );
+        }
+        // `codesign` takes a hash or part of the name too.
+        for identity in ["3D4E5F", "Acme"] {
+            assert_eq!(refusal("", &[(IDENTITY, identity)], native.path()).unwrap().0, "build::not_notarized");
         }
         assert_eq!(refusal("-- --no-sign", &[SIGNED], native.path()).unwrap().0, "build::invalid_flags");
     }
@@ -212,8 +263,7 @@ mod tests {
 
     #[test]
     fn tauri_gets_only_the_variables_it_can_use() {
-        let env =
-            |vars: &[(&str, &str)]| tauri_env(&reader(vars), |name: &str| vars.iter().any(|(key, _)| *key == name));
+        let env = |vars: &[(&str, &str)]| tauri_env(&reader(vars));
         assert_eq!(env(&[]), (vec![], vec![]));
         // An ad-hoc signature is never sent to Apple.
         assert_eq!(
@@ -227,5 +277,27 @@ mod tests {
             env(&[(CERTIFICATE, "MIIK"), (CERTIFICATE_PASSWORD, "secret")]),
             (vec![(IDENTITY.into(), DEVELOPER_ID.into())], vec![])
         );
+        // Tauri ignores a certificate without its password, and a named identity says that the empty
+        // one is meant.
+        assert_eq!(env(&[SIGNED, (CERTIFICATE, "MIIK"), (CERTIFICATE_PASSWORD, "")]), (vec![], vec![]));
+        assert_eq!(
+            env(&[SIGNED, (CERTIFICATE, ""), (CERTIFICATE_PASSWORD, "")]),
+            (vec![], vec![CERTIFICATE.into(), CERTIFICATE_PASSWORD.into()])
+        );
+        // A test build with another certificate is signed, and never sent to Apple.
+        assert_eq!(
+            env(&[(IDENTITY, "Apple Development: Meir (XYZ)"), ("APPLE_API_KEY", "K1")]),
+            (vec![], vec!["APPLE_API_KEY".into()])
+        );
+    }
+
+    #[test]
+    fn a_certificate_signs_when_the_identity_is_an_empty_secret() {
+        let vars = [(IDENTITY, ""), (CERTIFICATE, "MIIK"), (CERTIFICATE_PASSWORD, "secret")];
+        let mut tauri = Process::new("tauri", "tauri", &["build"], "");
+        (tauri.env, tauri.unset) = tauri_env(&reader(&vars));
+        let command = tauri.command(&Project { root: "/nowhere".into(), package_name: "app".into() });
+        let envs: Vec<_> = command.get_envs().collect();
+        assert_eq!(envs, [(IDENTITY.as_ref(), Some(DEVELOPER_ID.as_ref()))]);
     }
 }
