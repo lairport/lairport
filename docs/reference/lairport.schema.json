@@ -1094,7 +1094,7 @@
         },
         "transfer": {
           "type": "boolean",
-          "description": "Downloads into the app's own folder and uploads with progress, for `native.files`, through\nTauri's upload plugin. Alpha.",
+          "description": "Downloads to a file and uploads from one, with progress, cancel and resume, for `native.files`.\nAlpha.",
           "default": false
         },
         "updater": {

@@ -2227,8 +2227,14 @@ fn plugin_permissions_on(config: &Config, os: &str) -> Vec<String> {
             if here { capability["permissions"].as_array().unwrap().clone() } else { Vec::new() }
         })
         .map(|permission| permission.as_str().unwrap().to_owned())
-        .filter(|name| !name.starts_with("core:") && !name.starts_with("lairport") && name != "allow-app-commands")
+        .filter(|name| !of_the_shell(name))
         .collect()
+}
+
+/// Whether every app has the permission, whatever its plugins.
+fn of_the_shell(permission: &str) -> bool {
+    permission.starts_with("core:")
+        || ["lairport:default", "lairport-files:default", "allow-app-commands"].contains(&permission)
 }
 
 #[test]
@@ -2245,7 +2251,7 @@ fn each_system_gets_the_permissions_of_its_own_plugins() {
         "opener:allow-open-url",
         "opener:allow-default-urls",
         "os:default",
-        "review:default",
+        "lairport-review:default",
     ];
     let desktop =
         ["dialog:default", "notification:default", "opener:allow-open-url", "opener:allow-default-urls", "os:default"];
@@ -2761,10 +2767,24 @@ fn core_permissions_match_the_adapter() {
         call.captures_iter(&adapter).map(|call| call.extract::<2>().1.into()).collect();
     assert!(calls.contains(&("event", "listen")), "{calls:?}");
 
+    let free: Vec<&str> = PLUGINS
+        .iter()
+        .filter(|plugin| plugin.maintainer == Maintainer::Lairport && plugin.registry.is_none())
+        .map(|plugin| plugin.key)
+        .filter(|key| *key != "transfer")
+        .collect();
+    let renamed = between(&adapter, "const RENAMED = new Set([\n", "]);");
+    let renamed: Vec<&str> = renamed.lines().map(|line| line.trim().trim_matches(['\'', ','])).collect();
+    assert!(free.iter().all(|key| renamed.contains(key)), "{renamed:?}");
+    // The paid plugins are in the list too, and take their new names with their next version.
+    let renamed: Vec<&str> = renamed.into_iter().filter(|key| free.contains(key)).collect();
+
     for (plugin, command) in calls {
         let command = command.replace('_', "-");
         let core = format!("core:{plugin}:allow-{command}");
-        let own = [format!("{plugin}:default"), format!("{plugin}:allow-{command}")];
+        // The page calls these by their new name first, and by this one in an older app.
+        let name = if renamed.contains(&plugin) { format!("lairport-{plugin}") } else { plugin.to_owned() };
+        let own = [format!("{name}:default"), format!("{name}:allow-{command}")];
         assert!(
             granted.iter().any(|name| *name == core || own.contains(name)),
             "no capability grants `plugin:{plugin}|{command}`"
@@ -2808,6 +2828,54 @@ fn transfer_and_store_are_registered_behind_their_guards() {
     ));
 }
 
+/// Sites with an older `@lairport/core` call Tauri's upload plugin, so an app has both crates.
+#[test]
+fn transfer_brings_lairports_own_crate_with_the_apps_rules() {
+    let config = Config::parse(&format!("{MINIMAL}\n[plugins]\ntransfer = true\n"), "lairport.toml").unwrap();
+    let crates: Vec<&str> = config
+        .enabled_plugins()
+        .iter()
+        .filter(|plugin| plugin.key == "transfer")
+        .map(|plugin| plugin.crate_name)
+        .collect();
+    assert_eq!(crates, ["tauri-plugin-upload", "lairport-transfer"]);
+    for os in ["iOS", "android", "macOS", "windows", "linux"] {
+        let granted = plugin_permissions_on(&config, os);
+        for permission in ["upload:default", "lairport-transfer:default"] {
+            assert!(granted.iter().any(|name| name == permission), "{os}: {granted:?}");
+        }
+    }
+    let plugins = config.plugins_rs();
+    let registered = "\n    let builder = builder.plugin(lairport_transfer::with_rules(app_files::rules()));\n";
+    assert!(plugins.contains(registered), "{plugins}");
+    assert!(plugins.contains("    pub fn rules<R: Runtime>() -> lairport_transfer::Rules<R> {\n"));
+
+    // Pages see the key once.
+    assert_eq!(plugins.matches("    \"transfer\",\n").count(), 1);
+    for os in ["ios", "linux"] {
+        assert_eq!(config.installed_plugins(os).iter().filter(|key| **key == "transfer").count(), 1);
+    }
+    assert!(!Config::parse(MINIMAL, "lairport.toml").unwrap().plugins_rs().contains("lairport_transfer"));
+}
+
+#[test]
+fn downloads_recordings_and_unfinished_photos_stay_out_of_backups() {
+    let source = format!(
+        "{MINIMAL}\n[permissions]\nmicrophone = \"Notes.\"\n\n[plugins]\ncamera = true\nmicrophone = true\ntransfer = true\n"
+    );
+    let with = Config::parse(&source, "lairport.toml").unwrap();
+    let without = Config::parse(MINIMAL, "lairport.toml").unwrap();
+    for (with, without) in with.android_backup_rules().iter().zip(without.android_backup_rules()) {
+        for (domain, path) in
+            [("external", "Documents/"), ("root", "lairport-files/recordings/"), ("sharedpref", "lairport_camera.xml")]
+        {
+            let exclude = format!(r#"<exclude domain="{domain}" path="{path}" />"#);
+            assert!(with.contents.contains(&exclude), "{}", with.contents);
+            assert!(!without.contents.contains(&exclude), "{}", without.contents);
+        }
+    }
+}
+
 /// A page can name any file, address or database it likes, so each plugin has to limit what it
 /// opens. A new plugin fails here until it has a guard, or someone has read its commands.
 #[test]
@@ -2840,7 +2908,9 @@ fn every_plugin_that_takes_a_path_is_guarded() {
         "secure-storage",
     ];
     for plugin in lairport_config::PLUGINS {
-        let read = limited.contains(&plugin.key) || takes_none.contains(&plugin.key);
+        // `lairport-transfer` asks the rules it's given about each file.
+        let has_rules = plugin.init.contains("::with_rules(app_files::");
+        let read = has_rules || limited.contains(&plugin.key) || takes_none.contains(&plugin.key);
         assert!(read != plugin.guard.is_some(), "{} needs a guard, or a line in one list", plugin.key);
     }
 }
@@ -2854,6 +2924,30 @@ fn prerelease_and_community_plugins_are_pinned() {
     }
     let push = PLUGINS.iter().find(|plugin| plugin.key == "push-notifications").unwrap();
     assert_eq!((push.version, push.maintainer), ("=0.4.6", Maintainer::Community("Choochmeque")));
+}
+
+/// An app builds with the crates of this repository only when the pins are their versions.
+#[test]
+fn every_free_plugin_pin_matches_its_crate() {
+    // The published crate comes without the plugins.
+    let Ok(folders) = std::fs::read_dir("../../plugins") else { return };
+    let mut crates: Vec<(String, String)> = folders
+        .filter_map(|folder| std::fs::read_to_string(folder.unwrap().path().join("Cargo.toml")).ok())
+        .map(|manifest| manifest.parse::<toml::Table>().unwrap())
+        .filter_map(|manifest| {
+            let package = manifest.get("package")?;
+            let text = |key: &str| package[key].as_str().unwrap().to_owned();
+            Some((text("name"), format!("={}", text("version"))))
+        })
+        .collect();
+    let mut pins: Vec<(String, String)> = PLUGINS
+        .iter()
+        .filter(|plugin| plugin.maintainer == Maintainer::Lairport && plugin.registry.is_none())
+        .map(|plugin| (plugin.crate_name.to_owned(), plugin.version.to_owned()))
+        .collect();
+    crates.sort();
+    pins.sort();
+    assert_eq!(pins, crates);
 }
 
 #[test]
@@ -2972,12 +3066,12 @@ fn the_camera_comes_from_crates_io_and_the_gallery_needs_no_permission() {
     // Picking from the photo library goes through the system picker, so no [permissions] key.
     let config = Config::parse(&format!("{MINIMAL}\n[plugins]\ncamera = true\n"), "lairport.toml").unwrap();
     let plugin = config.enabled_plugins().into_iter().find(|plugin| plugin.key == "camera").unwrap();
-    assert_eq!((plugin.crate_name, plugin.registry, plugin.version), ("lairport-camera", None, "=0.1.0-alpha.3"));
+    assert_eq!((plugin.crate_name, plugin.registry, plugin.version), ("lairport-camera", None, "=0.2.0-alpha.1"));
     assert!(!config.info_plist().contains("NSPhotoLibraryAddUsageDescription"));
     assert!(!plugin.desktop);
 
     let capability = config.capability("mobile", &[config.origin_pattern()]);
-    assert!(capability["permissions"].as_array().unwrap().contains(&json!("camera:default")));
+    assert!(capability["permissions"].as_array().unwrap().contains(&json!("lairport-camera:default")));
     assert!(config.plugins_rs().contains("#[cfg(mobile)]\n    let builder = builder.plugin(lairport_camera::init());"));
     assert!(!config.android_permissions().iter().any(|permission| permission.contains("CAMERA")));
 
@@ -3002,11 +3096,11 @@ fn the_camera_comes_from_crates_io_and_the_gallery_needs_no_permission() {
 fn the_share_sheet_comes_from_crates_io_and_needs_no_permission() {
     let config = Config::parse(&format!("{MINIMAL}\n[plugins]\nshare = true\n"), "lairport.toml").unwrap();
     let plugin = config.enabled_plugins().into_iter().find(|plugin| plugin.key == "share").unwrap();
-    assert_eq!((plugin.crate_name, plugin.registry, plugin.version), ("lairport-share", None, "=0.1.0-alpha.2"));
+    assert_eq!((plugin.crate_name, plugin.registry, plugin.version), ("lairport-share", None, "=0.2.0-alpha.1"));
     assert!(!plugin.desktop);
 
     let capability = config.capability("mobile", &[config.origin_pattern()]);
-    assert!(capability["permissions"].as_array().unwrap().contains(&json!("share:default")));
+    assert!(capability["permissions"].as_array().unwrap().contains(&json!("lairport-share:default")));
     assert!(config.plugins_rs().contains("#[cfg(mobile)]\n    let builder = builder.plugin(lairport_share::init());"));
 }
 
@@ -3014,11 +3108,11 @@ fn the_share_sheet_comes_from_crates_io_and_needs_no_permission() {
 fn the_in_app_browser_comes_from_crates_io_and_needs_no_permission() {
     let config = Config::parse(&format!("{MINIMAL}\n[plugins]\nbrowser = true\n"), "lairport.toml").unwrap();
     let plugin = config.enabled_plugins().into_iter().find(|plugin| plugin.key == "browser").unwrap();
-    assert_eq!((plugin.crate_name, plugin.registry, plugin.version), ("lairport-browser", None, "=0.1.0-alpha.2"));
+    assert_eq!((plugin.crate_name, plugin.registry, plugin.version), ("lairport-browser", None, "=0.2.0-alpha.1"));
     assert!(!plugin.desktop);
 
     let capability = config.capability("mobile", &[config.origin_pattern()]);
-    assert!(capability["permissions"].as_array().unwrap().contains(&json!("browser:default")));
+    assert!(capability["permissions"].as_array().unwrap().contains(&json!("lairport-browser:default")));
     assert!(
         config.plugins_rs().contains("#[cfg(mobile)]\n    let builder = builder.plugin(lairport_browser::init());")
     );
@@ -3028,11 +3122,11 @@ fn the_in_app_browser_comes_from_crates_io_and_needs_no_permission() {
 fn the_keyboard_comes_from_crates_io_and_needs_no_permission() {
     let config = Config::parse(&format!("{MINIMAL}\n[plugins]\nkeyboard = true\n"), "lairport.toml").unwrap();
     let plugin = config.enabled_plugins().into_iter().find(|plugin| plugin.key == "keyboard").unwrap();
-    assert_eq!((plugin.crate_name, plugin.registry, plugin.version), ("lairport-keyboard", None, "=0.1.0-alpha.3"));
+    assert_eq!((plugin.crate_name, plugin.registry, plugin.version), ("lairport-keyboard", None, "=0.2.0-alpha.1"));
     assert!(!plugin.desktop);
 
     let capability = config.capability("mobile", &[config.origin_pattern()]);
-    assert!(capability["permissions"].as_array().unwrap().contains(&json!("keyboard:default")));
+    assert!(capability["permissions"].as_array().unwrap().contains(&json!("lairport-keyboard:default")));
     assert!(
         config.plugins_rs().contains("#[cfg(mobile)]\n    let builder = builder.plugin(lairport_keyboard::init());")
     );
@@ -3045,7 +3139,7 @@ fn the_device_plugin_comes_from_crates_io_for_phones_only() {
     assert_eq!((plugin.crate_name, plugin.registry, plugin.requires), ("lairport-device", None, None));
 
     let capability = config.capability("mobile", &[config.origin_pattern()]);
-    assert!(capability["permissions"].as_array().unwrap().contains(&json!("device:default")));
+    assert!(capability["permissions"].as_array().unwrap().contains(&json!("lairport-device:default")));
     assert!(config.plugins_rs().contains("#[cfg(mobile)]\n    let builder = builder.plugin(lairport_device::init());"));
 }
 
@@ -3056,7 +3150,7 @@ fn the_review_plugin_comes_from_crates_io_for_phones_only() {
     assert_eq!((plugin.crate_name, plugin.registry, plugin.requires), ("lairport-review", None, None));
 
     let capability = config.capability("mobile", &[config.origin_pattern()]);
-    assert!(capability["permissions"].as_array().unwrap().contains(&json!("review:default")));
+    assert!(capability["permissions"].as_array().unwrap().contains(&json!("lairport-review:default")));
     assert!(config.plugins_rs().contains("#[cfg(mobile)]\n    let builder = builder.plugin(lairport_review::init());"));
 }
 
@@ -3067,7 +3161,7 @@ fn the_media_player_comes_from_crates_io_and_plays_in_the_background_on_ios() {
     assert_eq!((plugin.crate_name, plugin.registry, plugin.requires), ("lairport-media", None, None));
 
     let capability = config.capability("mobile", &[config.origin_pattern()]);
-    assert!(capability["permissions"].as_array().unwrap().contains(&json!("media:default")));
+    assert!(capability["permissions"].as_array().unwrap().contains(&json!("lairport-media:default")));
     assert!(config.plugins_rs().contains("#[cfg(mobile)]\n    let builder = builder.plugin(lairport_media::init());"));
     assert!(
         config
@@ -3116,7 +3210,7 @@ fn the_microphone_comes_from_crates_io_and_needs_its_reason() {
     );
 
     let capability = config.capability("mobile", &[config.origin_pattern()]);
-    assert!(capability["permissions"].as_array().unwrap().contains(&json!("microphone:default")));
+    assert!(capability["permissions"].as_array().unwrap().contains(&json!("lairport-microphone:default")));
     assert!(
         config.plugins_rs().contains("#[cfg(mobile)]\n    let builder = builder.plugin(lairport_microphone::init());")
     );
@@ -5462,7 +5556,9 @@ fn ios_privacy_and_entitlements_are_checked() {
 
 /// An app with every key of `[plugins]` on, and what each needs.
 fn every_plugin() -> String {
-    let plugins: String = PLUGINS.iter().map(|plugin| format!("{} = true\n", plugin.key)).collect();
+    let mut keys: Vec<&str> = PLUGINS.iter().map(|plugin| plugin.key).collect();
+    keys.dedup();
+    let plugins: String = keys.iter().map(|key| format!("{key} = true\n")).collect();
     let reasons: String =
         ["camera", "microphone", "photos", "save_photos", "location", "contacts", "biometrics", "nfc"]
             .map(|key| format!("{key} = \"Acme uses it.\"\n"))
@@ -5560,10 +5656,7 @@ fn every_plugin_on_each_system() {
             .map(|file| serde_json::from_str::<serde_json::Value>(&file.contents).unwrap())
             .filter(|capability| capability["platforms"].as_array().unwrap().contains(&json!(os)))
             .flat_map(|capability| capability["permissions"].as_array().unwrap().clone())
-            .filter(|permission| {
-                let name = permission.as_str().unwrap_or_default();
-                !name.starts_with("core:") && !name.starts_with("lairport") && name != "allow-app-commands"
-            })
+            .filter(|permission| !of_the_shell(permission.as_str().unwrap_or_default()))
             .collect()
     };
     let http = json!({ "identifier": "http:default", "allow": [
@@ -5596,12 +5689,12 @@ fn every_plugin_on_each_system() {
             "barcode-scanner:default",
             "biometric:default",
             "biometric-login:default",
-            "browser:default",
-            "camera:default",
+            "lairport-browser:default",
+            "lairport-camera:default",
             "clipboard-manager:allow-read-text",
             "clipboard-manager:allow-write-text",
             "deep-link:default",
-            "device:default",
+            "lairport-device:default",
             "dialog:default",
         ]),
         files_in(&["$APPDATA/lairport-files/**", "$DOCUMENT/**"]),
@@ -5618,10 +5711,10 @@ fn every_plugin_on_each_system() {
         ]),
         vec![http.clone()],
         names(&[
-            "keyboard:default",
+            "lairport-keyboard:default",
             "log:default",
-            "media:default",
-            "microphone:default",
+            "lairport-media:default",
+            "lairport-microphone:default",
             "nfc:default",
             "nfc:allow-write",
             "notifications:default",
@@ -5631,14 +5724,14 @@ fn every_plugin_on_each_system() {
             "opener:allow-default-urls",
             "os:default",
             "privacy-screen:default",
-            "review:default",
+            "lairport-review:default",
             "secure-storage:default",
-            "share:default",
+            "lairport-share:default",
         ]),
         names(&sql),
         names(&["sqlite:default", "store:default"]),
         names(&stronghold),
-        names(&["upload:default", "websocket:default"]),
+        names(&["upload:default", "lairport-transfer:default", "websocket:default"]),
     ]
     .concat();
     let desktop = [
@@ -5674,7 +5767,13 @@ fn every_plugin_on_each_system() {
         names(&sql),
         names(&["store:default"]),
         names(&stronghold),
-        names(&["upload:default", "updater:allow-check", "updater:allow-download-and-install", "websocket:default"]),
+        names(&[
+            "upload:default",
+            "lairport-transfer:default",
+            "updater:allow-check",
+            "updater:allow-download-and-install",
+            "websocket:default",
+        ]),
     ]
     .concat();
     assert_eq!(granted("iOS"), phone);

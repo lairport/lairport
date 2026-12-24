@@ -795,8 +795,8 @@ pub struct Plugins {
     /// vault protects a lost or copied disk, but not against a script on your pages. Alpha.
     #[serde(default)]
     pub stronghold: bool,
-    /// Downloads into the app's own folder and uploads with progress, for `native.files`, through
-    /// Tauri's upload plugin. Alpha.
+    /// Downloads to a file and uploads from one, with progress, cancel and resume, for `native.files`.
+    /// Alpha.
     #[serde(default)]
     pub transfer: bool,
     /// Updates the desktop app from your own server, for `native.updates`. Needs

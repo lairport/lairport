@@ -6798,7 +6798,11 @@ dependencies {{
             // A plugin is left out of the app on the systems it doesn't run on.
             let only = cfg_attribute(self.platforms_of(plugin)).map(|cfg| format!("    {cfg}\n")).unwrap_or_default();
             source.push_str(&register_line(plugin, &only));
-            keys.push_str(&format!("{only}    {:?},\n", plugin.key));
+            let key = format!("{only}    {:?},\n", plugin.key);
+            // Two crates can have one key.
+            if !keys.ends_with(&key) {
+                keys.push_str(&key);
+            }
         }
         for (name, plugin) in self.custom_plugins() {
             let only = cfg_attribute(&plugin.platforms).map(|cfg| format!("    {cfg}\n")).unwrap_or_default();
@@ -7510,10 +7514,23 @@ DOWNLOAD_RULES
     }
 "#;
 
-/// The check on Tauri's upload plugin in `mod app_files`, which opens any path a page names.
+/// The rules of `lairport-transfer` in `mod app_files`, and the check on Tauri's upload plugin, which
+/// opens any path a page names.
 const TRANSFER_RS: &str = r#"
 TRANSFER_RULES
-    /// Checks the path of `native.files.upload` and `.download` before the upload plugin opens it.
+    /// The files that `native.files.upload` and `.download` may reach.
+    pub fn rules<R: Runtime>() -> lairport_transfer::Rules<R> {
+        lairport_transfer::Rules {
+            upload: |app, path| places(app)?.file(path),
+            download: |app, name, overwrite| {
+                let given = given();
+                places(app)?.new_transfer(name, overwrite, &given)
+            },
+            saved: |app, path| remember(app, path),
+        }
+    }
+
+    /// Checks the path of a call from an older `@lairport/core` before Tauri's upload plugin opens it.
     pub fn transfer<R: Runtime>(
         webview: &tauri::Webview<R>,
         command: &str,

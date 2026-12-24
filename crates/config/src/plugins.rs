@@ -94,7 +94,8 @@ pub enum Scope {
 /// A plugin that `lairport.toml` can enable.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Plugin {
-    /// The key in `[plugins]`, such as `barcode-scanner`.
+    /// The key in `[plugins]`, such as `barcode-scanner`. `transfer` turns on two crates, so two
+    /// entries have it.
     pub key: &'static str,
     /// The crate, such as `tauri-plugin-barcode-scanner`.
     pub crate_name: &'static str,
@@ -291,11 +292,15 @@ pub const PLUGINS: &[Plugin] = &[
         )
     },
     // Pages use `native.browser`.
-    free("browser", "lairport-browser", "=0.1.0-alpha.2", "lairport_browser::init()", &["browser:default"]),
+    free("browser", "lairport-browser", "=0.2.0-alpha.1", "lairport_browser::init()", &["lairport-browser:default"]),
     // Pages use `native.camera` and `native.gallery`. Picking needs no permission, so
     // `[permissions] camera` is checked when a photo is taken, and `save_photos` when one is saved
     // on iOS.
-    free("camera", "lairport-camera", "=0.1.0-alpha.3", "lairport_camera::init()", &["camera:default"]),
+    Plugin {
+        // The path of a photo that the camera app is still taking.
+        backup_excludes: &["sharedpref:lairport_camera.xml"],
+        ..free("camera", "lairport-camera", "=0.2.0-alpha.1", "lairport_camera::init()", &["lairport-camera:default"])
+    },
     // Pages use `native.cli`. The options come from `[[cli.args]]`.
     alpha("cli", "tauri-plugin-cli", "2.5", "tauri_plugin_cli::init()", &["cli:default"], DESKTOPS),
     plugin(
@@ -317,7 +322,7 @@ pub const PLUGINS: &[Plugin] = &[
         EVERYWHERE,
     ),
     // Pages use `native.device`.
-    free("device", "lairport-device", "=0.1.0-alpha.1", "lairport_device::init()", &["device:default"]),
+    free("device", "lairport-device", "=0.2.0-alpha.1", "lairport_device::init()", &["lairport-device:default"]),
     plugin(
         "dialog",
         "tauri-plugin-dialog",
@@ -411,7 +416,13 @@ pub const PLUGINS: &[Plugin] = &[
         ..alpha("http", "tauri-plugin-http", "2.10", "tauri_plugin_http::init()", &["http:default"], EVERYWHERE)
     },
     // Pages use `native.keyboard`.
-    free("keyboard", "lairport-keyboard", "=0.1.0-alpha.3", "lairport_keyboard::init()", &["keyboard:default"]),
+    free(
+        "keyboard",
+        "lairport-keyboard",
+        "=0.2.0-alpha.1",
+        "lairport_keyboard::init()",
+        &["lairport-keyboard:default"],
+    ),
     // Pages use `native.log`.
     alpha(
         "log",
@@ -423,17 +434,18 @@ pub const PLUGINS: &[Plugin] = &[
     ),
     // Pages use `native.media`. iOS keeps it playing in the background through
     // `UIBackgroundModes`, which `info_plist` adds.
-    free("media", "lairport-media", "=0.1.0-alpha.1", "lairport_media::init()", &["media:default"]),
+    free("media", "lairport-media", "=0.2.0-alpha.1", "lairport_media::init()", &["lairport-media:default"]),
     // Pages use `native.microphone`. Every command records, so `[permissions] microphone` is
     // required up front.
     Plugin {
         requires: Some("microphone"),
+        backup_excludes: &["root:lairport-files/recordings/"],
         ..free(
             "microphone",
             "lairport-microphone",
-            "=0.1.0-alpha.1",
+            "=0.2.0-alpha.1",
             "lairport_microphone::init()",
-            &["microphone:default"],
+            &["lairport-microphone:default"],
         )
     },
     // Pages use `native.nfc`. `TAG` also reads NDEF tags, and App Store Connect refuses `NDEF` itself.
@@ -547,7 +559,7 @@ pub const PLUGINS: &[Plugin] = &[
     // Pages use `native.process`.
     alpha("process", "tauri-plugin-process", "2.4", "tauri_plugin_process::init()", &["process:default"], DESKTOPS),
     // Pages use `native.review`.
-    free("review", "lairport-review", "=0.1.0-alpha.1", "lairport_review::init()", &["review:default"]),
+    free("review", "lairport-review", "=0.2.0-alpha.1", "lairport_review::init()", &["lairport-review:default"]),
     Plugin {
         required_reasons: USER_DEFAULTS_REASONS,
         ..paid(
@@ -559,7 +571,7 @@ pub const PLUGINS: &[Plugin] = &[
         )
     },
     // Pages use `native.share`.
-    free("share", "lairport-share", "=0.1.0-alpha.2", "lairport_share::init()", &["share:default"]),
+    free("share", "lairport-share", "=0.2.0-alpha.1", "lairport_share::init()", &["lairport-share:default"]),
     // Pages use `native.shell`. On phones the plugin has only `open`, which `opener` replaces.
     Plugin {
         scopes: &[("shell:allow-execute", Scope::Commands)],
@@ -617,7 +629,7 @@ pub const PLUGINS: &[Plugin] = &[
             EVERYWHERE,
         )
     },
-    // Tauri's upload plugin, which also downloads. Pages use `native.files`.
+    // Tauri's upload plugin, which also downloads. Sites with an `@lairport/core` from before 0.14 call it.
     Plugin {
         stage: Stage::Alpha,
         guard: Some("app_files::transfer"),
@@ -628,6 +640,20 @@ pub const PLUGINS: &[Plugin] = &[
             "tauri_plugin_upload::init()",
             &["upload:default"],
             "@lairport/core",
+            EVERYWHERE,
+        )
+    },
+    // Pages use `native.files`. Its rules limit the files it opens, so it needs no guard.
+    Plugin {
+        maintainer: Maintainer::Lairport,
+        // The app can download them again, and a large one would fill the user's backup.
+        backup_excludes: &["external:Documents/"],
+        ..alpha(
+            "transfer",
+            "lairport-transfer",
+            "=0.1.0-alpha.1",
+            "lairport_transfer::with_rules(app_files::rules())",
+            &["lairport-transfer:default"],
             EVERYWHERE,
         )
     },
@@ -751,7 +777,8 @@ impl Config {
     /// The keys of the plugins the app has on `platform`, such as `ios` or `linux`, and the names of
     /// its custom ones, as it reports them to its pages.
     pub fn installed_plugins(&self, platform: &str) -> Vec<&str> {
-        self.enabled_plugins()
+        let mut keys: Vec<&str> = self
+            .enabled_plugins()
             .into_iter()
             .filter(|plugin| self.platforms_of(plugin).iter().any(|os| os.name() == platform))
             .map(|plugin| plugin.key)
@@ -760,7 +787,9 @@ impl Config {
                     .filter(|(_, plugin)| plugin.platforms.iter().any(|os| os.name() == platform))
                     .map(|(name, _)| name),
             )
-            .collect()
+            .collect();
+        keys.dedup();
+        keys
     }
 
     /// Whether `plugin` goes in the iOS and Android apps.

@@ -250,7 +250,7 @@ Plugins to install. Set one to `true`; `lairport sync` adds its crate, registers
 | `sqlite` | boolean | `false` | A local SQLite database with migrations, for `native.db`. It goes with the app's backups. A paid plugin, from the `lairport` Cargo registry. |
 | `store` | boolean | `false` | A persistent key-value store. |
 | `stronghold` | boolean | `false` | Encrypted files of small values, for `native.vault`. Your page supplies the password, so a vault protects a lost or copied disk, but not against a script on your pages. Alpha. |
-| `transfer` | boolean | `false` | Downloads into the app's own folder and uploads with progress, for `native.files`, through Tauri's upload plugin. Alpha. |
+| `transfer` | boolean | `false` | Downloads to a file and uploads from one, with progress, cancel and resume, for `native.files`. Alpha. |
 | `updater` | boolean | `false` | Updates the desktop app from your own server, for `native.updates`. Needs `updater.public_key`, which `lairport install updater` writes. Phones update through their stores. Alpha. |
 | `websocket` | boolean | `false` | WebSocket connections that the app opens itself, so a page can send headers, for `native.websocket`. Pages reach their own server and `network.hosts`. Alpha. |
 | `custom` | object | unset | Plugins without a key of their own: a community plugin, or one you wrote in Swift and Kotlin. Name each table after the plugin, such as `[plugins.custom.hello]`, and pages call it with `native.invoke('plugin:hello\|greet')`. Every script on your pages may use the permissions you list, and Lairport doesn't check what they send. |

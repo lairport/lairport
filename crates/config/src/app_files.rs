@@ -144,11 +144,7 @@ impl Places {
     /// Where a download named `name` goes: the first of the app's own folders on phones, and a free
     /// name in Downloads on the desktop, such as `report (1).pdf`, that isn't in `given`.
     fn destination(&self, name: &str, given: &Given) -> Answer<PathBuf> {
-        let colon = cfg!(windows) && name.contains(':');
-        if matches!(name, "" | "." | "..") || name.contains(['/', '\\']) || colon {
-            let hint = "Use a name without a folder, such as report.pdf.";
-            return Err(format!("`{name}` isn't a file name. {hint}"));
-        }
+        check_name(name)?;
         let Some(downloads) = &self.downloads else {
             self.inside(Path::new(name))?;
             return Ok(self.own[0].join(name));
@@ -218,7 +214,7 @@ impl Places {
         };
         let entries = fs::read_dir(&folder).map_err(fail)?;
         let files = entries.flatten().map(|entry| entry.path());
-        let mut files: Vec<PathBuf> = files.filter(|path| !is_part(path)).collect();
+        let mut files: Vec<PathBuf> = files.filter(|path| !is_unfinished(path)).collect();
         let saved = saved.into_iter().flat_map(BTreeMap::keys);
         let saved = saved.map(PathBuf::from);
         files.extend(saved.filter(|path| self.is_saved(path)));
@@ -245,6 +241,15 @@ impl Places {
             }
         }
     }
+}
+
+fn check_name(name: &str) -> Answer<()> {
+    let colon = cfg!(windows) && name.contains(':');
+    if matches!(name, "" | "." | "..") || name.contains(['/', '\\']) || colon {
+        let hint = "Use a name without a folder, such as report.pdf.";
+        return Err(format!("`{name}` isn't a file name. {hint}"));
+    }
+    Ok(())
 }
 
 /// `report (1).pdf` for `report.pdf`.
@@ -286,10 +291,19 @@ fn part_prefix() -> String {
     format!(".lairport-{}-", std::process::id())
 }
 
-/// Whether `path` is a temporary file of a copy, which `replace` made.
+/// Whether `path` is a temporary file of a copy, which `replace` made, such as `.lairport-7-0.part`.
 fn is_part(path: &Path) -> bool {
     let name = file_name(path);
-    name.starts_with(".lairport-") && name.ends_with(".part")
+    let ids = name.strip_prefix(".lairport-");
+    let ids = ids.and_then(|rest| rest.strip_suffix(".part"));
+    ids.is_some_and(|ids| ids.chars().all(|c| c.is_ascii_digit() || c == '-'))
+}
+
+/// Whether `path` is a file that a copy or a download still writes, or the record of a download that
+/// can go on later.
+fn is_unfinished(path: &Path) -> bool {
+    let name = file_name(path);
+    name.starts_with('.') && (name.ends_with(".part") || name.ends_with(".part.json"))
 }
 
 /// When the file at `path` was made. Some disks don't keep it.
@@ -880,6 +894,108 @@ mod tests {
         let start = shown(&device.0.join("autostart.desktop"));
         assert!(desktop.download(&start).unwrap_err().contains("outside the app's own folders"));
         assert!(!device.0.join("autostart.desktop").exists());
+    }
+
+    #[test]
+    fn a_new_transfer_claims_a_free_name() {
+        let device = Device::new();
+        let given = Given::default();
+        for (places, folder) in [(device.phone(), "documents"), (device.desktop(), "Downloads")] {
+            for name in ["", "..", "/etc/passwd", "../x", "a/b.pdf", "a\\b.pdf"] {
+                for overwrite in [false, true] {
+                    let error = places.new_transfer(name, overwrite, &given).unwrap_err();
+                    assert!(error.contains("isn't a file name"), "{error}");
+                }
+            }
+            let at = |name: &str| device.0.join(folder).join(name);
+            let next = |name: &str| places.new_transfer(name, false, &given).unwrap();
+            assert_eq!(next("report.pdf"), at("report.pdf"));
+            assert_eq!(fs::read(at("report.pdf")).unwrap(), b"", "it holds the name");
+            // Two that start together, and a file of the user.
+            assert_eq!(next("report.pdf"), at("report (1).pdf"));
+            device.write(&format!("{folder}/report (2).pdf"), "a");
+            assert_eq!(next("report.pdf"), at("report (3).pdf"));
+            // Another program can still be writing this one.
+            device.write(&format!("{folder}/.tour.mp4.part"), "half");
+            assert_eq!(next("tour.mp4"), at("tour (1).mp4"));
+            assert!(!at("tour.mp4").exists());
+        }
+    }
+
+    #[test]
+    fn a_new_transfer_leaves_the_names_of_the_windows_downloads() {
+        let device = Device::new();
+        let desktop = device.desktop();
+        let mut given = Given::default();
+        given.add(&device.0.join("Downloads/report.pdf"));
+        assert_eq!(
+            desktop.new_transfer("report.pdf", false, &given).unwrap(),
+            device.0.join("Downloads/report (1).pdf")
+        );
+    }
+
+    #[test]
+    fn a_transfer_replaces_only_the_apps_files() {
+        let device = Device::new();
+        let given = Given::default();
+        let phone = device.phone();
+        device.write("documents/report.pdf", "old");
+        for name in ["report.pdf", "new.pdf"] {
+            let path = phone.new_transfer(name, true, &given).unwrap();
+            assert_eq!(path, device.0.join("documents").join(name));
+        }
+        assert_eq!(device.read("documents/report.pdf"), "old");
+        assert!(!device.0.join("documents/new.pdf").exists(), "the crate makes it");
+        fs::create_dir(device.0.join("documents/photos")).unwrap();
+        let folder = phone.new_transfer("photos", true, &given).unwrap_err();
+        assert!(folder.contains("is a folder or a link"), "{folder}");
+
+        let mut desktop = device.desktop();
+        let new = device.0.join("Downloads/new.pdf");
+        assert_eq!(desktop.new_transfer("new.pdf", true, &given).unwrap(), new);
+        assert!(!new.exists());
+        let refused = "report.pdf already exists in Downloads, and this app didn't save it. Choose another name.";
+        for contents in ["private", ""] {
+            let report = device.write("Downloads/report.pdf", contents);
+            assert_eq!(desktop.new_transfer("report.pdf", true, &given).unwrap_err(), refused);
+            fs::remove_file(report).unwrap();
+        }
+        let report = PathBuf::from(device.write("Downloads/report.pdf", "ours"));
+        assert!(desktop.remember(&report));
+        assert_eq!(desktop.new_transfer("report.pdf", true, &given).unwrap(), report);
+        assert_eq!(device.read("Downloads/report.pdf"), "ours");
+    }
+
+    #[test]
+    fn a_transfer_goes_on_under_the_name_it_kept() {
+        let device = Device::new();
+        let given = Given::default();
+        let mut desktop = device.desktop();
+        let tour = device.0.join("Downloads/tour.mp4");
+        device.write("Downloads/.tour.mp4.part", "half");
+        assert!(desktop.new_transfer("tour.mp4", true, &given).is_err(), "no record says whose it is");
+
+        device.write("Downloads/.tour.mp4.part.json", "{}");
+        assert_eq!(desktop.new_transfer("tour.mp4", true, &given).unwrap(), tour, "the user deleted the empty file");
+        device.write("Downloads/tour.mp4", "");
+        assert_eq!(desktop.new_transfer("tour.mp4", true, &given).unwrap(), tour);
+        device.write("Downloads/tour.mp4", "the user's");
+        assert!(desktop.new_transfer("tour.mp4", true, &given).is_err());
+        // An older copy that the app saved, which the download was to replace.
+        assert!(desktop.remember(&tour));
+        assert_eq!(desktop.new_transfer("tour.mp4", true, &given).unwrap(), tour);
+    }
+
+    #[test]
+    fn an_unfinished_transfer_is_not_listed_and_waits_for_the_next_start() {
+        let device = Device::new();
+        let phone = device.phone();
+        for name in [".tour.mp4.part", ".tour.mp4.part.json", ".lairport-notes.pdf.part", "tour.mp4"] {
+            device.write(&format!("documents/{name}"), "");
+        }
+        assert_eq!(phone.list(None).unwrap(), [device.0.join("documents/tour.mp4")]);
+        phone.delete_old_parts();
+        assert_eq!(device.names("documents").len(), 4);
     }
 
     #[test]
