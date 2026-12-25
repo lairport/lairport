@@ -214,12 +214,14 @@ export function iosDriver({ axe, sleep, log }) {
         must('swipe', '--start-x', x(startX), '--start-y', y(startY), '--end-x', x(endX), '--end-y', y(endY), '--duration', String(seconds));
     }
 
-    // Whether the control is on the screen. A list can keep a row above or below it in the tree.
+    // Whether the control is on the screen. A list can keep a row above or below it in the tree, and
+    // the tab bar floats over the screen's bottom, where a tap reaches the bar.
     function onScreen(shown, name) {
         const node = shown.find((node) => node.AXUniqueId === name) ?? shown.find((node) => node.AXLabel === name) ?? rowOf(shown, name);
         if (!node?.frame) return Boolean(node);
         const middle = node.frame.y + node.frame.height / 2;
-        return middle > 0 && middle < shown[0].frame.height * 0.9;
+        const bar = shown.find((node) => node.AXLabel === 'Tab Bar')?.frame?.y ?? Infinity;
+        return middle > 0 && middle < Math.min(shown[0].frame.height * 0.9, bar);
     }
     // Scrolls down until the control is on screen.
     async function scrollTo(name) {
