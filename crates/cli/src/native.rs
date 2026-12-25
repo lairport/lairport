@@ -366,6 +366,18 @@ fn flatten(png: &[u8], background: [u8; 3]) -> Option<Vec<u8>> {
     Some(out.into_inner())
 }
 
+/// `png` as 8-bit RGBA, the only kind that Tauri compiles into the app; `None` when it already is.
+pub fn rgba(png: &[u8]) -> Option<Vec<u8>> {
+    // The bit depth and the color type in a PNG's header.
+    if png.get(24..26) == Some(&[8, 6]) {
+        return None;
+    }
+    let image = image::load_from_memory_with_format(png, image::ImageFormat::Png).ok()?;
+    let mut out = std::io::Cursor::new(Vec::new());
+    image.into_rgba8().write_to(&mut out, image::ImageFormat::Png).ok()?;
+    Some(out.into_inner())
+}
+
 /// A validated `#RRGGBB` color from lairport.toml.
 fn rgb(hex: &str) -> [u8; 3] {
     let channel = |at: usize| u8::from_str_radix(hex.get(at..at + 2).unwrap_or("ff"), 16).unwrap_or(255);

@@ -355,7 +355,7 @@ fn plan_files(
     warnings.extend(config.material_icon_warnings());
     let icon = std::fs::read(project.path(&config.icon.source));
     match &icon {
-        Ok(icon) => files.push((dir.join("icons/icon.png"), icon.clone())),
+        Ok(icon) => files.push((dir.join("icons/icon.png"), native::rgba(icon).unwrap_or_else(|| icon.clone()))),
         Err(_) => warnings
             .push(format!("icon.source `{}` does not exist. Add a square 1024×1024 PNG there.", config.icon.source)),
     }

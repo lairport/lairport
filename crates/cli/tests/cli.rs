@@ -681,6 +681,34 @@ fn sync_writes_the_navigator() {
     assert!(std::fs::read_to_string(&navigator).unwrap().ends_with("\npackage screens\n"));
 }
 
+/// Tauri compiles `icons/icon.png` into the app, and takes only 8-bit RGBA.
+#[test]
+fn sync_gives_the_icon_an_alpha_channel() {
+    use image::{DynamicImage, ImageFormat, Rgba};
+
+    let app = laravel_app();
+    let root = app.path();
+    init(root);
+    let picture = DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(8, 8, Rgba([200, 10, 10, 255])));
+    let ours = root.join("resources/native/icon.png");
+    let tauris = root.join("apps/native/icons/icon.png");
+    for source in [
+        DynamicImage::ImageRgb8(picture.to_rgb8()),
+        DynamicImage::ImageLuma8(picture.to_luma8()),
+        DynamicImage::ImageRgba16(picture.to_rgba16()),
+    ] {
+        source.save_with_format(&ours, ImageFormat::Png).unwrap();
+        cli(root).arg("sync").assert().success();
+        let written = image::open(&tauris).unwrap();
+        assert_eq!(written.color(), image::ColorType::Rgba8, "from {:?}", source.color());
+        assert_eq!(written.to_rgba8(), source.to_rgba8());
+    }
+
+    picture.save_with_format(&ours, ImageFormat::Png).unwrap();
+    cli(root).arg("sync").assert().success();
+    assert_eq!(std::fs::read(&tauris).unwrap(), std::fs::read(&ours).unwrap(), "an RGBA icon stays as it is");
+}
+
 #[test]
 fn sync_warns_without_the_kotlin_plugin() {
     let app = app_with_compose_screens(r#"classpath("com.android.tools.build:gradle:9.5.2")"#);
