@@ -22,7 +22,7 @@ li { overflow-wrap: anywhere; }
 // Runs each step in order and reports it to server.py. `expect.json`, which the check script
 // writes, says what this run does. The first launch plays, pauses, and records. On Android it then
 // plays on while the script turns the screen off and presses the buttons, until the script swipes
-// the app away. With `reopened`, the next launch looks for the audio that still plays. `call` says
+// the app away. With `reopened`, the next launch finds that audio gone and plays again. `call` says
 // that the script can make a phone call, and `sound` that the microphone hears something.
 import { MediaError, native } from './core.js';
 
@@ -272,16 +272,10 @@ async function playsOn() {
     await new Promise(() => {});
 }
 
-async function findsTheAudio() {
-    // Before any command, since a page that only listens must hear the audio too.
-    await step('onChange() hears the audio of the closed app', async () => {
-        const { position } = await heard('position', 0, 10);
-        return [position > 30, `${position}`];
-    });
-
-    await step('state() has the audio of the closed app', async () => {
-        const { playing, position, url } = await native.media.state();
-        return [playing && position > 30 && url === address(first), JSON.stringify({ playing, position, url })];
+async function startsAgain() {
+    await step('the audio of the closed app is gone', async () => {
+        const { playing, url } = await native.media.state();
+        return [!playing && url === null, JSON.stringify({ playing, url })];
     });
 
     await step('a second track follows with the screen off', async () => {
@@ -315,7 +309,7 @@ async function findsTheAudio() {
 }
 
 if (expected.reopened) {
-    await findsTheAudio();
+    await startsAgain();
 } else {
     await plays();
     await (android ? recordsOnAndroid() : recordsOnIos());

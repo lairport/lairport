@@ -31,8 +31,11 @@ Some plugins are not ours. Their authors license them to you, so check the licen
 The [premium plugins](/native-plugins/#premium-plugins) come with a paid Lairport Cloud plan. When your plan ends, what you already built keeps working:
 
 - Apps in the stores, and on people's phones, work as before.
-- Cargo can still download each version of the plugins that was published before your plan ended. You may go on using it, and release new builds of your app with it.
-- A version published after that day needs a plan, and so does a cloud build of an app with any premium plugin. Build the app on your own machine instead.
+- If you had a plan for 12 months in a row, you keep each version of the plugins that was published before your plan ended, with no end date. Cargo can still download it. You may go on using it, and release new builds of your app with it.
+- If your plan ends sooner, you may build with the plugins for 30 more days. After that, a new build of your app needs a plan, or an app without the premium plugins.
+- A version published after your plan ended needs a plan, and so does a cloud build of an app with any premium plugin. Build the app on your own machine instead.
+
+The [Lairport Premium Plugin License](https://lairport.app/premium-license/) has the exact terms.
 
 An account that never had a plan can't download the premium plugins. The registry answers Cargo with a 403 error that says which plans include them.
 

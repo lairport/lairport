@@ -1,5 +1,11 @@
 {
     "android": { "launch_ms": null, "memory_mb": null, "size_mb": 5.5 },
     "ios": { "launch_ms": null, "size_mb": null },
-    "desktop": { "size_mb": null }
+    "desktop": {
+        "deb": { "size_mb": 6.3 },
+        "AppImage": { "size_mb": 92.3 },
+        "dmg": { "size_mb": null },
+        "exe": { "size_mb": null },
+        "msi": { "size_mb": null }
+    }
 }

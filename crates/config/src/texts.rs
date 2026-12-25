@@ -8,7 +8,7 @@ use crate::Config;
 
 /// Every text the app shows on its own, which is also its key in `lang/<locale>.json`. `:app` is
 /// the app's name. The titles of `[[tabs]]` and `[[menu]]` are keys too.
-const TEXTS: [&str; 31] = [
+const TEXTS: [&str; 33] = [
     "Back",
     "Close",
     "Cancel",
@@ -25,6 +25,8 @@ const TEXTS: [&str; 31] = [
     "It may be updating. This page will continue by itself.",
     "No secure connection",
     "Check the date and time on this device, and the network you're on.",
+    "This page can't open",
+    "Something is wrong on the server. Try again, or come back later.",
     "Couldn't reach the server. Your changes are still here, so try again.",
     "Something went wrong on the server. Your changes are still here, so try again.",
     "Something went wrong on the server. Try again.",
@@ -172,6 +174,10 @@ impl Config {
             "secure": {
                 "title": text("No secure connection"),
                 "message": text("Check the date and time on this device, and the network you're on."),
+            },
+            "failed": {
+                "title": text("This page can't open"),
+                "message": text("Something is wrong on the server. Try again, or come back later."),
             },
             "try_again": text("Try again"),
             "lang": tag,

@@ -126,21 +126,34 @@ async function saveCodes(password: string, codes: string[]) {
 
 Only `save` writes to the disk. Until you call it, what you `put` or `forget` is gone when the page reloads or the app closes. If you open the vault again on the same page, you get the same vault, with the values you haven't saved yet. Another password is refused there, even before the first `save`.
 
-To read a value, open the vault again. `open` rejects when the password is wrong, and `get` resolves `undefined` when there is no value:
+To read a value, open the vault again. When the password is wrong, `open` rejects with a `NativeError` whose `code` is `wrongPassword`. `get` resolves `undefined` when there is no value:
 
 ```ts
+import { native, NativeError } from '@lairport/core';
+
 async function readCodes(password: string) {
     try {
         const vault = await native.vault.open('secrets', password);
 
         return await vault.get<string[]>('recovery_codes');
-    } catch {
-        setMessage("The vault didn't open. Check your password.");
+    } catch (error) {
+        if (!(error instanceof NativeError) || error.code !== 'wrongPassword') {
+            throw error;
+        }
+
+        await native.toast('Wrong password. Try again.');
     }
 }
 ```
 
 Making a key from the password takes a moment on purpose, so show your user that the vault is opening.
+
+In a debug build, such as the one `lairport dev` runs, opening or saving a vault can take minutes, because Rust doesn't optimize the crate that encrypts it. Optimize that crate in `apps/native/Cargo.toml`, or in the `Cargo.toml` at the root of your app when `apps/native` has no `[workspace]` of its own:
+
+```toml title="apps/native/Cargo.toml"
+[profile.dev.package.scrypt]
+opt-level = 3
+```
 
 ### What a Vault Protects
 
@@ -150,7 +163,7 @@ Nobody can reset a forgotten password, and that includes you. Keep only values i
 
 ### Keeping the Salt
 
-The app makes the key from the password and a random salt, which it writes to `salt.txt` beside the vaults the first time. All vaults of the app share it. Without that file, no vault opens again, even with the right password. So if your own Rust code moves or cleans up the app's local data folder, treat `salt.txt` and the `.hold` files as one.
+The app makes the key from the password and a random salt, which it writes to `salt.txt` beside the vaults the first time. All vaults of the app share it. Without that file, no vault opens again. Even the right password then gives `wrongPassword`. So if your own Rust code moves or cleans up the app's local data folder, treat `salt.txt` and the `.hold` files as one.
 
 ## Checking for a Plugin
 

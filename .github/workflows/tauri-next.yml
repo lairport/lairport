@@ -1,0 +1,45 @@
+# Says what the newest pre-release of Tauri 3 breaks in Lairport, which supports Tauri 2: it runs
+# `cargo check` on each free plugin and on an app with all of them (tests/starter-kits/next-tauri).
+# The table and the first errors are in the run's summary. A plugin that doesn't compile doesn't
+# fail the run or open an issue, and nothing waits for this workflow.
+#
+#   gh workflow run tauri-next.yml -R lairport/lairport --ref dev
+name: Tauri 3
+
+on:
+  schedule:
+    - cron: "0 9 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+# Forks and copies run it only when started by hand.
+jobs:
+  check:
+    name: Newest pre-release
+    if: github.repository == 'lairport/lairport' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install Tauri's Linux libraries
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
+
+      - name: Check the plugins and an app
+        run: |
+          export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          tests/starter-kits/next-tauri "$RUNNER_TEMP/next-tauri"

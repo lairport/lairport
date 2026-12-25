@@ -115,15 +115,9 @@ Lairport 0.14 gives your pages less access to the phone and the computer than ea
 
 ### Deploying Before You Release
 
-Deploy your site with the new `@lairport/core` before you release an app built with 0.14. The new package tries a plugin's new name first and then its old one, so it works with the new app and with the apps your users already have. An older package knows only the old names, which the new app doesn't have.
+Deploy your site with the new `@lairport/core` before you release an app built with 0.14. The new package tries a plugin's new name first and then its old one, so it works with the new app and with the apps your users already have.
 
-If you release the app first, a page with `@lairport/core` 0.13.1 fails with an error that asks for a key you have already set:
-
-```text
-Enable it with `camera = true` under [plugins] in lairport.toml, then run `lairport sync` and rebuild the app.
-```
-
-The key is not the problem, and neither is the build. Deploy your site with the new `@lairport/core`. Downloads and uploads keep their old names, so they go on working in the meantime.
+If you release the app first, your pages go on working. An app built with 0.14 also answers to the old names that `@lairport/core` 0.13.1 and older send, so you can open a server that is still on 0.13 in Lairport Preview too. Your pages may still no longer do what [Files and Stores](#files-and-stores) and the parts after it list.
 
 ### Renamed Plugins
 
@@ -135,7 +129,7 @@ In Tauri, the name of each of these plugins now starts with `lairport-`:
 Their keys in `lairport.toml` and their crates keep their names, and what they stored in your users' apps stays. You only have work to do if you wrote one of the old names yourself:
 
 - In a capability file of your own, change `camera:default` to `lairport-camera:default`.
-- In your pages, change `native.invoke('plugin:camera|pick')` to the method of `@lairport/core` for it, `native.gallery.pick()`. The method also works in the apps people already have, which know only the old name.
+- In your pages, change `native.invoke('plugin:camera|pick')` to the method of `@lairport/core` for it, `native.gallery.pick()`. The old name still works in the new app, but the method works in every app and doesn't depend on a name.
 
 ### Tested Plugin Versions
 
@@ -180,6 +174,10 @@ photo_library = true
 ```
 
 Google Play then asks you to declare why your app reads every photo.
+
+### Going Back After a Form
+
+With the new `@lairport/core`, Back in the app asks your server for a page again when a form was sent since that page came. This also happens in the apps your users already have, and not in a browser. If your own code reloads pages on Back, run it only where `native.isNative()` is `false`, or pages load twice in the app. To turn the new behavior off, call `native.navigation.refreshOnBack(false)`, as [Going Back After a Form](/navigation/#going-back-after-a-form) shows.
 
 ### Layouts That Test `chrome.tabs`
 
@@ -323,7 +321,7 @@ The `offline.html` file comes from your own page when you have one at `resources
 
 `sync` also rewrites the agent skills that Lairport installs in `.agents/skills` and `.claude/skills`: `building-native-apps` and `releasing-to-the-stores`. Put your team's own rules in a skill of its own, where they stay.
 
-When a merge leaves conflicts in generated files, don't resolve them line by line. Resolve `lairport.toml` first, take either side of the generated files, run `lairport sync`, and commit the result.
+When a merge leaves conflicts in generated files, don't resolve them line by line. Resolve `lairport.toml` first, take either side of the generated files, run `lairport sync`, and commit the result. [Resolving Merge Conflicts](/one-repository/#resolving-merge-conflicts) shows the commands.
 
 ### Plugin Crates
 

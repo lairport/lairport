@@ -1,0 +1,116 @@
+#!/usr/bin/env node
+// Saves the page objects that ScreensTest.kt draws, in pages/. They come from the server of an app
+// from `make-app native`, with a made-up user and 45 notes, so run it again after a change to what
+// the native kit's handlers send. The app must be built, with an empty database that is migrated and
+// that DATABASE_URL names.
+//
+//   (cd /tmp/native-app && cargo run -- serve --port 8010) &
+//   tests/native-screens/save-pages http://127.0.0.1:8010
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+const server = process.argv[2];
+if (!server || !process.env.DATABASE_URL) {
+    console.error('usage: DATABASE_URL=<url> save-pages <server>');
+    process.exit(2);
+}
+const folder = join(import.meta.dirname, 'pages');
+mkdirSync(folder, { recursive: true });
+
+const cookies = new Map();
+let version = '';
+let referer = '/login';
+
+function keepCookies(response) {
+    for (const cookie of response.headers.getSetCookie()) {
+        const [, name, value] = cookie.match(/^([^=]+)=([^;]*)/);
+        cookies.set(name, value);
+    }
+}
+
+// Sends one request as Inertia does, and follows its redirects to the page.
+async function request(path, form, method = 'POST') {
+    let url = new URL(path, server);
+    let options = form && { method, body: JSON.stringify(form) };
+    for (;;) {
+        const response = await fetch(url, {
+            ...options,
+            redirect: 'manual',
+            headers: {
+                Accept: 'text/html, application/xhtml+xml',
+                'Content-Type': 'application/json',
+                'X-Requested-With': 'XMLHttpRequest',
+                'X-Inertia': 'true',
+                'X-Inertia-Version': version,
+                'X-XSRF-TOKEN': decodeURIComponent(cookies.get('XSRF-TOKEN') ?? ''),
+                Cookie: [...cookies].map(([name, value]) => `${name}=${value}`).join('; '),
+                Origin: server,
+                Referer: new URL(referer, server).href,
+            },
+        });
+        keepCookies(response);
+        const location = response.headers.get('location');
+        if (response.status >= 300 && response.status < 400 && location) {
+            url = new URL(location, server);
+            options = undefined;
+            continue;
+        }
+        if (!response.headers.get('x-inertia')) throw new Error(`${path} answered ${response.status} without a page: ${(await response.text()).slice(0, 300)}`);
+        referer = url.pathname + url.search;
+        return response.json();
+    }
+}
+
+async function save(name, path, form, method) {
+    const page = await request(path, form, method);
+    writeFileSync(join(folder, `${name}.json`), `${JSON.stringify(page, null, 4)}\n`);
+    console.log(`${name}: ${page.component} at ${page.url}`);
+}
+
+function sql(text) {
+    const { status, stderr } = spawnSync('psql', [process.env.DATABASE_URL, '-v', 'ON_ERROR_STOP=1', '-qc', text], { encoding: 'utf8' });
+    if (status !== 0) throw new Error(stderr);
+}
+
+// The first page has the version of the assets, and sets the cookies.
+const html = await fetch(new URL('/login', server));
+keepCookies(html);
+version = (await html.text()).match(/"version":"([^"]*)"/)?.[1] ?? '';
+
+const user = { name: 'Ada Lovelace', email: 'ada@example.com' };
+const password = 'correct horse battery staple';
+
+await save('login', '/login');
+await save('register', '/register');
+await save('forgot-password', '/forgot-password');
+await save('forgot-password-sent', '/forgot-password', { email: 'nobody@example.com' });
+await save('reset-password', `/reset-password/made-up-token?email=${user.email}`);
+await save('reset-password-old-link', '/reset-password', { token: 'made-up-token', email: user.email, password, password_confirmation: password });
+
+await save('verify-email', '/register', { ...user, password, password_confirmation: password });
+sql(`update users set email_verified_at = now() where email = '${user.email}';
+    insert into notes (user_id, title, body, created_at, updated_at)
+    select id, 'Note ' || n, 'What to remember about number ' || n || '.', now(), now()
+    from users, generate_series(1, 45) n where email = '${user.email}' order by n`);
+
+await save('dashboard', '/dashboard');
+await save('notes', '/notes');
+await save('notes-page-2', '/notes?page=2');
+await save('notes-no-match', '/notes?search=milk');
+const { props } = await request('/notes');
+const { id } = props.notes.data[0];
+await save('note', `/notes/${id}`);
+await save('note-new', '/notes/create');
+await save('note-edit', `/notes/${id}/edit`);
+
+await save('appearance', '/settings/appearance');
+await save('password', '/settings/password');
+await save('password-wrong', '/settings/password', { current_password: 'wrong', password, password_confirmation: password }, 'PUT');
+await save('password-changed', '/settings/password', { current_password: password, password, password_confirmation: password }, 'PUT');
+await save('profile', '/settings/profile');
+await save('profile-wrong-password', '/settings/profile', { password: 'wrong' }, 'DELETE');
+
+await request('/logout', {});
+await request('/login');
+await save('login-wrong-password', '/login', { email: user.email, password: 'wrong', remember: true });

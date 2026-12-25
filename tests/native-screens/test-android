@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs the Kotlin tests of native screens in an app from `make-app native`, after `lairport build
-# android` made its Gradle project. They need no device.
+# android` made its Gradle project. They need no device: Robolectric draws the screens.
 #
 #   tests/native-screens/test-android /tmp/native-app
 set -euo pipefail
@@ -12,8 +12,9 @@ gradle="$app/apps/native/gen/android"
 
 tests="$gradle/app/src/test"
 mkdir -p "$tests/java" "$tests/resources"
-cp "$here/PropsTest.kt" "$here"/android/*.kt "$tests/java/"
+cp "$here"/{Props,Screens}Test.kt "$here"/android/*.kt "$tests/java/"
 cp "$here/props.json" "$tests/resources/"
+cp -R "$here/pages" "$tests/resources/"
 cd "$gradle"
-./gradlew --quiet :app:testX86_64DebugUnitTest --tests 'screens.*'
+./gradlew --quiet --init-script "$here/screens-test.gradle" :app:testX86_64DebugUnitTest --tests 'screens.*'
 echo "The Kotlin tests of native screens pass."

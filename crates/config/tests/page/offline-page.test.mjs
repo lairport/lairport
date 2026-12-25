@@ -12,6 +12,7 @@ const html = readFileSync(new URL('../../src/offline.html', import.meta.url), 'u
         offline: { title: "You're offline", message: 'Later.' },
         busy: { title: 'Not answering', message: 'Updating.' },
         secure: { title: 'No secure connection', message: 'Check the date.' },
+        failed: { title: "This page can't open", message: 'Try again.' },
         try_again: 'Try again',
         lang: 'en',
         dir: 'ltr',
@@ -46,6 +47,7 @@ function open({ reason, server = down, stored = {}, random = 0, now = 0 } = {}) 
         fetch: (url, options = {}) => {
             page.requests.push([String(url), options.method ?? 'GET', options.mode]);
             if (String(url).startsWith('reachable')) return Promise.resolve({ status: 204 });
+            if (String(url).startsWith('answers')) return Promise.resolve({ status: page.server.connects ? 204 : 504 });
             if (options.mode !== 'cors') return page.server.head();
             page.checks.push(page.now);
             return page.server.cors(options);
@@ -85,6 +87,7 @@ function open({ reason, server = down, stored = {}, random = 0, now = 0 } = {}) 
 test('each reason has its own text', () => {
     for (const [reason, title] of [
         [undefined, "You're offline"], ['busy', 'Not answering'], ['secure', 'No secure connection'],
+        ['failed', "This page can't open"],
         ['constructor', "You're offline"],
     ]) {
         const page = open({ reason });
@@ -92,6 +95,15 @@ test('each reason has its own text', () => {
         assert.equal(page.document.title, title);
         assert.equal(page.elements.retry.textContent, 'Try again');
     }
+});
+
+test('a page that is broken waits for the user', async () => {
+    const page = open({ reason: 'failed', server: up });
+    await page.pass(600);
+    await page.online();
+    assert.deepEqual([page.left, page.checks], [[], []]);
+    await page.tap();
+    assert.deepEqual([page.left, page.checks], [[to], []]);
 });
 
 test('the waits grow to 30 seconds, with up to 30 percent added', async () => {
@@ -136,6 +148,20 @@ test('five plain answers in a row return', async () => {
     assert.deepEqual(again.left, []);
     await again.pass(30);
     assert.deepEqual(again.left, [to]);
+});
+
+test('a server that hides its answers from the page counts once it takes a connection', async () => {
+    const hidden = { ...down, connects: true };
+    const page = open({ server: hidden });
+    await page.pass(58);
+    assert.deepEqual(page.left, []);
+    await page.pass(2);
+    assert.deepEqual(page.left, [to]);
+
+    // One with a bad certificate takes a connection too, and would fail again.
+    const secure = open({ reason: 'secure', server: hidden });
+    await secure.pass(300);
+    assert.deepEqual(secure.left, []);
 });
 
 test('an answer that is not 200 is a plain one', async () => {

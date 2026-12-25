@@ -416,17 +416,18 @@ The middleware can't help in two cases. With the `cookie` session driver, a form
 
 ### The Offline Page
 
-When your user opens a page and it can't load, the app shows its offline page. The page has a text for each reason, `offline`, `busy`, or `secure`:
+When your user opens a page and it can't load, the app shows its offline page. The page has a text for each reason, `offline`, `busy`, `secure`, or `failed`:
 
 | Reason | When it opens | What it says |
 | --- | --- | --- |
 | `offline` | The phone has no connection, or your server can't be reached. | You're offline |
 | `busy` | A proxy in front of your server answers with a `502`, `503`, or `504`, such as during a deploy. | Acme is not answering |
 | `secure` | On a phone, your server's certificate is not valid, or the phone's clock is wrong. | No secure connection |
+| `failed` | On a phone, your server answers and the page still can't load, such as a page that redirects to itself. On Android, also an error without a page, such as a `404` with an empty body. | This page can't open |
 
 Your own Inertia error page still shows when your app sends one with these statuses. In the desktop app, `busy` opens only for Inertia visits, so a page that loads in full shows the proxy's own answer. The app never offers a way past an invalid certificate.
 
-The offline page checks your server after 2 seconds, then waits longer each time, up to about 30 seconds, and returns as soon as your server answers. The "Try again" button checks at once, and leaves the page only when your server is back. For this, the page reads the navigation rules that `lairport-laravel` serves. If your server has a version older than 0.14, or doesn't use the crate, the page returns after about a minute instead, or about three minutes for `busy`.
+The offline page checks your server after 2 seconds, then waits longer each time, up to about 30 seconds, and returns as soon as your server answers. With `failed` it doesn't check, because the fault is in the page: the "Try again" button opens the page again. On Android, `adb logcat -s Lairport` says why a page didn't load. With the other reasons, the "Try again" button checks at once, and leaves the page only when your server is back. For this, the page reads the navigation rules that `lairport-laravel` serves. If your server has a version older than 0.14, or doesn't use the crate, the page returns after about a minute instead, or about three minutes for `busy`.
 
 To design your own page, copy it to `resources/native/offline.html`:
 
@@ -445,7 +446,7 @@ body { background: var(--lairport-background); color: var(--lairport-text); }
 
 The text colors are black or white, whichever reads better on the background. Without `dark_background`, the dark ones match the light ones.
 
-The texts come as `window.lairportStrings`, in the phone's language when you have [translated them](#translating-the-apps-own-text). It holds `offline`, `busy`, and `secure`, each with a `title` and a `message`, along with `try_again`, `lang`, and `dir`. The page's address holds the `reason`. Your copy also sets `window.lairportStrings` in a `<script>` of its own, with the texts of the day you copied it. Remove that `<script>`, and your page always has the newest ones.
+The texts come as `window.lairportStrings`, in the phone's language when you have [translated them](#translating-the-apps-own-text). It holds `offline`, `busy`, `secure`, and `failed`, each with a `title` and a `message`, along with `try_again`, `lang`, and `dir`. The page's address holds the `reason`. Your copy also sets `window.lairportStrings` in a `<script>` of its own, with the texts of the day you copied it. Remove that `<script>`, and your page always has the newest ones.
 
 An upgrade doesn't change your copy, so it keeps its old script. To get the new one, move your file away, run `lairport install offline-page` again, and make your changes in the new copy.
 
@@ -504,6 +505,8 @@ You're offline
 It may be updating. This page will continue by itself.
 No secure connection
 Check the date and time on this device, and the network you're on.
+This page can't open
+Something is wrong on the server. Try again, or come back later.
 Couldn't reach the server. Your changes are still here, so try again.
 Something went wrong on the server. Your changes are still here, so try again.
 Something went wrong on the server. Try again.
@@ -525,7 +528,7 @@ Permission prompts, such as the reason your app gives for using the camera, can'
 
 ## Following the Phone's Text Size
 
-Many people set larger text in their phone's settings. The text of your pages follows that setting on both phones, with no work from you. On an iPhone it grows and shrinks with Dynamic Type, between 80 and 200 percent. On Android it follows the font size in the system's settings.
+Many people set larger text in their phone's settings. The text of your pages follows that setting on both phones, with no work from you. On an iPhone it grows and shrinks with Dynamic Type, between 80 and 200 percent. On Android it follows the font size in the system's settings. On an iPad, only the header and the tab bar follow the setting, and the text of your pages keeps its size.
 
 Only the text changes, not the widths and heights around it, so a tight layout can cut large text off. Your styles can read the size as `--lairport-text-scale`, which is `1.3` for text that is 30 percent larger. Use it to give the text more room, with `1` as the default for browsers:
 

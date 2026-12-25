@@ -9,7 +9,7 @@ const browser = { native: { is_app: false } };
 
 /** What Inertia's `usePage()` gives, and the router the package connects to. */
 let page: { url?: string; props: Record<string, unknown> };
-let router: { visit: ReturnType<typeof vi.fn>; reload: ReturnType<typeof vi.fn>; on(event: string, listener: Listener): void };
+let router: { visit: ReturnType<typeof vi.fn>; reload: ReturnType<typeof vi.fn>; remember(): void; restore(): unknown; on(event: string, listener: Listener): void };
 let listeners: Record<string, Listener[]>;
 let windowListeners: Record<string, Array<(event: object) => void>>;
 let invoke: ReturnType<typeof inApp>;
@@ -80,6 +80,8 @@ beforeEach(() => {
     router = {
         visit: vi.fn(),
         reload: vi.fn(),
+        remember: () => {},
+        restore: () => undefined,
         on: (event, listener) => void (listeners[event] ??= []).push(listener),
     };
     invoke = inApp(android);

@@ -1,0 +1,66 @@
+{
+    "component": "notes/Index",
+    "props": {
+        "errors": {},
+        "native": {
+            "is_app": false,
+            "platform": null,
+            "version": null,
+            "chrome": null,
+            "lairport_version": null
+        },
+        "name": "Laravel",
+        "auth": {
+            "user": {
+                "id": 1,
+                "name": "Ada Lovelace",
+                "email": "ada@example.com",
+                "email_verified_at": "2026-12-24T20:26:21.978989Z",
+                "created_at": "2026-12-24T20:26:21.87808Z",
+                "updated_at": "2026-12-24T20:26:21.87808Z"
+            }
+        },
+        "status": null,
+        "head": [
+            "<title data-inertia=\"title\">Laravel</title>"
+        ],
+        "search": "milk",
+        "notes": {
+            "current_page": 1,
+            "current_page_url": "http://127.0.0.1:8010/notes?page=1",
+            "data": [],
+            "first_page_url": "http://127.0.0.1:8010/notes?page=1",
+            "from": null,
+            "next_page_url": null,
+            "path": "http://127.0.0.1:8010/notes",
+            "per_page": 20,
+            "prev_page_url": null,
+            "to": null
+        }
+    },
+    "url": "/notes?search=milk",
+    "version": "9b0312657ef5c98a",
+    "sharedProps": [
+        "errors",
+        "native",
+        "name",
+        "auth",
+        "status",
+        "head"
+    ],
+    "mergeProps": [
+        "notes.data"
+    ],
+    "matchPropsOn": [
+        "notes.data.id"
+    ],
+    "scrollProps": {
+        "notes": {
+            "pageName": "page",
+            "previousPage": null,
+            "nextPage": null,
+            "currentPage": 1,
+            "reset": false
+        }
+    }
+}

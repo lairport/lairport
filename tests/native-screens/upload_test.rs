@@ -16,7 +16,10 @@ async fn a_form_with_a_file_reaches_a_patch_route(app: Application) -> laravel::
 
     let note = Note::query().first().await?.expect("saved");
     assert_eq!(note.title, "Upload");
-    assert_eq!(note.body, "check.bin 3 ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    assert_eq!(
+        note.body,
+        "check.bin 3 ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    );
     Ok(())
 }
 

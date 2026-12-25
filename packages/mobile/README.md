@@ -90,6 +90,7 @@ Give each item a `label`, and an `href` to visit or an `onClick` to run. `icon`,
 | `native.gallery.save(file)` | Saves a photo or video, a `File`, a `Blob`, what `{ as: 'path' }` gave, under its `name`, or the path of one of the app's files, and answers `{ id, name }`. Needs `camera = true` and `permissions.save_photos`. | Downloads the file. |
 | `native.network.online()`, `.onChange(callback)` | Whether the device is online, and a listener for changes. | The same. |
 | `native.navigation.reset()` | Forgets where each tab was, for pages that don't share `auth.user`. | Nothing. |
+| `native.navigation.refreshOnBack(refresh)` | Whether Back in the app, also on the desktop, asks your server for a page again when a form was sent since that page came. It does unless you pass `false`. | Nothing. Back stays as Inertia has it. |
 | `native.forgetPages()` | Deletes the pages kept on the phone by `save_offline = true` under `[[rules]]`, for pages that don't share `auth.user`. | Nothing. |
 | `native.share(data)` | The system share sheet. `files` takes a `File`, up to 100 MB together, or a file on the phone, of any size: what `{ as: 'path' }` gave, under its `name`, or the path or name of one of the app's files. Throws a `ShareError` with a `code`, such as `'nothingToShare'` without text, a `url`, or files. Files need `share = true`. | The browser's share sheet, or `false`. Throws with a file on the phone. |
 | `native.browser.open(url, options?)` | Opens a web page over the app, and resolves once it closes. `options` takes `toolbarColor`, such as `'#0f172a'`, and `colorScheme`. A refusal throws a `BrowserError`. Needs `browser = true`. Alpha. | Opens a new tab. |
@@ -112,7 +113,7 @@ Give each item a `label`, and an `href` to visit or an `onClick` to run. `icon`,
 | `native.db.use(name)` | Changes to a database of its own for each person who shares the phone, until the app closes. `null` is the default one. Call it on each page load, before any query. Paid: needs `sqlite = true`. | Throws. |
 | `native.db.wipe()` | Deletes the current database, such as at logout. Paid: needs `sqlite = true`. | Throws. |
 | `native.sql.open(name)` | A SQLite database on phones and the desktop, not encrypted, with `.select(sql, bindings?)`, `.execute(sql, bindings?)`, and `.close()`. `execute` answers `{ rowsAffected, lastInsertId }`. Needs `sql = true`. | Throws. |
-| `native.vault.open(name, password)` | An encrypted file of JSON values, with `.get(key)`, `.put(key, value)`, `.forget(key)`, and `.save()`, which writes it to the disk. Your page supplies the password, so it protects a lost disk, not against a script on your pages. Needs `stronghold = true`. | Throws. |
+| `native.vault.open(name, password)` | An encrypted file of JSON values, with `.get(key)`, `.put(key, value)`, `.forget(key)`, and `.save()`, which writes it to the disk. Rejects with the `code` `'wrongPassword'` when the password is wrong. Your page supplies the password, so it protects a lost disk, not against a script on your pages. Needs `stronghold = true`. | Throws. |
 | `native.updates.check()` | `{ version, notes, install(onProgress?) }` when there is a newer version of the desktop app, or `null`. Throws on phones, which update through the stores. Needs `updater = true`. | Throws. |
 | `native.files.download(url, options?)` | Saves a file in the app's documents folder, or in Downloads on the desktop, and answers `{ path, name, size }`. Store the `name`, as the `path` is good for this launch only. It sends no session cookie, so use a signed URL. `options` takes `name`, `headers`, `onProgress`, `overwrite`, `resume`, and a `signal` that cancels it. Needs `transfer = true`. | Fetches with the session, and saves to the browser's downloads, with a `path` of `null`. |
 | `native.files.upload(url, file, options?)` | Posts a `File` as a form with the session, or sends one of the app's files, by its path or a bare name, as the body. Answers the server's text, and throws a `TransferError` with its `status` and `body` when it refuses. `options` takes `method`, `headers`, `onProgress`, and `signal`, and `field` and `data` for a `File`. Needs `transfer = true` for a path. | Posts a `File`. Throws for a path. |
@@ -167,7 +168,7 @@ Some calls don't throw in an app without them:
 
 ### Downloads in the desktop app
 
-The desktop app also sends the window event `lairport:download` when a download of the page ends. `path` is `null` when it failed:
+The desktop and Android apps also send the window event `lairport:download` when a download of the page ends, such as a link to a file. `path` is `null` when it failed:
 
 ```ts
 window.addEventListener('lairport:download', (event) => {

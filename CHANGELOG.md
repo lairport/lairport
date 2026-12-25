@@ -15,7 +15,7 @@ This release ties offline requests to the user who made them, limits what a scri
 #### Moving Your App
 
 - Run `rustup update`, because `lairport-laravel` needs Rust 1.99, as Laravel Rust does. Then run `cargo install lairport --locked --force` and `lairport upgrade`. Read `git diff`, and commit everything it changed, lock files and `apps/native/.lairport-version` included. The [upgrade guide](https://docs.lairport.app/upgrading/) has each step.
-- **Deploy your web app first, then release the new build.** Lairport's own plugins have new names in the new app, and `@lairport/core` 0.13.1 and older can't call them. The new `@lairport/core` works with the new app and with the apps people already have.
+- **Deploy your web app first, then release the new build.** The new `@lairport/core` works with the new app and with the apps people already have. Lairport's own plugins have new names in the new app, which also answers to the old names that `@lairport/core` 0.13.1 and older send. So a server that is still on 0.13 keeps its device features in a 0.14 app, Lairport Preview included.
 - The deploy alone gives installed apps the offline request fixes, your server's push and `lairport::idempotent` fixes, `native.app.atLeast()`, and the `lairport::minimum_version` middleware. The guards on files and stores, native screens, and every new native method need a new build.
 - Stop `lairport dev` before you upgrade, and ask everyone on your team to install 0.14. Lairport 0.13 and older don't read `apps/native/.lairport-version`, and can still overwrite newer files.
 - With a paid plugin on, `lairport upgrade` gives `apps/native` its own Cargo workspace. Commit `Cargo.toml`, both `Cargo.lock` files, and `apps/native/.cargo/config.toml`. Then remove `CARGO_REGISTRIES_LAIRPORT_TOKEN` and `CARGO_REGISTRIES_LAIRPORT_CREDENTIAL_PROVIDER` from your server's build, unless `upgrade` says that your app keeps one workspace. Run your own Cargo commands for the app in `apps/native`.
@@ -53,7 +53,7 @@ This release ties offline requests to the user who made them, limits what a scri
 - On the desktop, `native.files.list()` no longer shows files that an earlier version kept in Documents or saved in Downloads. They are still on the user's disk.
 - A page that calls the `store` plugin itself must name the store with one file name that ends in `.json`, such as `draft.json`. A page that opens `settings.dat` gets an error. One that calls the `upload` plugin itself must pass a full path from `native.files` or `native.microphone`.
 - Your pages may call only the Tauri core commands that `@lairport/core` uses, no longer all of `core:default`. List the permission of any other command, such as `plugin:app|version`, or of `revealItemInDir` from the `opener` plugin, in a table under `[plugins.custom]`.
-- If you call one of Lairport's plugins with `native.invoke()`, or name its permission in a capability file, use the new name, such as `plugin:lairport-camera|pick` and `lairport-camera:default`. A refusal from the `browser`, `camera`, `microphone`, or `share` plugin is now an object with `message` and `code`, not a string.
+- If you name the permission of one of Lairport's plugins in a capability file, use the new name, such as `lairport-camera:default`. In `native.invoke()`, change `plugin:camera|pick` to `plugin:lairport-camera|pick`. The old name still works there. Under the new name, a refusal from the `browser`, `camera`, `microphone`, or `share` plugin is an object with `message` and `code`, not a string.
 - `native.gallery.save()` and `native.media.play()` take a path only in the app's own folders. Save files in `lairport-files` first.
 
 #### Pages and `@lairport/core`
@@ -130,7 +130,7 @@ This release ties offline requests to the user who made them, limits what a scri
 
 - Native screens, in alpha: a `[[rules]]` entry with `presentation = "native"` shows your own SwiftUI or Compose screen for a page, drawn from the props its Inertia handler already sends. Each visit is still an Inertia visit, so the session, redirects, validation errors, the header, the tabs, and Back need no API. A page with no screen, or with props that don't fit, opens as the web page. `lairport install native-screens` adds the two files that list your screens, and `lairport doctor` checks them. See [Native Screens](https://docs.lairport.app/native-screens/).
 - A screen declares its props as a type, `screen<ReceiptProps>` in Kotlin and `screen(ReceiptProps.self)` in Swift. Its `navigator` visits, posts forms with files up to 10 MB in total, reloads some props, loads the next page of an `inertia::scroll` list, replaces a page, and says why a form failed. `FormErrors` shows the errors of fields the screen doesn't draw, with a button that opens the web page.
-- `save_offline = true` on a rule keeps a native page's props on the phone, so its screen opens without a connection: the last 50 pages, for 7 days at most, deleted when the user logs out. With the `offline` plugin, a form on such a screen waits on the phone and goes out later. A form with files, or on a page that doesn't share `auth.user`, asks the user to connect first.
+- `save_offline = true` on a rule keeps a native page's props on the phone, so its screen opens without a connection: the last 50 pages, for 7 days at most, deleted when the user logs out. With the `offline` plugin, a form on such a screen waits on the phone and goes out later. A form with files, or on a page that names no user, with `auth.user` or `native.offline.as()`, asks the user to connect first.
 - `minimum_version` on a rule names the oldest version of your app that gets it, so you can deploy a rule for a new screen before everyone has updated.
 - `lairport init --starter-kit=native` starts an app with native screens for login, registration, password reset, email verification, the dashboard, the settings, and notes, a small example of a real feature with its model, handlers, search, and tests.
 
@@ -162,7 +162,7 @@ This release ties offline requests to the user who made them, limits what a scri
 - `native.offline.retry(id)`, `clear()`, and `as(user)`. A queued result has a `reason`, a request has an `owner`, and `sync()` and `onSync()` name the request that blocks the others.
 - `as: 'path'` in `native.camera` and `native.gallery` keeps a photo or video on the phone, to upload by its path, so a long video no longer has to fit in memory. `native.camera.restored()` gives back what the user took when Android closed your app behind the camera, and `checkPermissions()`, `requestPermissions()`, and `onFailed` are new.
 - `native.files.download()` and `upload()` take a `signal` to cancel, and `download()` takes `resume` and `overwrite`. `native.files.delete()` deletes one of the app's files. The new `lairport-transfer` plugin, which any Tauri 2 app can use, does the work.
-- `native.share()` takes files by path or name. `native.microphone.recordings()` and `delete()` manage the recordings the phone still has.
+- `native.share()` takes files by path or name. It and `native.gallery.save()` also take what `as: 'path'` gives, and keep its `name`. `native.microphone.recordings()` and `delete()` manage the recordings the phone still has.
 - `native.browser.open()` takes `toolbarColor` and `colorScheme`, and `native.browser.close()` closes the page on iOS.
 - `native.screen.keepAwake()` and `allowSleep()`, `native.push.registerWith('/devices')`, a `timeout` for `native.scanner.scan()`, and Touch ID in the Mac app with `native.biometrics`.
 - `native.biometrics.verify()`, `native.biometricLogin.enableResult()`, and `loginResult()` say why a check failed. `native.biometricLogin.login()` can check the login with your server, and `account()` names whose login it is.
@@ -176,7 +176,7 @@ This release ties offline requests to the user who made them, limits what a scri
 - `[plugins.custom.<name>]` adds any other Tauri plugin, from crates.io, Git, or a folder in your project. See [Writing Your Own Plugins](https://docs.lairport.app/custom-plugins/).
 - `lairport install updater` makes the key that signs your desktop app's updates, and `lairport build desktop` then writes the files to deploy. Back up `~/.lairport/updater`, because installed apps take only updates signed with that key.
 - `@lairport/plugin-device`, the device plugin's own JavaScript package.
-- Each paid plugin has a README, and comes with its license, the Lairport Premium Plugin License.
+- Each paid plugin has a README, and comes with its license, the [Lairport Premium Plugin License](https://lairport.app/premium-license/). After a plan of 12 months in a row, you keep the versions from your plan with no end date. A shorter plan gives you 30 days after it ends.
 
 #### `lairport.toml`
 
@@ -215,6 +215,7 @@ This release ties offline requests to the user who made them, limits what a scri
 ### Changed
 
 - Offline requests go out by themselves when the app starts, comes back, or gets its connection back. `native.offline.post()` queues a request the server can't take now, such as a 401, a 429, or any 5xx, where it answered `sent` and lost the data. It refuses files.
+- After a form, Back in the app asks your server for the page again, so a list no longer shows what the user just deleted. It works on phones and the desktop, also in installed apps, when your layout imports from `@lairport/core/react` or `@lairport/core/vue`. A browser keeps Inertia's own Back. Turn it off with `native.navigation.refreshOnBack(false)`. See [Going Back After a Form](https://docs.lairport.app/navigation/#going-back-after-a-form).
 - A haptic, a screen lock, or `native.setTheme()` does nothing in an app without it, and a toast or action sheet shows in the page. Before, they rejected and could break a form in an older app.
 - On iOS, `native.scanner.scan()` covers the page with the camera and has its own Cancel button.
 - `native.files.download()` on the desktop saves `report (1).pdf` when the name is taken, in place of replacing the file.
@@ -243,6 +244,10 @@ This release ties offline requests to the user who made them, limits what a scri
 
 #### Pages and the App
 
+- On Android, a page that uses `native.files` as it loads no longer freezes the app.
+- On Android, a page has the focus from the start and in a sheet, so its toasts close by themselves. Before, that took a tap on the page.
+- A deep link that started the app opens its page again when you follow it a second time. Before, the second time did nothing.
+- A deep link opens its page in Lairport Preview and in development builds, on the server you opened last. When the link starts the app, the connect page asks first. Before, the link did nothing.
 - One offline request that always gets a `500` no longer blocks the queue: after 8 in a row, over at least an hour, it is marked `failed`. A handler that answers with a redirect no longer runs again on every sync, and a request survives the app closing during a slow send.
 - After a logout, or a login as another user, tabs open their own page, not the last user's. Back skips pages you replaced, and closing a sheet returns to the page under it.
 - A tab such as `/{household}` no longer takes the pages of `/settings`. The more exact tab wins.
@@ -258,6 +263,10 @@ This release ties offline requests to the user who made them, limits what a scri
 - TalkBack stays inside an open sheet, and VoiceOver names the header's Back button.
 - The macOS app downloads a link to a file, prints, and shows the offline page when it starts without a connection.
 - Google Play no longer hides an app that asks for the camera, microphone, or location from devices without that hardware, and `permissions.photos` no longer adds permissions that Google Play restricts.
+- On Android, a link to a file, such as a CSV export, saves it in Downloads and sends the page the `lairport:download` event, as in the desktop app. Before, the tap did nothing.
+- On Android, a file field opens its picker again after a page loaded behind an open picker, such as from a notification or a reload by Vite. Before, no file field worked until the app restarted.
+- A page that can't load although the server answers, such as one that redirects to itself, no longer says "You're offline". The offline page has its own text for it, and the phone's log names the reason.
+- The offline page returns once the server is back, also when a server without `lairport-laravel` sends a `Cross-Origin-Resource-Policy` header. Before, only a restart of the app helped.
 
 #### Paid Plugins
 
@@ -275,6 +284,9 @@ This release ties offline requests to the user who made them, limits what a scri
 
 #### The CLI
 
+- `lairport doctor` accepts a server that takes the paid plugins from a folder that `cargo vendor` made.
+- The rules that `lairport init --starter-kit=native` writes pass the app's own `npm run check`.
+- The Android workflow also runs for a change in `lang/`. In an app you already have, add `lang/**` to the `paths` of `.github/workflows/lairport-android.yml`.
 - `lairport submit android --build 8 --dry-run` no longer sends the build. `lairport submit` no longer uploads a staging, debug, or development build because it is the newest file, and store builds stop when `server.url` is any local or private address.
 - `lairport build --profile staging` puts your files back when it ends, so a staging app ID is no longer committed by accident. An interrupted write no longer leaves half a file.
 - `lairport init` works in a project that has its own `crates/shared`, and never writes in it. `init --force` and `--starter-kit` no longer replace work you haven't committed.

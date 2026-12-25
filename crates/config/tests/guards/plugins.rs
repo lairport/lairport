@@ -535,3 +535,62 @@ pub mod guards {
         Err("A page can't set the environment or the folder of a command.".to_owned())
     }
 }
+
+#[cfg(target_os = "android")]
+use queued::queued;
+
+/// Answers a plugin's calls from pages on a thread of its own, one after the other. The first call
+/// looks for the folders of the plugin's scope on the main thread, which a page that has just loaded
+/// can keep waiting for the call to end.
+#[cfg(target_os = "android")]
+mod queued {
+    use std::error::Error;
+    use std::sync::mpsc::{self, Sender};
+    use std::sync::{Arc, Mutex, PoisonError};
+
+    use serde_json::Value;
+    use tauri::ipc::Invoke;
+    use tauri::plugin::Plugin;
+    use tauri::{AppHandle, Runtime};
+
+    /// The plugin's name, the plugin, and the way its calls go to its thread.
+    pub struct Queued<P, R: Runtime>(&'static str, Arc<Mutex<P>>, Sender<Invoke<R>>);
+
+    pub fn queued<P: Plugin<R> + 'static, R: Runtime>(plugin: P) -> Queued<P, R> {
+        let name = plugin.name();
+        let plugin = Arc::new(Mutex::new(plugin));
+        let (calls, waiting) = mpsc::channel::<Invoke<R>>();
+        let answers = plugin.clone();
+        std::thread::spawn(move || {
+            for invoke in waiting {
+                let command = invoke.message.command().to_owned();
+                let resolver = invoke.resolver.clone();
+                let mut plugin = answers.lock().unwrap_or_else(PoisonError::into_inner);
+                if !plugin.extend_api(invoke) {
+                    resolver.reject(format!("Command {command} not found"));
+                }
+            }
+        });
+        Queued(name, plugin, calls)
+    }
+
+    /// The plugin does nothing else on Android, such as when a page loads.
+    impl<P: Plugin<R>, R: Runtime> Plugin<R> for Queued<P, R> {
+        fn name(&self) -> &'static str {
+            self.0
+        }
+
+        fn initialize(&mut self, app: &AppHandle<R>, config: Value) -> Result<(), Box<dyn Error>> {
+            let mut plugin = self.1.lock().unwrap_or_else(PoisonError::into_inner);
+            plugin.initialize(app, config)
+        }
+
+        fn extend_api(&mut self, invoke: Invoke<R>) -> bool {
+            if let Err(unsent) = self.2.send(invoke) {
+                let stopped = format!("The {} plugin stopped.", self.0);
+                unsent.0.resolver.reject(stopped);
+            }
+            true
+        }
+    }
+}

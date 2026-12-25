@@ -23,6 +23,7 @@ Every API is on `native` from `@lairport/core`. In React or Vue, `useNative()` r
 | `native.app.onPause(callback)`, `onResume(callback)` | The app leaving the screen and coming back | none (Alpha) |
 | `native.app.onBack(handler)` | Back pressed, on Android or the header's Back; return `true` to keep the page, such as to close its own menu | none (Alpha) |
 | `native.navigation.reset()`, `native.forgetPages()` | Forget where each tab was; delete the pages native screens keep for offline. An app that shares `auth.user` with its `id` needs neither. Otherwise call the first after a login or logout, and the second on logout | none |
+| `native.navigation.refreshOnBack(false)` | Keep each page as the user left it on Back. Without this call, Back in the app asks the server for a page again when a form was sent since it came, so don't write that yourself. A browser keeps Inertia's own Back | none |
 | `native.screen.lock('portrait' \| 'landscape')`, `unlock()` | Lock the way the screen turns, within `app.orientation` | none (Alpha) |
 | `native.screen.keepAwake()`, `allowSleep()` | Keep the screen on, such as while a ticket shows. Call the first when the page mounts and the second when it unmounts: an Inertia visit doesn't end it | none (Alpha) |
 | `native.opener.open(url)` | Opens a web page, `mailto:`, or `tel:` link outside the app | none |
@@ -44,7 +45,7 @@ Every API is on `native` from `@lairport/core`. In React or Vue, `useNative()` r
 | `native.http.fetch(url, init)` | `fetch` sent by the app, so CORS doesn't apply. See [Network requests](#network-requests-alpha) | `http` (Alpha) |
 | `native.websocket.connect(url, { headers })` | A WebSocket opened by the app, so it can send headers. Resolves `{ send(), onMessage(), onClose(), close() }` | `websocket` (Alpha) |
 | `native.sql.open(name)` | A SQLite database on phones and the desktop, without migrations or encryption. Resolves `{ select(sql, bindings), execute(sql, bindings), close() }` | `sql` (Alpha) |
-| `native.vault.open(name, password)` | An encrypted file of JSON values. Resolves `{ get(key), put(key, value), forget(key), save() }`; nothing reaches the disk before `save()`. Ask the user for the password, and never write it in the page. It protects a lost disk, not against a script on your pages | `stronghold` (Alpha) |
+| `native.vault.open(name, password)` | An encrypted file of JSON values. Resolves `{ get(key), put(key, value), forget(key), save() }`; nothing reaches the disk before `save()`. A wrong password rejects with the code `wrongPassword`. Ask the user for the password, and never write it in the page. It protects a lost disk, not against a script on your pages | `stronghold` (Alpha) |
 | `native.log.info(message)`, `trace()`, `debug()`, `warn()`, `error()` | A log file on the device. Never throws, and writes to the console without the plugin | `log` (Alpha) |
 | `native.nfc.available()`, `scan({ message })`, `write(records)` | NFC tags, on phones. See [NFC](#nfc-alpha) | `nfc` (Alpha) and `[permissions] nfc` |
 | `native.updates.check()` | Desktop only: `{ version, notes, install(onProgress) }`, or `null` without a newer version | `updater` (Alpha) |
@@ -207,6 +208,8 @@ A text without a translation stays English. Permission prompts are not translate
 - `It may be updating. This page will continue by itself.`
 - `No secure connection`
 - `Check the date and time on this device, and the network you're on.`
+- `This page can't open`
+- `Something is wrong on the server. Try again, or come back later.`
 - `Couldn't reach the server. Your changes are still here, so try again.`
 - `Something went wrong on the server. Your changes are still here, so try again.`
 - `Something went wrong on the server. Try again.`
@@ -404,7 +407,8 @@ A page reaches only the app's own files:
 - Store the `name` of a downloaded file, not its `path`: iOS can move the app's folder in an update. On the desktop a taken name becomes `report (1).pdf`, so use the `name` that `download` resolves.
 - `download` replaces a file of the same name on a phone, and not on the desktop. Pass `overwrite` to choose. On the desktop it never replaces a file in Downloads that this app didn't save.
 - `native.files.read`, `readText`, and `write` don't reach the desktop's Downloads. To read a download there, move it into the app's own folder first: `native.isDesktop() ? await native.files.move(path, name, { overwrite: true }) : path`.
-- Downloads carry no session cookie, so the page downloads its own routes through a `url::temporary_signed_route` URL behind `ValidateSignature`.
+- A plain `<a>` to a route that answers with a `Download` saves the file in Downloads on the desktop and on Android, with the session cookie, and sends the page the `lairport:download` event. An iPhone doesn't save it: call `native.files.download` there.
+- `native.files.download` carries no session cookie, so the page downloads its own routes through a `url::temporary_signed_route` URL behind `ValidateSignature`.
 - `upload` posts a `File` as a form with the session. It sends a file on the phone as the request's body, without the session, for `storage::temporary_upload_url`.
 - To let the user pick a file on a phone or in a browser, use `<input type="file">` and submit it with an Inertia form. `native.dialog.pickFile()` throws there. On the desktop it resolves a path for `native.files.read`, and `saveFile()` a path for `write`.
 - Every script on your pages can read and change what `fs` reaches. Ask the user before you turn it on.

@@ -1,0 +1,64 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Custom plugin check</title>
+<style>
+body { font: 16px system-ui; padding: 16px; margin: 0; }
+h1 { font-size: 20px; }
+.pass { color: #15803d; } .fail { color: #b91c1c; }
+</style>
+</head>
+<body>
+<h1>Custom plugin</h1>
+<ol id="results"></ol>
+<script type="module">
+// Calls the plugin in ../plugins/hello as the Writing Your Own Plugins guide does: `greet` answers
+// from Kotlin or Swift, and `show` opens a Compose or SwiftUI screen, which the check scripts close.
+import { native } from './core.js';
+
+const list = document.getElementById('results');
+let failed = 0;
+
+const tell = (name, verdict, detail = '') => fetch(`/result?${new URLSearchParams({ name, verdict, detail })}`).catch(() => {});
+
+async function step(name, run) {
+    let answer;
+    try {
+        answer = await run();
+    } catch (error) {
+        answer = [false, `${error?.code ?? ''} ${error?.message ?? error}`.trim()];
+    }
+    const [pass, detail] = answer;
+    const verdict = pass ? 'PASS' : 'FAIL';
+    failed += pass ? 0 : 1;
+    const item = document.createElement('li');
+    item.className = verdict.toLowerCase();
+    item.textContent = `${verdict} ${name} ${detail}`;
+    list.append(item);
+    await tell(name, verdict, detail);
+}
+
+await step('supports', async () => [native.supports('hello'), native.platform()]);
+
+await step('greet', async () => {
+    const { greeting } = await native.invoke('plugin:hello|greet', { name: 'Taylor' });
+    const language = native.platform() === 'ios' ? 'Swift' : 'Kotlin';
+    return [greeting === `Hello, Taylor, from ${language}!`, greeting];
+});
+
+await step('show', async () => {
+    const opened = performance.now();
+    const closed = native.invoke('plugin:hello|show', { name: 'Taylor' });
+    await tell('opened', 'STEP');
+    await closed;
+    // The scripts close the screen after a few seconds, so an answer at once means that none opened.
+    const seconds = (performance.now() - opened) / 1000;
+    return [seconds > 2, `closed after ${seconds.toFixed(1)} s`];
+});
+
+await tell('done', failed === 0 ? 'PASS' : 'FAIL', `${failed} failed`);
+</script>
+</body>
+</html>

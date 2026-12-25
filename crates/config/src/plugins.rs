@@ -194,7 +194,8 @@ const fn plugin(
         requires: None,
         platforms,
         maintainer: Maintainer::Tauri,
-        stage: Stage::Stable,
+        // Stable on Android. Lairport's iOS builds are beta, so nothing is stable there yet.
+        stage: Stage::Beta,
         license: "MIT OR Apache-2.0",
         registry: None,
         backup_excludes: &[],
@@ -270,6 +271,7 @@ pub const PLUGINS: &[Plugin] = &[
     ),
     Plugin {
         requires: Some("camera"),
+        stage: Stage::Alpha,
         ..plugin(
             "barcode-scanner",
             "tauri-plugin-barcode-scanner",
@@ -335,15 +337,18 @@ pub const PLUGINS: &[Plugin] = &[
     ),
     // Pages use `native.device`.
     free("device", "lairport-device", "=0.2.0-alpha.1", "lairport_device::init()", &["lairport-device:default"]),
-    plugin(
-        "dialog",
-        "tauri-plugin-dialog",
-        "2.9",
-        "tauri_plugin_dialog::init()",
-        &["dialog:default"],
-        "@tauri-apps/plugin-dialog",
-        EVERYWHERE,
-    ),
+    Plugin {
+        stage: Stage::Alpha,
+        ..plugin(
+            "dialog",
+            "tauri-plugin-dialog",
+            "2.9",
+            "tauri_plugin_dialog::init()",
+            &["dialog:default"],
+            "@tauri-apps/plugin-dialog",
+            EVERYWHERE,
+        )
+    },
     // Pages use `native.files`. `fs:default` would open the whole data folder, which on Android has the
     // WebView's cookies.
     Plugin {
@@ -760,6 +765,24 @@ pub const ALWAYS_ON: &[&str] = &["opener", "os", "dialog"];
 /// call them.
 pub const ALWAYS_ON_DESKTOP: &[&str] = &["tauri-plugin-single-instance", "tauri-plugin-window-state"];
 
+/// Lairport's own plugins that were in 0.13, under another name.
+const RENAMED: &[&str] = &[
+    "biometric-login",
+    "browser",
+    "camera",
+    "device",
+    "keyboard",
+    "media",
+    "microphone",
+    "oauth",
+    "offline",
+    "privacy-screen",
+    "review",
+    "secure-storage",
+    "share",
+    "sqlite",
+];
+
 impl Config {
     /// The plugins the app installs: those set in `[plugins]`, plus `deep-link` when
     /// `[deep_links]` is set, and those in [`ALWAYS_ON`].
@@ -772,6 +795,12 @@ impl Config {
                     || ALWAYS_ON.contains(&plugin.key)
             })
             .collect()
+    }
+
+    /// The keys of the plugins that Tauri knew by their key before 0.14, and knows as
+    /// `lairport-<key>` since.
+    pub(crate) fn renamed_plugins(&self) -> Vec<&'static str> {
+        self.enabled_plugins().iter().map(|plugin| plugin.key).filter(|key| RENAMED.contains(key)).collect()
     }
 
     /// The systems this app installs `plugin` on. The push plugin also shows local notifications on

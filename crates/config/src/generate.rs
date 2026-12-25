@@ -782,7 +782,14 @@ final class LairportLoadFailures: NSObject, WKNavigationDelegate {
             NSURLErrorServerCertificateHasUnknownRoot, NSURLErrorServerCertificateNotYetValid,
             NSURLErrorClientCertificateRejected, NSURLErrorClientCertificateRequired,
         ]
-        let reason = certificate.contains(error.code) ? "secure" : "offline"
+        // The server answered, and its answer is no page, whatever the connection.
+        let broken = [
+            NSURLErrorHTTPTooManyRedirects, NSURLErrorRedirectToNonExistentLocation, NSURLErrorBadServerResponse,
+            NSURLErrorCannotDecodeRawData, NSURLErrorCannotDecodeContentData, NSURLErrorCannotParseResponse,
+            NSURLErrorAppTransportSecurityRequiresSecureConnection,
+        ]
+        NSLog("%@", "Lairport: The page \(url.path) can't open: \(error.localizedDescription)")
+        let reason = certificate.contains(error.code) ? "secure" : broken.contains(error.code) ? "failed" : "offline"
         if let page = URL(string: offlinePage(for: url, reason: reason)) {
             webView.load(URLRequest(url: page))
         }
@@ -1137,9 +1144,9 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     // From the app's own server: its /.well-known/lairport/path-configuration.json, which
     // lairport-laravel serves from the deployed lairport.toml. Until it answers, the app uses the
     // rules it saved from that server, or the built-in ones. A server that can't be reached, or
-    // sends rules this app can't read, is asked again on a later page, at most every 30 seconds. A
-    // 404 means it has no rules, so the built-in ones apply. An app that picks its server on the
-    // phone starts over with each new server.
+    // sends rules this app can't read, is asked again on a later page, at most every 30 seconds, or
+    // on its first page after the offline page. A 404 means it has no rules, so the built-in ones
+    // apply. An app that picks its server on the phone starts over with each new server.
     // The request has the app's user agent, whose version tells the server which rules to leave out.
     private var rulesServer: URL?
     private var rulesAsking = false
@@ -1403,6 +1410,8 @@ class LairportPlugin: Plugin, UITabBarDelegate, UINavigationBarDelegate, UIAdapt
     // The offline page stands in for the page it returns to, so the tabs, their stacks, and the
     // header stay as they were. Before a page of the server has shown, they are that page's.
     private func followOfflinePage(_ webview: WKWebView) {
+        // The server was away when it was asked for its rules, so its next page asks again.
+        rulesAsked = nil
         refresh.endRefreshing()
         tabTapped = false
         leaveSheet(webview)
@@ -2830,7 +2839,9 @@ import android.webkit.HttpAuthHandler
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.SafeBrowsingResponse
 import android.webkit.SslErrorHandler
+import android.webkit.ValueCallback
 import android.webkit.WebBackForwardList
+import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -3263,6 +3274,12 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
         val owner = activity as AppCompatActivity
         owner.onBackPressedDispatcher.addCallback(owner, back)
         takeRememberedPage()
+        webView.setDownloadListener { url, agent, disposition, type, _ ->
+            runCatching { saveDownload(url, agent, disposition, type) }.onFailure {
+                android.util.Log.e("Lairport", "${url.substringBefore('?')} can't be downloaded: ${it.message}")
+                downloadEnded(url, null)
+            }
+        }
         webView.post {
             dropUnsafeBridge(webView)
             askForWebViewUpdate()
@@ -3271,6 +3288,9 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
             // client itself, but its WebView can.
             if (WebViewFeature.isFeatureSupported(WebViewFeature.GET_WEB_VIEW_CLIENT)) {
                 webView.webViewClient = Survivor(WebViewCompat.getWebViewClient(webView))
+            }
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.GET_WEB_CHROME_CLIENT)) {
+                WebViewCompat.getWebChromeClient(webView)?.let { webView.webChromeClient = FilePicking(it) }
             }
             val parent = webView.parent as? ViewGroup ?: return@post
             val index = parent.indexOfChild(webView)
@@ -3335,12 +3355,81 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
                 this.tabBar = tabBar
             }
             parent.addView(column, index, params)
+            // Each move to another parent takes the page's focus, and without it toasts on the page
+            // don't count down.
+            webView.requestFocus()
             this.frame = frame
             this.column = column
             this.refresh = refresh
             paint(activity.resources.configuration)
             follow(webView)
         }
+    }
+
+    // The downloads on their way, by Android's ID for each, with the address each came from.
+    private val downloads = mutableMapOf<Long, String>()
+
+    // Saves a file the page links to in Downloads, as a browser does. The WebView leaves that to the
+    // app. Android's own service asks for the file again, with the page's cookies, shows it in the
+    // notifications, and never replaces another file.
+    private fun saveDownload(url: String, agent: String?, disposition: String?, type: String?) {
+        require(url.startsWith("https:") || url.startsWith("http:")) {
+            "Android saves only files that a server sends. Write this one with `native.files.write`."
+        }
+        val name = downloadName(url, disposition, type)
+        val request = android.app.DownloadManager.Request(Uri.parse(url))
+            .setTitle(name)
+            .setMimeType(type)
+            .setNotificationVisibility(android.app.DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+        agent?.let { request.addRequestHeader("User-Agent", it) }
+        android.webkit.CookieManager.getInstance().getCookie(url)?.let { request.addRequestHeader("Cookie", it) }
+        val folder = android.os.Environment.DIRECTORY_DOWNLOADS
+        // Before Android 10 the shared folder needs a permission, so the file goes in the app's own.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) request.setDestinationInExternalPublicDir(folder, name)
+        else request.setDestinationInExternalFilesDir(activity, folder, name)
+        val service = activity.getSystemService(Context.DOWNLOAD_SERVICE) as android.app.DownloadManager
+        if (downloads.isEmpty()) {
+            // Android's download app sends this, so it must reach the app from outside.
+            androidx.core.content.ContextCompat.registerReceiver(
+                activity.applicationContext,
+                downloadReceiver,
+                android.content.IntentFilter(android.app.DownloadManager.ACTION_DOWNLOAD_COMPLETE),
+                androidx.core.content.ContextCompat.RECEIVER_EXPORTED,
+            )
+        }
+        downloads[service.enqueue(request)] = url
+    }
+
+    private val downloadReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            val id = intent.getLongExtra(android.app.DownloadManager.EXTRA_DOWNLOAD_ID, -1)
+            val url = downloads.remove(id) ?: return
+            if (downloads.isEmpty()) context.unregisterReceiver(this)
+            val service = context.getSystemService(Context.DOWNLOAD_SERVICE) as android.app.DownloadManager
+            val path = service.query(android.app.DownloadManager.Query().setFilterById(id))?.use { row ->
+                if (!row.moveToFirst()) return@use null
+                val status = row.getInt(row.getColumnIndexOrThrow(android.app.DownloadManager.COLUMN_STATUS))
+                val file = row.getString(row.getColumnIndexOrThrow(android.app.DownloadManager.COLUMN_LOCAL_URI))
+                if (status == android.app.DownloadManager.STATUS_SUCCESSFUL) Uri.parse(file).path else null
+            }
+            downloadEnded(url, path)
+        }
+    }
+
+    // Tells the page, as the desktop app does. Another website's page has no use for the path.
+    private fun downloadEnded(url: String, path: String?) {
+        val webView = webView ?: return
+        if (origin(webView.url ?: return) != appOrigin) return
+        val detail = org.json.JSONObject().put("url", url).put("path", path ?: org.json.JSONObject.NULL).put("success", path != null)
+        webView.evaluateJavascript("window.dispatchEvent(new CustomEvent('lairport:download', { detail: $detail }))", null)
+    }
+
+    // The name the server gives the file. Android's own reader knows no `filename*`, which holds a
+    // name with letters outside ASCII.
+    private fun downloadName(url: String, disposition: String?, type: String?): String {
+        val exact = Regex("filename\\*\\s*=\\s*UTF-8''([^;\\s]+)", RegexOption.IGNORE_CASE).find(disposition ?: "")
+        val name = exact?.let { Uri.decode(it.groupValues[1]) } ?: android.webkit.URLUtil.guessFileName(url, disposition, type)
+        return name.replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "_").trimStart('.', ' ').ifEmpty { "download" }
     }
 
     // A WebView without message listeners can't tell which page calls native code, so an iframe of
@@ -3505,6 +3594,57 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
     // The offline page's address, standing in for `url`. Its `reason` picks the text it shows.
     private fun offlineAddress(url: String, reason: String) = "http://lairport.localhost/?to=${Uri.encode(url)}&reason=$reason"
 
+    // Answers the file field whose picker is open, while there is one, that nothing was chosen.
+    private var closePicker: (() -> Unit)? = null
+
+    // Tauri's own client, for file fields. Android's WebView opens no other picker until the last one
+    // has its answer, and loses an answer that comes after the page that asked is gone. So a page that
+    // loads behind the picker answers it first, and what the user then picks is dropped.
+    private inner class FilePicking(private val tauri: WebChromeClient) : WebChromeClient() {
+        override fun onShowFileChooser(view: WebView, answer: ValueCallback<Array<Uri>>, field: FileChooserParams): Boolean {
+            var open = true
+            val once = ValueCallback<Array<Uri>> { files ->
+                if (open) {
+                    open = false
+                    closePicker = null
+                    answer.onReceiveValue(files)
+                }
+            }
+            closePicker = { once.onReceiveValue(null) }
+            return tauri.onShowFileChooser(view, once, field)
+        }
+
+        override fun onProgressChanged(view: WebView, progress: Int) = tauri.onProgressChanged(view, progress)
+        override fun onReceivedTitle(view: WebView, title: String) = tauri.onReceivedTitle(view, title)
+        override fun onReceivedIcon(view: WebView, icon: Bitmap) = tauri.onReceivedIcon(view, icon)
+        override fun onReceivedTouchIconUrl(view: WebView, url: String, precomposed: Boolean) =
+            tauri.onReceivedTouchIconUrl(view, url, precomposed)
+        override fun onShowCustomView(view: View, callback: CustomViewCallback) = tauri.onShowCustomView(view, callback)
+        override fun onHideCustomView() = tauri.onHideCustomView()
+        override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, result: android.os.Message) =
+            tauri.onCreateWindow(view, isDialog, isUserGesture, result)
+        override fun onRequestFocus(view: WebView) = tauri.onRequestFocus(view)
+        override fun onCloseWindow(window: WebView) = tauri.onCloseWindow(window)
+        override fun onJsAlert(view: WebView, url: String, message: String, result: android.webkit.JsResult) =
+            tauri.onJsAlert(view, url, message, result)
+        override fun onJsConfirm(view: WebView, url: String, message: String, result: android.webkit.JsResult) =
+            tauri.onJsConfirm(view, url, message, result)
+        override fun onJsPrompt(view: WebView, url: String, message: String, value: String, result: android.webkit.JsPromptResult) =
+            tauri.onJsPrompt(view, url, message, value, result)
+        override fun onJsBeforeUnload(view: WebView, url: String, message: String, result: android.webkit.JsResult) =
+            tauri.onJsBeforeUnload(view, url, message, result)
+        override fun onGeolocationPermissionsShowPrompt(origin: String, callback: android.webkit.GeolocationPermissions.Callback) =
+            tauri.onGeolocationPermissionsShowPrompt(origin, callback)
+        override fun onGeolocationPermissionsHidePrompt() = tauri.onGeolocationPermissionsHidePrompt()
+        override fun onPermissionRequest(request: android.webkit.PermissionRequest) = tauri.onPermissionRequest(request)
+        override fun onPermissionRequestCanceled(request: android.webkit.PermissionRequest) =
+            tauri.onPermissionRequestCanceled(request)
+        override fun onConsoleMessage(message: android.webkit.ConsoleMessage) = tauri.onConsoleMessage(message)
+        override fun getDefaultVideoPoster() = tauri.defaultVideoPoster
+        override fun getVideoLoadingProgressView() = tauri.videoLoadingProgressView
+        override fun getVisitedHistory(callback: ValueCallback<Array<String>>) = tauri.getVisitedHistory(callback)
+    }
+
     // Tauri's own client, with the renderer's end handled, the saved page restored, and the offline
     // page in place of a page without a secure connection or from a server that is down. Every other
     // call goes to Tauri's, which serves the app's own pages and reports each visit.
@@ -3512,8 +3652,10 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
         // The page that is loading, until it shows. Android asks for it on another thread. Addresses
         // here have no fragment, as the server never gets it.
         @Volatile private var loading: String? = null
-        // The page whose certificate failed, until it loads again.
-        @Volatile private var insecure: String? = null
+        // That page's address, and each one it redirected to.
+        @Volatile private var trail = setOf<String>()
+        // The addresses of the page that went to the offline page with a reason, until it loads again.
+        @Volatile private var gone = setOf<String>()
         // The page a proxy or a stopped server answered with a 502, 503, or 504, until it finishes.
         @Volatile private var busy: String? = null
 
@@ -3521,8 +3663,11 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
             if (!request.isForMainFrame) return
             val url = request.url.toString().substringBefore('#')
             loading = url
+            trail = if (request.isRedirect) trail + url else setOf(url)
             busy = null
-            if (insecure == url) insecure = null
+            if (url in gone) gone = emptySet()
+            // This runs before the server is asked, so the page that opened the picker is still there.
+            webView?.post { closePicker?.invoke() }
         }
         // From here on, a request to the page's address is one of its own, such as a poll. Another
         // page can be loading by now, which stays.
@@ -3537,7 +3682,7 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
             val page = url.substringBefore('#')
             // The offline page is already on its way. Tauri's report would send it there again,
             // without the reason.
-            if (page == insecure) return
+            if (page in gone) return
             tauri.onPageFinished(view, url)
             if (page != busy) return loaded(view, url)
             busy = null
@@ -3580,13 +3725,39 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
             arrived(url)
             tauri.onPageCommitVisible(view, url)
         }
-        override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) =
+        override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
             tauri.onReceivedError(view, request, error)
+            if (!request.isForMainFrame) return
+            val url = request.url.toString().substringBefore('#')
+            val cause = error.description?.toString().orEmpty()
+            // Every other error is the connection's, and Tauri's report opens the offline page for it.
+            leave(view, url, if (brokenPage.any { it in cause }) "failed" else null, cause)
+        }
+        private fun leave(view: WebView, url: String, reason: String?, cause: String) {
+            android.util.Log.e("Lairport", "The page ${Uri.parse(url).path} can't open: $cause")
+            if (reason == null) return
+            // After a redirect, the load ends under its first address.
+            gone = trail + url
+            view.loadUrl(offlineAddress(url, reason))
+        }
+        // What Chromium calls an answer it can't show, whatever the connection.
+        private val brokenPage = listOf(
+            "ERR_TOO_MANY_REDIRECTS", "ERR_INVALID_REDIRECT", "ERR_UNSAFE_REDIRECT", "ERR_UNKNOWN_URL_SCHEME",
+            "ERR_INVALID_RESPONSE", "ERR_INVALID_HTTP_RESPONSE", "ERR_RESPONSE_HEADERS_", "ERR_CONTENT_DECODING_FAILED",
+            "ERR_BLOCKED_BY_RESPONSE", "ERR_UNSAFE_PORT", "ERR_CLEARTEXT_NOT_PERMITTED",
+        )
         override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
             tauri.onReceivedHttpError(view, request, response)
             // The answer to a form can't be asked for again by its address.
-            if (request.isForMainFrame && request.method == "GET" && response.statusCode in 502..504) {
-                busy = request.url.toString().substringBefore('#')
+            if (!request.isForMainFrame || request.method != "GET") return
+            val url = request.url.toString().substringBefore('#')
+            val isDown = response.statusCode in 502..504
+            // Chromium shows its own error page for an answer without a body.
+            val length = response.responseHeaders?.entries?.firstOrNull { it.key.equals("Content-Length", true) }?.value
+            if (length == "0") {
+                leave(view, url, if (isDown) "busy" else "failed", "the server answered with ${response.statusCode} and no page")
+            } else if (isDown) {
+                busy = url
             }
         }
         override fun onFormResubmission(view: WebView, dontResend: android.os.Message, resend: android.os.Message) =
@@ -3597,7 +3768,7 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
             tauri.onReceivedSslError(view, handler, error)
             val url = error.url.substringBefore('#')
             if (url != loading) return
-            insecure = url
+            gone = setOf(url)
             view.loadUrl(offlineAddress(url, "secure"))
         }
         override fun onReceivedClientCertRequest(view: WebView, request: ClientCertRequest) =
@@ -3717,9 +3888,9 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
     // From the app's own server: its /.well-known/lairport/path-configuration.json, which
     // lairport-laravel serves from the deployed lairport.toml. Until it answers, the app uses the
     // rules it saved from that server, or the built-in ones. A server that can't be reached, or
-    // sends rules this app can't read, is asked again on a later page, at most every 30 seconds. A
-    // 404 means it has no rules, so the built-in ones apply. An app that picks its server on the
-    // phone starts over with each new server.
+    // sends rules this app can't read, is asked again on a later page, at most every 30 seconds, or
+    // on its first page after the offline page. A 404 means it has no rules, so the built-in ones
+    // apply. An app that picks its server on the phone starts over with each new server.
     // The request has the page's user agent, whose app version tells the server which rules to
     // leave out.
     private var rulesServer: String? = null
@@ -3988,6 +4159,8 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
     // The offline page stands in for the page it returns to, so the tabs, their stacks, and the
     // header stay as they were. Before a page of the server has shown, they are that page's.
     private fun followOfflinePage(webView: WebView, url: String) {
+        // The server was away when it was asked for its rules, so its next page asks again.
+        rulesAsked = null
         refresh?.isRefreshing = false
         tabTapped = false
         closeSheet()
@@ -4598,6 +4771,7 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
         // TalkBack stays in the sheet, not in the header, tabs, and page it covers.
         column.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         parent.addView(sheet, parent.indexOfChild(column) + 1, ViewGroup.LayoutParams(column.layoutParams))
+        webView.requestFocus()
         paintSheet()
         scrim.alpha = 0f
         scrim.animate().alpha(1f).setDuration(250).start()
@@ -4650,6 +4824,7 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
         val index = column.indexOfChild(backdrop)
         column.removeView(backdrop)
         column.addView(refresh, index, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        if (!screenShown) webView?.requestFocus()
         // The page itself stays hidden from TalkBack while a native screen covers it.
         column.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
         sheet.getChildAt(0).animate().alpha(0f).setDuration(200).start()
@@ -6963,6 +7138,10 @@ dependencies {{
             "// Enable plugins in the [plugins] table of lairport.toml, then run `lairport sync`.\n\n",
             "pub fn register<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {\n",
         ));
+        let renamed = self.renamed_plugins();
+        if !renamed.is_empty() {
+            source.push_str("    let builder = builder.append_invoke_initialization_script(OLD_NAMES);\n");
+        }
         source.push_str(SINGLE_INSTANCE_RS);
         source.push_str(WINDOW_STATE_RS);
         let mut keys = String::new();
@@ -6988,17 +7167,20 @@ dependencies {{
         let deep_links = self.enabled_plugins().iter().any(|plugin| plugin.key == "deep-link");
         source.push_str("    let builder = builder.plugin(lairport());\n");
         source.push_str("    let builder = builder.plugin(offline());\n");
-        source.push_str("    let builder = builder.plugin(files());\n");
-        if deep_links {
-            source.push_str("    let builder = builder.plugin(deep_links());\n");
-        }
-        source.push_str("    builder\n}\n");
+        // Clippy refuses a last `let` that the function only returns.
+        source.push_str(match deep_links {
+            true => "    let builder = builder.plugin(files());\n    builder.plugin(deep_links())\n}\n",
+            false => "    builder.plugin(files())\n}\n",
+        });
         let guarded: Vec<(&str, &[Os])> = self
             .enabled_plugins()
             .iter()
             .filter_map(|plugin| Some((plugin.guard?, self.platforms_of(plugin))))
             .collect();
         source.push_str(&guards_rs(&guarded, &self.network.hosts));
+        if source.contains(QUEUED_LINES) {
+            source.push_str(QUEUED_RS);
+        }
         let hosts: Vec<String> = self.hosts_in_app().iter().map(|host| format!("{host:?}")).collect();
         let commands: String = self
             .open_commands(commands)
@@ -7050,6 +7232,10 @@ dependencies {{
         if self.plugins.stronghold {
             source.push_str(VAULTS_RS);
         }
+        if !renamed.is_empty() {
+            let script = include_str!("old_names.js").replacen("OLD_NAMES", &format!("{renamed:?}"), 1);
+            source.push_str(&OLD_NAMES_RS.replacen("OLD_NAMES_JS", script.trim_end(), 1));
+        }
         source.push_str(WINDOW_RS);
         source.push_str(&OFFLINE_RS.replace("OFFLINE_JS", include_str!("offline.js")).replacen(
             "TRANSLATIONS",
@@ -7059,8 +7245,11 @@ dependencies {{
         source.push_str(&files_rs(&self.enabled_plugins()));
         if deep_links {
             let list = |items: &[String]| items.iter().map(|item| format!("{item:?}")).collect::<Vec<_>>().join(", ");
+            let [server, no_server] = if self.picks_server() { PICKED_SERVER } else { OWN_SERVER };
             source.push_str(
                 &DEEP_LINKS_RS
+                    .replace("    PAGE_SERVER\n", server)
+                    .replace("    NO_SERVER_YET\n", no_server)
                     .replace("        OAUTH_REDIRECT\n", if self.plugins.oauth { OAUTH_REDIRECT } else { "" })
                     .replace("SCHEMES_PLACEHOLDER", &list(&self.deep_links.schemes))
                     .replace("LINK_HOSTS_PLACEHOLDER", &list(&self.deep_links.hosts)),
@@ -7072,17 +7261,96 @@ dependencies {{
     }
 }
 
+/// The script that answers to the plugin names from before 0.14, in `src/plugins.rs`.
+const OLD_NAMES_RS: &str = r##"
+/// Runs before Tauri's own script. A web app that is still on `@lairport/core` 0.13 keeps its plugins
+/// in this app.
+const OLD_NAMES: &str = r#"
+OLD_NAMES_JS
+"#;
+"##;
+
 /// The lines in `src/plugins.rs` that register `plugin`, behind its guard if it has one, each after
 /// `only`. A guarded plugin takes two lines, because one can be too long for rustfmt.
 fn register_line(plugin: &crate::Plugin, only: &str) -> String {
     let init = plugin.init;
+    // No other plugin looks for a folder before its command runs.
+    let on_android = only.is_empty() || only.contains("mobile") || only.contains("android");
+    let queued = if plugin.key == "fs" && on_android { QUEUED_LINES } else { "" };
     match plugin.guard {
         Some(guard) => format!(
-            "{only}    let plugin = {init};\n{only}    let builder = builder.plugin(guarded(plugin, {guard}));\n"
+            "{only}    let plugin = {init};\n{queued}{only}    let builder = builder.plugin(guarded(plugin, {guard}));\n"
         ),
         None => format!("{only}    let builder = builder.plugin({init});\n"),
     }
 }
+
+/// Puts [`QUEUED_RS`] around a plugin on Android.
+const QUEUED_LINES: &str = "    #[cfg(target_os = \"android\")]\n    let plugin = queued(plugin);\n";
+
+/// The wrapper in `src/plugins.rs` for a plugin that needs the main thread before its command runs.
+/// Tauri holds the lock of all plugins while a page's call starts, and the main thread takes it for
+/// each page that finishes loading, so each could wait for the other and the app would freeze.
+const QUEUED_RS: &str = r#"
+#[cfg(target_os = "android")]
+use queued::queued;
+
+/// Answers a plugin's calls from pages on a thread of its own, one after the other. The first call
+/// looks for the folders of the plugin's scope on the main thread, which a page that has just loaded
+/// can keep waiting for the call to end.
+#[cfg(target_os = "android")]
+mod queued {
+    use std::error::Error;
+    use std::sync::mpsc::{self, Sender};
+    use std::sync::{Arc, Mutex, PoisonError};
+
+    use serde_json::Value;
+    use tauri::ipc::Invoke;
+    use tauri::plugin::Plugin;
+    use tauri::{AppHandle, Runtime};
+
+    /// The plugin's name, the plugin, and the way its calls go to its thread.
+    pub struct Queued<P, R: Runtime>(&'static str, Arc<Mutex<P>>, Sender<Invoke<R>>);
+
+    pub fn queued<P: Plugin<R> + 'static, R: Runtime>(plugin: P) -> Queued<P, R> {
+        let name = plugin.name();
+        let plugin = Arc::new(Mutex::new(plugin));
+        let (calls, waiting) = mpsc::channel::<Invoke<R>>();
+        let answers = plugin.clone();
+        std::thread::spawn(move || {
+            for invoke in waiting {
+                let command = invoke.message.command().to_owned();
+                let resolver = invoke.resolver.clone();
+                let mut plugin = answers.lock().unwrap_or_else(PoisonError::into_inner);
+                if !plugin.extend_api(invoke) {
+                    resolver.reject(format!("Command {command} not found"));
+                }
+            }
+        });
+        Queued(name, plugin, calls)
+    }
+
+    /// The plugin does nothing else on Android, such as when a page loads.
+    impl<P: Plugin<R>, R: Runtime> Plugin<R> for Queued<P, R> {
+        fn name(&self) -> &'static str {
+            self.0
+        }
+
+        fn initialize(&mut self, app: &AppHandle<R>, config: Value) -> Result<(), Box<dyn Error>> {
+            let mut plugin = self.1.lock().unwrap_or_else(PoisonError::into_inner);
+            plugin.initialize(app, config)
+        }
+
+        fn extend_api(&mut self, invoke: Invoke<R>) -> bool {
+            if let Err(unsent) = self.2.send(invoke) {
+                let stopped = format!("The {} plugin stopped.", self.0);
+                unsent.0.resolver.reject(stopped);
+            }
+            true
+        }
+    }
+}
+"#;
 
 /// The wrapper in `src/plugins.rs` around each plugin with a [`crate::Plugin::guard`].
 /// It forwards every method of `tauri::plugin::Plugin` but the two for a script that runs in pages.
@@ -7182,7 +7450,8 @@ const WINDOW_STATE_RS: &str = r#"    #[cfg(desktop)]
 /// The desktop window and macOS's Go menu in `src/plugins.rs`.
 const WINDOW_RS: &str = r#"
 /// Opens the desktop window, which tauri.conf.json leaves to this file, because only a window made
-/// in Rust can save downloads. It's there once the app is ready, not yet in your own `setup`.
+/// in Rust can save downloads. It isn't there yet in your own `setup`, nor in `RunEvent::Ready`, so
+/// use a plugin's `on_window_ready`.
 #[cfg(desktop)]
 fn open_window<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
     use tauri::webview::WebviewWindowBuilder;
@@ -7275,8 +7544,8 @@ fn deep_links<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
         loaded: bool,
         // A link that arrived before then, which the first load opens.
         pending: Option<tauri::Url>,
-        // The link the first load opened, so its own event, arriving late, opens nothing.
-        opened: Option<tauri::Url>,
+        // The link the first load opened, and when, so its own event, arriving late, opens nothing.
+        opened: Option<(tauri::Url, std::time::Instant)>,
     }
     let launch = std::sync::Arc::new(std::sync::Mutex::new(Launch::default()));
     let first_load = std::sync::atomic::AtomicBool::new(true);
@@ -7302,9 +7571,11 @@ fn deep_links<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
                         launch.pending = Some(link);
                         return;
                     }
-                    if launch.opened.as_ref() == Some(&link) {
-                        launch.opened = None;
-                        return;
+                    // Later, the user has opened the same link again.
+                    if let Some((opened, at)) = launch.opened.take() {
+                        if opened == link && at.elapsed().as_secs() < 5 {
+                            return;
+                        }
                     }
                 }
                 let page = page_for(handle.config(), &link);
@@ -7332,7 +7603,8 @@ fn deep_links<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
                     let mut launch = launch.lock().unwrap_or_else(|error| error.into_inner());
                     launch.loaded = true;
                     let link = launch.pending.take().or_else(|| current.first().cloned());
-                    launch.opened = link.clone();
+                    let now = std::time::Instant::now();
+                    launch.opened = link.clone().map(|link| (link, now));
                     link
                 };
                 let Some(page) = link.and_then(|link| page_for(webview.config(), &link)) else {
@@ -7401,8 +7673,12 @@ fn page_for(config: &tauri::Config, link: &tauri::Url) -> Option<tauri::Url> {
             page.query_pairs_mut().append_pair("open", &server);
             return Some(page);
         }
+        // Any other link to Lairport Preview's website is not a page of a server.
+        if https {
+            return None;
+        }
     }
-    let mut page = start_page(config)?;
+    PAGE_SERVER
     let path = match (link.scheme(), link.host_str()) {
         // `acme://lairport/…` comes back to the app's own plugins, such as OAuth sign-in.
         (scheme, Some(host)) if ours(scheme) && plugins(host) => return None,
@@ -7417,9 +7693,27 @@ fn page_for(config: &tauri::Config, link: &tauri::Url) -> Option<tauri::Url> {
     page.set_path(&path);
     page.set_query(link.query());
     page.set_fragment(link.fragment());
+    NO_SERVER_YET
     Some(page)
 }
 "#;
+
+/// How `page_for` finds the app's server, in place of `PAGE_SERVER`, and what it answers when there
+/// is none yet, in place of `NO_SERVER_YET`: in an app with its own server, and in one that picks it.
+const OWN_SERVER: [&str; 2] = ["    let mut page = start_page(config)?;\n", ""];
+const PICKED_SERVER: [&str; 2] = [
+    "    // The server the user opened last, or none when the link starts the app.
+    let server = servers::last().or_else(|| start_page(config));
+    let mut page = server.clone().unwrap_or_else(connect_page);
+",
+    "    if server.is_none() {
+        // The connect page asks before it opens this page on the first server it offers.
+        let mut connect = connect_page();
+        connect.query_pairs_mut().append_pair(\"page\", page.as_str());
+        return Some(connect);
+    }
+",
+];
 
 /// The arm of `page_for` that leaves an https redirect to the `oauth` plugin.
 const OAUTH_REDIRECT: &str = r#"        // The same, for a provider that only sends people back to an https address.
@@ -8081,6 +8375,14 @@ fn offline<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
                 });
                 return;
             }
+            // The WebView can't tell a server that hides its answers from one that is down.
+            if request.uri().path() == "/answers" {
+                std::thread::spawn(move || {
+                    let status = if to.iter().all(reachable) { 204 } else { 504 };
+                    responder.respond(empty(status).expect("a static response"));
+                });
+                return;
+            }
             // With no page to return to, there is nothing to wait for, so the app starts again. When
             // the server can't be reached, that leads back here with the start page in `?to=`.
             let body = if to.is_empty() {
@@ -8615,6 +8917,13 @@ mod servers {
     ];
 
     static OPEN: Mutex<Vec<Url>> = Mutex::new(Vec::new());
+    static LAST: Mutex<Option<Url>> = Mutex::new(None);
+
+    /// The server the user opened last, where deep links open their page.
+    #[allow(dead_code, reason = "an app without deep links doesn't ask")]
+    pub fn last() -> Option<Url> {
+        LAST.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
 
     /// Whether the user opened the server of the page at `url`.
     #[cfg(desktop)]
@@ -8630,6 +8939,7 @@ mod servers {
     pub fn open_server<R: Runtime>(app: AppHandle<R>, url: &str) -> Result<Vec<String>, String> {
         let url = Url::parse(url).map_err(|error| format!("{url} isn't an address: {error}."))?;
         let servers = opened_with(&url)?;
+        *LAST.lock().unwrap_or_else(PoisonError::into_inner) = Some(url.clone());
         let address = |url: &Url| url.origin().ascii_serialization();
         let addresses = servers.iter().map(address).collect();
         let mut open = OPEN.lock().unwrap_or_else(PoisonError::into_inner);
@@ -8836,7 +9146,9 @@ mod tests {
     #[test]
     fn the_wrapper_is_already_formatted() {
         for width in [100, 120] {
-            assert_eq!(rustfmt(GUARDED_RS.trim_start(), width), GUARDED_RS.trim_start(), "at max_width = {width}");
+            for wrapper in [GUARDED_RS, QUEUED_RS] {
+                assert_eq!(rustfmt(wrapper.trim_start(), width), wrapper.trim_start(), "at max_width = {width}");
+            }
         }
     }
 

@@ -1,0 +1,227 @@
+{
+    "component": "notes/Index",
+    "props": {
+        "errors": {},
+        "native": {
+            "is_app": false,
+            "platform": null,
+            "version": null,
+            "chrome": null,
+            "lairport_version": null
+        },
+        "name": "Laravel",
+        "auth": {
+            "user": {
+                "id": 1,
+                "name": "Ada Lovelace",
+                "email": "ada@example.com",
+                "email_verified_at": "2026-12-24T20:26:21.978989Z",
+                "created_at": "2026-12-24T20:26:21.87808Z",
+                "updated_at": "2026-12-24T20:26:21.87808Z"
+            }
+        },
+        "status": null,
+        "head": [
+            "<title data-inertia=\"title\">Laravel</title>"
+        ],
+        "search": null,
+        "notes": {
+            "current_page": 2,
+            "current_page_url": "http://127.0.0.1:8010/notes?page=2",
+            "data": [
+                {
+                    "id": 25,
+                    "user_id": 1,
+                    "title": "Note 25",
+                    "body": "What to remember about number 25.",
+                    "created_at": "2026-12-24T20:26:21.978989Z",
+                    "updated_at": "2026-12-24T20:26:21.978989Z"
+                },
+                {
+                    "id": 24,
+                    "user_id": 1,
+                    "title": "Note 24",
+                    "body": "What to remember about number 24.",
+                    "created_at": "2026-12-24T20:26:21.978989Z",
+                    "updated_at": "2026-12-24T20:26:21.978989Z"
+                },
+                {
+                    "id": 23,
+                    "user_id": 1,
+                    "title": "Note 23",
+                    "body": "What to remember about number 23.",
+                    "created_at": "2026-12-24T20:26:21.978989Z",
+                    "updated_at": "2026-12-24T20:26:21.978989Z"
+                },
+                {
+                    "id": 22,
+                    "user_id": 1,
+                    "title": "Note 22",
+                    "body": "What to remember about number 22.",
+                    "created_at": "2026-12-24T20:26:21.978989Z",
+                    "updated_at": "2026-12-24T20:26:21.978989Z"
+                },
+                {
+                    "id": 21,
+                    "user_id": 1,
+                    "title": "Note 21",
+                    "body": "What to remember about number 21.",
+                    "created_at": "2026-12-24T20:26:21.978989Z",
+                    "updated_at": "2026-12-24T20:26:21.978989Z"
+                },
+                {
+                    "id": 20,
+                    "user_id": 1,
+                    "title": "Note 20",
+                    "body": "What to remember about number 20.",
+                    "created_at": "2026-12-24T20:26:21.978989Z",
+                    "updated_at": "2026-12-24T20:26:21.978989Z"
+                },
+                {
+                    "id": 19,
+                    "user_id": 1,
+                    "title": "Note 19",
+                    "body": "What to remember about number 19.",
+                    "created_at": "2026-12-24T20:26:21.978989Z",
+                    "updated_at": "2026-12-24T20:26:21.978989Z"
+                },
+                {
+                    "id": 18,
+                    "user_id": 1,
+                    "title": "Note 18",
+                    "body": "What to remember about number 18.",
+                    "created_at": "2026-12-24T20:26:21.978989Z",
+                    "updated_at": "2026-12-24T20:26:21.978989Z"
+                },
+                {
+                    "id": 17,
+                    "user_id": 1,
+                    "title": "Note 17",
+                    "body": "What to remember about number 17.",
+                    "created_at": "2026-12-24T20:26:21.978989Z",
+                    "updated_at": "2026-12-24T20:26:21.978989Z"
+                },
+                {
+                    "id": 16,
+                    "user_id": 1,
+                    "title": "Note 16",
+                    "body": "What to remember about number 16.",
+                    "created_at": "2026-12-24T20:26:21.978989Z",
+                    "updated_at": "2026-12-24T20:26:21.978989Z"
+                },
+                {
+                    "id": 15,
+                    "user_id": 1,
+                    "title": "Note 15",
+                    "body": "What to remember about number 15.",
+                    "created_at": "2026-12-24T20:26:21.978989Z",
+                    "updated_at": "2026-12-24T20:26:21.978989Z"
+                },
+                {
+                    "id": 14,
+                    "user_id": 1,
+                    "title": "Note 14",
+                    "body": "What to remember about number 14.",
+                    "created_at": "2026-12-24T20:26:21.978989Z",
+                    "updated_at": "2026-12-24T20:26:21.978989Z"
+                },
+                {
+                    "id": 13,
+                    "user_id": 1,
+                    "title": "Note 13",
+                    "body": "What to remember about number 13.",
+                    "created_at": "2026-12-24T20:26:21.978989Z",
+                    "updated_at": "2026-12-24T20:26:21.978989Z"
+                },
+                {
+                    "id": 12,
+                    "user_id": 1,
+                    "title": "Note 12",
+                    "body": "What to remember about number 12.",
+                    "created_at": "2026-12-24T20:26:21.978989Z",
+                    "updated_at": "2026-12-24T20:26:21.978989Z"
+                },
+                {
+                    "id": 11,
+                    "user_id": 1,
+                    "title": "Note 11",
+                    "body": "What to remember about number 11.",
+                    "created_at": "2026-12-24T20:26:21.978989Z",
+                    "updated_at": "2026-12-24T20:26:21.978989Z"
+                },
+                {
+                    "id": 10,
+                    "user_id": 1,
+                    "title": "Note 10",
+                    "body": "What to remember about number 10.",
+                    "created_at": "2026-12-24T20:26:21.978989Z",
+                    "updated_at": "2026-12-24T20:26:21.978989Z"
+                },
+                {
+                    "id": 9,
+                    "user_id": 1,
+                    "title": "Note 9",
+                    "body": "What to remember about number 9.",
+                    "created_at": "2026-12-24T20:26:21.978989Z",
+                    "updated_at": "2026-12-24T20:26:21.978989Z"
+                },
+                {
+                    "id": 8,
+                    "user_id": 1,
+                    "title": "Note 8",
+                    "body": "What to remember about number 8.",
+                    "created_at": "2026-12-24T20:26:21.978989Z",
+                    "updated_at": "2026-12-24T20:26:21.978989Z"
+                },
+                {
+                    "id": 7,
+                    "user_id": 1,
+                    "title": "Note 7",
+                    "body": "What to remember about number 7.",
+                    "created_at": "2026-12-24T20:26:21.978989Z",
+                    "updated_at": "2026-12-24T20:26:21.978989Z"
+                },
+                {
+                    "id": 6,
+                    "user_id": 1,
+                    "title": "Note 6",
+                    "body": "What to remember about number 6.",
+                    "created_at": "2026-12-24T20:26:21.978989Z",
+                    "updated_at": "2026-12-24T20:26:21.978989Z"
+                }
+            ],
+            "first_page_url": "http://127.0.0.1:8010/notes?page=1",
+            "from": 21,
+            "next_page_url": "http://127.0.0.1:8010/notes?page=3",
+            "path": "http://127.0.0.1:8010/notes",
+            "per_page": 20,
+            "prev_page_url": "http://127.0.0.1:8010/notes?page=1",
+            "to": 40
+        }
+    },
+    "url": "/notes?page=2",
+    "version": "9b0312657ef5c98a",
+    "sharedProps": [
+        "errors",
+        "native",
+        "name",
+        "auth",
+        "status",
+        "head"
+    ],
+    "mergeProps": [
+        "notes.data"
+    ],
+    "matchPropsOn": [
+        "notes.data.id"
+    ],
+    "scrollProps": {
+        "notes": {
+            "pageName": "page",
+            "previousPage": 1,
+            "nextPage": 3,
+            "currentPage": 2,
+            "reset": false
+        }
+    }
+}

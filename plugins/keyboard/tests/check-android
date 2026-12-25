@@ -2,9 +2,7 @@
 # Runs the keyboard check page on a running Android emulator or phone: taps the field to open the
 # keyboard, tells the page where the keyboard's top is to check --keyboard-inset, lets the page hide
 # it, and opens it again for a listener that stopped. Takes a
-# screenshot with the keyboard open into out/, and exits non-zero unless every check passes. With
-# tests/visual in the tree, `results.mjs` then compares done.png with its reference for the public
-# screenshot runs.
+# screenshot with the keyboard open into out/, and exits non-zero unless every check passes.
 #
 #   plugins/keyboard/tests/check-android out/keyboard.apk
 #

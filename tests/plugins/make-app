@@ -1,0 +1,114 @@
+#!/usr/bin/env bash
+# Makes a test app in <dir> with every free plugin that docs/reference/plugins.md lists, Tauri's and
+# Lairport's, so a new key joins without an edit here. A build takes the ones for its own system.
+# It shows that they build together, and its page calls the ones a page could misuse. The checks of
+# the plugins in plugins/ are in plugins/tests/app. It loads the page from http://127.0.0.1:8000.
+#
+#   tests/plugins/make-app /tmp/plugins-app
+#   cd /tmp/plugins-app && lairport build android --debug --apk
+set -euo pipefail
+
+dir="${1:?usage: make-app <dir>}"
+here="$(cd "$(dirname "$0")" && pwd)"
+repo="$(cd "$here/../.." && pwd)"
+lairport="${LAIRPORT:-$repo/target/debug/lairport}"
+[[ -x "$lairport" ]] || (cd "$repo" && cargo build -q -p lairport)
+
+# The page reads the list too, to ask the app for each key.
+node -e '
+const fs = require("fs");
+const [table, script] = process.argv.slice(1);
+const rows = fs.readFileSync(table, "utf8").split("\n").filter((line) => line.startsWith("| `"));
+const plugins = {};
+for (const row of rows) {
+    const cells = row.slice(2, -2).split(" | ");
+    if (cells.at(-2) !== "Proprietary") plugins[cells[0].replaceAll("`", "")] = cells.at(-1).split(", ");
+}
+if (Object.keys(plugins).length < 20) throw new Error(`Could not read the plugins in ${table}.`);
+fs.writeFileSync(script, `export const plugins = ${JSON.stringify(plugins, null, 4)};\n`);
+' "$repo/docs/reference/plugins.md" "$here/page/plugins.js"
+plugins=()
+while read -r plugin; do plugins+=("$plugin"); done < <(sed -n 's/^    "\(.*\)": \[$/\1/p' "$here/page/plugins.js")
+
+mkdir -p "$dir/src"
+cd "$dir"
+cat > Cargo.toml <<'TOML'
+[package]
+name = "plugins-check"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+name = "app"
+
+[dependencies]
+laravel-rust = "0.5"
+TOML
+touch src/lib.rs
+echo '{ "scripts": { "dev:server": "python3 server.py" } }' > package.json
+"$lairport" init --yes --name "Plugins Check" --id app.lairport.pluginscheck --url http://127.0.0.1:8000 --no-install
+# The page is static, so the server-side crate isn't needed.
+perl -ni -e 'print unless /^lairport/' Cargo.toml
+# @lairport/core from this repository, since init pins the version about to be released.
+REPO="$repo" node -e '
+const fs = require("fs");
+const app = JSON.parse(fs.readFileSync("package.json"));
+for (const deps of [app.dependencies, app.devDependencies]) {
+    if (deps?.["@lairport/core"]) deps["@lairport/core"] = `file:${process.env.REPO}/packages/mobile`;
+}
+fs.writeFileSync("package.json", JSON.stringify(app, null, 2) + "\n");
+'
+npm install --no-audit --no-fund --loglevel=error
+
+# The updater's key is public, and its private half is gone. With a key here, `install` makes none
+# in ~/.lairport. The page runs `print`, and must not run another command.
+# [deep_links] turns on the deep-link plugin.
+cat >> lairport.toml <<'TOML'
+
+[deep_links]
+schemes = ["pluginscheck"]
+
+[updater]
+public_key = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEI2Nzg3NEY4NERCRjU3NzkKUldSNVY3OU4rSFI0dGwvSExPTHEwUVVUWDhYUzcyY04wbG5XR1NLd1A3c0NkenZNZWJQZXRNYUsK"
+
+[shell.commands.print]
+program = "echo"
+args = ["hello from the shell"]
+
+[[cli.args]]
+name = "open"
+takes_value = true
+TOML
+# Push needs a Firebase project to build. This one isn't real.
+cat > resources/native/google-services.json <<'JSON'
+{
+  "project_info": { "project_number": "123456789012", "project_id": "plugins-check", "storage_bucket": "plugins-check.appspot.com" },
+  "client": [{
+    "client_info": { "mobilesdk_app_id": "1:123456789012:android:0123456789abcdef", "android_client_info": { "package_name": "app.lairport.pluginscheck" } },
+    "api_key": [{ "current_key": "not-a-real-key" }]
+  }],
+  "configuration_version": "1"
+}
+JSON
+# Adds the permissions that each plugin needs too, and syncs the app.
+features=()
+for plugin in "${plugins[@]}"; do
+    [[ "$plugin" == deep-link ]] || features+=("$plugin")
+done
+"$lairport" install "${features[@]}"
+
+# As the Local Databases guide says. Without it, a debug build takes minutes to open and save a vault.
+printf '\n[profile.dev.package.scrypt]\nopt-level = 3\n' >> Cargo.toml
+
+# Lairport's own plugins as they are in this repository, not the published ones.
+own=()
+for plugin in "${plugins[@]}"; do
+    [[ ! -f "$repo/plugins/$plugin/Cargo.toml" ]] || own+=("$plugin")
+done
+"$repo/plugins/tests/use-plugins" "$PWD" "${own[@]}"
+
+# The page imports the JS package as it is in this repository.
+[[ -d "$repo/packages/mobile/node_modules" ]] || (cd "$repo/packages/mobile" && npm ci --no-audit --no-fund --loglevel=error)
+(cd "$repo/packages/mobile" && npm run -s build)
+cp "$repo/packages/mobile/dist/index.js" "$here/page/core.js"
+echo "Made $dir with ${plugins[*]}. Serve the page with: python3 $here/server.py"

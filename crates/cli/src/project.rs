@@ -1338,4 +1338,17 @@ mod tests {
         let (major, minor) = LARAVEL_RUST.0;
         assert_eq!(requirement, format!(">={major}.{minor}, <1"));
     }
+
+    #[test]
+    fn the_guides_name_the_tested_laravel_rust_versions() {
+        let guides = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs-site/src/content/docs");
+        // Neither the published crate nor the public repository has the guides.
+        if !guides.exists() {
+            return;
+        }
+        for guide in ["requirements.mdx", "upgrading.mdx"] {
+            let text = std::fs::read_to_string(guides.join(guide)).unwrap();
+            assert!(text.contains(&laravel_rust_range()), "{guide} doesn't name {}", laravel_rust_range());
+        }
+    }
 }

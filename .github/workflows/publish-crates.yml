@@ -189,9 +189,10 @@ jobs:
           }
           publish crates/config/Cargo.toml
           publish crates/laravel/Cargo.toml
-          publish crates/cli/Cargo.toml
-          # lairport-cli, the CLI's name before 0.6, installs the same command.
-          publish crates/cli-compat/Cargo.toml
+          # The CLI writes these versions of the plugins into apps, so they go before it.
           for plugin in plugins/*/Cargo.toml; do
             publish "$plugin"
           done
+          publish crates/cli/Cargo.toml
+          # lairport-cli, the CLI's name before 0.6, installs the same command.
+          publish crates/cli-compat/Cargo.toml

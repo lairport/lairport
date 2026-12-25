@@ -324,7 +324,7 @@ fn each_wrong_type_says_what_to_write() {
         (
             "[desktop.windows]\nsign_command = \"sign %1\"",
             "`desktop.windows.sign_command` must be a list of text",
-            "write a list in square brackets, such as `sign_command = [\"trusted-signing-cli\",\"-e\",\"https://eus.codesigning.azure.net\",\"-a\",\"acme\",\"-c\",\"acme-apps\",\"%1\"]`",
+            "write a list in square brackets, such as `sign_command = [\"artifact-signing-cli\",\"-e\",\"https://eus.codesigning.azure.net\",\"-a\",\"acme\",\"-c\",\"acme-apps\",\"%1\"]`",
         ),
         ("[tabs]\ntitle = \"Home\"", "`tabs` must be a list of tables", "write each one under its own `[[tabs]]`"),
         (
@@ -905,6 +905,61 @@ fn plugins_rs_opens_the_desktop_window() {
     assert!(plugins.contains("new CustomEvent('lairport:download', {{ detail: {detail} }})"), "{plugins}");
 }
 
+/// The WebView loses the picker's answer once the page that asked is gone, and then opens no other.
+#[test]
+fn a_page_that_loads_behind_a_file_picker_answers_it_first() {
+    let plugin = Config::parse(MINIMAL, "lairport.toml").unwrap().android_plugin();
+    assert!(plugin.contains("webView.webChromeClient = FilePicking(it)"), "{plugin}");
+    let client = between(&plugin, "    private inner class FilePicking(", "\n    }\n");
+    let field = between(client, "override fun onShowFileChooser(", "\n        }\n");
+    assert!(field.contains("if (open) {") && field.contains("tauri.onShowFileChooser(view, once, field)"), "{field}");
+    let loads = between(&plugin, "private fun loads(request: WebResourceRequest) {", "\n        }\n");
+    let page_only = loads.find("if (!request.isForMainFrame) return").unwrap();
+    assert!(page_only < loads.find("webView?.post { closePicker?.invoke() }").unwrap(), "{loads}");
+    // Everything else Tauri's client answers has to reach it.
+    for name in [
+        "onPermissionRequest",
+        "onGeolocationPermissionsShowPrompt",
+        "onJsConfirm",
+        "onConsoleMessage",
+        "onReceivedTitle",
+    ] {
+        assert!(client.contains(&format!("tauri.{name}(")), "{name}");
+    }
+}
+
+/// Android's WebView drops a link to a file unless the app takes it.
+#[test]
+fn the_android_app_downloads_a_link_to_a_file() {
+    let plugin = Config::parse(MINIMAL, "lairport.toml").unwrap().android_plugin();
+    let load = plugin.split("override fun load(webView: WebView) {").nth(1).unwrap();
+    assert!(load.split("webView.post {").next().unwrap().contains("webView.setDownloadListener"), "{plugin}");
+    for part in [
+        r#"request.addRequestHeader("Cookie", it)"#,
+        r#"Regex("filename\\*\\s*=\\s*UTF-8''([^;\\s]+)""#,
+        r#"Regex("[\\\\/:*?\"<>|\\p{Cntrl}]")"#,
+        "if (origin(webView.url ?: return) != appOrigin) return",
+        "new CustomEvent('lairport:download', { detail: $detail })",
+    ] {
+        assert!(plugin.contains(part), "{part}");
+    }
+}
+
+/// A server that is still on `@lairport/core` 0.13 sends its pages the old plugin names.
+#[test]
+fn plugins_rs_answers_the_names_from_before_0_14() {
+    let names = |plugins: &str| {
+        let config = Config::parse(&format!("{MINIMAL}\n{plugins}"), "lairport.toml").unwrap();
+        let source = config.plugins_rs();
+        let script = source.split("const plugins = ").nth(1).map(|rest| rest.split(';').next().unwrap().to_owned());
+        assert_eq!(script.is_some(), source.contains(".append_invoke_initialization_script(OLD_NAMES)"), "{source}");
+        script
+    };
+    assert_eq!(names(""), None);
+    assert_eq!(names("[plugins]\ntransfer = true"), None);
+    assert_eq!(names("[plugins]\nshare = true\ndevice = true").as_deref(), Some(r#"["device", "share"]"#));
+}
+
 #[test]
 fn the_desktop_window_opens_where_it_was_left() {
     let plugins = Config::parse(MINIMAL, "lairport.toml").unwrap().plugins_rs();
@@ -1194,6 +1249,11 @@ fn the_phones_keep_the_last_good_rules_and_ask_again() {
     }
     assert!(ios_fetch.contains("rules = savedRules(server) ?? builtInRules"), "{ios_fetch}");
     assert!(android_fetch.contains("rules = savedRules(server) ?: builtInRules"), "{android_fetch}");
+    // An app that starts offline has asked already, and must ask again once the server is back.
+    let ios_offline = between(&ios, "    private func followOfflinePage(", "\n    }\n");
+    let android_offline = between(&android, "    private fun followOfflinePage(", "\n    }\n");
+    assert!(ios_offline.contains("rulesAsked = nil"), "{ios_offline}");
+    assert!(android_offline.contains("rulesAsked = null"), "{android_offline}");
 
     // Saved rules are for one server, version, and build.
     assert!(ios.contains(r#"return "\(server.absoluteString) \(version) \(build)""#));
@@ -1489,6 +1549,37 @@ fn a_preview_link_names_its_server_after_the_hash_or_in_the_query() {
     assert!(page_for.contains("fragment.query_pairs().chain(link.query_pairs())"), "{page_for}");
     let page = config.connect_page().unwrap();
     assert!(page.contains("new URLSearchParams(url.hash.slice(1)).get('url') || url.searchParams.get('url')"));
+}
+
+/// Android takes the focus of a WebView that moves to another parent.
+#[test]
+fn the_page_keeps_its_focus_when_a_sheet_moves_it() {
+    let source = Config::parse(MINIMAL, "lairport.toml").unwrap().android_plugin();
+    for (moves, end) in [
+        ("            parent.addView(column, index, params)\n", "this.frame = frame"),
+        ("        parent.addView(sheet, ", "paintSheet()"),
+        ("        card.removeView(refresh)\n", "column.importantForAccessibility"),
+    ] {
+        assert!(between(&source, moves, end).contains("requestFocus()"), "{moves}");
+    }
+}
+
+/// The connect page asks before it opens a page on a server, so a link that starts the app goes there.
+#[test]
+fn a_deep_link_opens_its_page_on_the_server_the_user_picked() {
+    let toml = format!("{MINIMAL}preview = true\n\n[deep_links]\nschemes = [\"acme\"]\n");
+    let config = Config::parse(&toml, "lairport.toml").unwrap();
+    let plugins = config.plugins_rs();
+    assert!(plugins.contains("*LAST.lock().unwrap_or_else(PoisonError::into_inner) = Some(url.clone());"));
+    let page_for = between(&plugins, "\nfn page_for(", "\n}\n");
+    assert!(page_for.contains("servers::last().or_else(|| start_page(config))"), "{page_for}");
+    assert!(page_for.contains("append_pair(\"page\", page.as_str())"), "{page_for}");
+
+    let own = Config::parse(&format!("{MINIMAL}\n[deep_links]\nschemes = [\"acme\"]\n"), "lairport.toml").unwrap();
+    let plugins = own.plugins_rs();
+    let page_for = between(&plugins, "\nfn page_for(", "\n}\n");
+    assert!(page_for.contains("let mut page = start_page(config)?;"), "{page_for}");
+    assert!(!page_for.contains("servers::") && !page_for.contains("_SERVER"), "{page_for}");
 }
 
 #[test]
@@ -3079,7 +3170,7 @@ fn the_plugin_reference_lists_every_key() {
         assert!(["Stable", "Beta", "Alpha"].contains(&stage), "{row:?}");
     }
     let row = |key: &str| rows.iter().find(|row| row[0] == format!("{key}`")).unwrap()[2..].join(" | ");
-    assert_eq!(row("biometric"), "Tauri | Stable | MIT OR Apache-2.0 | iOS, Android, macOS");
+    assert_eq!(row("biometric"), "Tauri | Beta | MIT OR Apache-2.0 | iOS, Android, macOS");
     assert_eq!(row("push-notifications"), "Choochmeque (community) | Alpha | MIT | iOS, Android");
     assert_eq!(row("sqlite"), "Lairport | Beta | Proprietary | iOS, Android");
     assert_eq!(row("transfer"), "Tauri and Lairport | Alpha | MIT OR Apache-2.0 | iOS, Android, macOS, Windows, Linux");
@@ -3729,6 +3820,7 @@ fn the_offline_page_takes_the_splash_colors_and_the_app_name() {
         ("offline", "You're offline", "Acme will continue when you're connected again."),
         ("busy", "Acme is not answering", "It may be updating. This page will continue by itself."),
         ("secure", "No secure connection", "Check the date and time on this device, and the network you're on."),
+        ("failed", "This page can't open", "Something is wrong on the server. Try again, or come back later."),
     ];
     for (reason, title, message) in expected {
         assert_eq!(texts[reason], serde_json::json!({ "title": title, "message": message }));
@@ -4285,7 +4377,8 @@ fn a_page_that_fails_to_load_shows_the_offline_page_with_its_reason() {
     for code in ["SecureConnectionFailed", "ServerCertificateHasBadDate", "ServerCertificateUntrusted"] {
         assert!(failed.contains(&format!("NSURLError{code}")), "{code} in {failed}");
     }
-    assert!(failed.contains(r#"certificate.contains(error.code) ? "secure" : "offline""#), "{failed}");
+    let reasons = r#"certificate.contains(error.code) ? "secure" : broken.contains(error.code) ? "failed" : "offline""#;
+    assert!(failed.contains(reasons) && failed.contains("NSURLErrorHTTPTooManyRedirects"), "{failed}");
     // Tauri still decides about each answer, and the status waits for the page to finish.
     let answer = between(failures, "decidePolicyFor navigationResponse", "\n    }\n");
     assert!(answer.contains("!answersForm && (502...504).contains(status)"), "{answer}");
@@ -4301,6 +4394,15 @@ fn a_page_that_fails_to_load_shows_the_offline_page_with_its_reason() {
     let page_only = ssl.find("if (url != loading) return").unwrap();
     assert!(page_only < ssl.find(r#"view.loadUrl(offlineAddress(url, "secure"))"#).unwrap(), "{ssl}");
     assert!(!android.contains("handler.proceed"), "{ssl}");
+    // A redirect loop is no fault of the connection. The log names every error, without a query.
+    let error = between(survivor, "override fun onReceivedError(", "\n        }\n");
+    assert!(error.contains("if (!request.isForMainFrame) return"), "{error}");
+    assert!(error.contains(r#"if (brokenPage.any { it in cause }) "failed" else null"#), "{error}");
+    let leave = between(survivor, "private fun leave(", "\n        }\n");
+    let log = leave.find(r#"Log.e("Lairport", "The page ${Uri.parse(url).path} can't open: $cause")"#).unwrap();
+    assert!(log < leave.find("if (reason == null) return").unwrap(), "{leave}");
+    assert!(leave.contains("gone = trail + url") && leave.contains("offlineAddress(url, reason)"), "{leave}");
+    assert!(survivor.contains("ERR_TOO_MANY_REDIRECTS"), "{survivor}");
     // Once the page shows, its own requests to the same address fail without taking it away.
     let arrived = between(survivor, "private fun arrived(url: String) {", "\n        }\n");
     assert!(arrived.contains("if (url.substringBefore('#') == loading) loading = null"), "{arrived}");
@@ -4309,10 +4411,8 @@ fn a_page_that_fails_to_load_shows_the_offline_page_with_its_reason() {
     let finished = between(survivor, "override fun onPageFinished(", "\n        }\n");
     assert!(finished.find("arrived(url)").unwrap() < finished.find("return").unwrap(), "{finished}");
     let status = between(survivor, "override fun onReceivedHttpError(", "\n        }\n");
-    assert!(
-        status.contains(r#"request.isForMainFrame && request.method == "GET" && response.statusCode in 502..504"#),
-        "{status}"
-    );
+    assert!(status.contains(r#"if (!request.isForMainFrame || request.method != "GET") return"#), "{status}");
+    assert!(status.contains("response.statusCode in 502..504") && status.contains("busy = url"), "{status}");
     let finished = between(survivor, "override fun onPageFinished(", "\n        }\n");
     assert!(finished.contains("script[data-page]"), "{finished}");
     assert!(finished.contains(r#"offlineAddress(url, "busy")"#), "{finished}");
@@ -6051,6 +6151,21 @@ fn a_plugin_says_what_else_it_needs() {
     assert!(Config::parse(&both, "lairport.toml").is_ok());
 }
 
+/// Tauri holds a lock while a call starts, and `fs` asks the main thread for `$DOCUMENT` then. The
+/// main thread takes the same lock for each page that finishes loading.
+#[test]
+fn a_page_that_opens_a_file_as_it_loads_does_not_freeze_android() {
+    let source = |plugins: &str| {
+        Config::parse(&format!("{MINIMAL}\n[plugins]\n{plugins}\n"), "lairport.toml").unwrap().plugins_rs()
+    };
+    let queued = "    #[cfg(target_os = \"android\")]\n    let plugin = queued(plugin);\n";
+    let files = source("fs = true");
+    assert!(files.contains(&format!("{queued}    let builder = builder.plugin(guarded(plugin, guards::fs));\n")));
+    assert!(files.contains("\nmod queued {"), "{files}");
+    let none = source("store = true");
+    assert!(!none.contains("queued"), "{none}");
+}
+
 #[test]
 fn nfc_brings_its_entitlement() {
     const FORMATS: &str = "com.apple.developer.nfc.readersession.formats";
@@ -7074,7 +7189,7 @@ fn every_text_of_the_app_can_be_translated() {
         serde_json::from_str(between(&page, "window.lairportStrings = ", ";\n</script>")).unwrap();
     let of_the_page = ["/offline/title", "/offline/message", "/busy/title", "/busy/message", "/secure/title"]
         .into_iter()
-        .chain(["/secure/message", "/try_again"])
+        .chain(["/secure/message", "/failed/title", "/failed/message", "/try_again"])
         .map(|text| strings.pointer(text).unwrap().as_str().unwrap().replace("Acme", ":app"));
     shown.extend(of_the_page);
     let script = between(include_str!("../src/offline.js"), "const texts = {\n", "\n    };");

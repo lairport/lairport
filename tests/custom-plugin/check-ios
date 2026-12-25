@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# Runs the custom plugin check page on the iOS simulator: makes and builds the app, a page gets an
+# answer from the plugin's Swift, and opens its SwiftUI screen, whose button this taps. Writes
+# server.log and screenshots to out/, and exits non-zero unless every check passes. Runs on macOS
+# with Xcode, and needs AXe (tests/starter-kits/install-ios-tools).
+#
+#   tests/custom-plugin/check-ios
+set -uo pipefail
+
+here="$(cd "$(dirname "$0")" && pwd)"
+repo="$(cd "$here/../.." && pwd)"
+out="$here/out"
+log="$out/server.log"
+app_id=app.lairport.customplugincheck
+dir=/tmp/custom-plugin-app
+command -v axe > /dev/null || { echo 'This check taps with AXe. Install it from https://github.com/cameroncooke/AXe.'; exit 1; }
+rm -rf "${out:?}" && mkdir -p "$out"
+
+device="$(xcrun simctl list devices available --json \
+    | jq -r '[.devices | to_entries[] | select(.key | test("iOS")) | .value[] | select(.name | test("^iPhone"))][0].udid')"
+echo "Simulator: $device"
+xcrun simctl boot "$device" 2>/dev/null || true
+xcrun simctl bootstatus "$device" -b > /dev/null
+
+rm -rf "$dir"
+"$here/make-app" "$dir" || exit 1
+(cd "$dir" && "${LAIRPORT:-$repo/target/debug/lairport}" build ios --debug --simulator) > "$out/build.log" 2>&1 \
+    || { tail -40 "$out/build.log"; exit 1; }
+app="$(find "$dir/apps/native/gen/apple/build" -name '*.app' -type d | head -1)"
+echo "App: $app"
+xcrun simctl uninstall "$device" "$app_id" 2> /dev/null || true
+xcrun simctl install "$device" "$app" || exit 1
+
+python3 -u "$here/server.py" > "$log" 2>&1 &
+server=$!
+trap 'kill $server 2>/dev/null || true' EXIT
+# The app loads the page once, so wait until the server answers.
+for _ in $(seq 1 100); do
+    python3 -c 'import urllib.request; urllib.request.urlopen("http://127.0.0.1:8000/", timeout=1)' 2>/dev/null && break
+    sleep 0.2
+done
+
+xcrun simctl launch "$device" "$app_id" > /dev/null
+for _ in $(seq 1 120); do
+    grep -qE '^(PASS|FAIL) done' "$log" && break
+    # Until the page says that the screen closed.
+    if grep -q '^STEP opened' "$log"; then
+        sleep 3
+        [[ -f "$out/screen.png" ]] || xcrun simctl io "$device" screenshot "$out/screen.png" > /dev/null 2>&1
+        axe tap --label Done --udid "$device" > /dev/null || echo 'The screen has no Done button yet.'
+    fi
+    sleep 1
+done
+xcrun simctl io "$device" screenshot "$out/done.png" > /dev/null 2>&1
+xcrun simctl terminate "$device" "$app_id" 2> /dev/null || true
+
+cat "$log"
+grep -q '^PASS done 0 failed' "$log" && ! grep -q '^FAIL' "$log"

@@ -138,6 +138,38 @@ describe('native.vault', () => {
         expect(sent(invoke)).not.toContain('create_client');
     });
 
+    // The plugin's own texts, the first one as a phone gave it.
+    it.each([
+        'inner error occurred(invalid file failed to decode/decrypt age content BadFileKey)',
+        'inner error occurred(invalid file failed to decode/decrypt age content BadHeaderMac)',
+        'inner error occurred(failed to decode/decrypt age content BadFileKey)',
+    ])('says that the password is wrong for %j', async (refusal) => {
+        const invoke = appWithVault({
+            initialize: () => {
+                throw refusal;
+            },
+        });
+
+        expect(await rejection(native.vault.open('secrets', 'wrong'))).toMatchObject({
+            name: 'NativeError',
+            code: 'wrongPassword',
+            plugin: 'stronghold',
+            message: 'Wrong password for the vault `secrets`. Check the password and try again.',
+            cause: refusal,
+        });
+        expect(sent(invoke)).toEqual(['resolve_directory', 'initialize']);
+    });
+
+    it.each(['inner error occurred(failed to decode/decrypt age content BadChunk)', 'illegal key size, should be (32)'])('keeps the text of another failure: %s', async (refusal) => {
+        appWithVault({
+            initialize: () => {
+                throw refusal;
+            },
+        });
+
+        expect(await rejection(native.vault.open('secrets', 'hunter2'))).toMatchObject({ code: 'failed', message: refusal });
+    });
+
     it('opens one at a time, and goes on after a wrong password', async () => {
         const invoke = appWithVault({
             initialize: (args) => {
@@ -212,7 +244,7 @@ describe('native.vault', () => {
 
         expect(await rejection(native.vault.open('secrets', 'wrong'))).toMatchObject({
             name: 'NativeError',
-            code: 'failed',
+            code: 'wrongPassword',
             plugin: 'stronghold',
             message: 'The vault `secrets` is already open on this page with another password.',
         });

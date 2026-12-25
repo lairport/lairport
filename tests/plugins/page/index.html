@@ -1,0 +1,199 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Plugins check</title>
+<style>
+body { font: 16px system-ui; padding: 16px; margin: 0; }
+h1 { font-size: 20px; }
+#step { font-weight: 600; }
+li { overflow-wrap: anywhere; }
+.pass { color: #15803d; } .fail { color: #b91c1c; } .skip { color: #6b7280; }
+</style>
+</head>
+<body>
+<h1>Every plugin</h1>
+<p id="step">Starting...</p>
+<ol id="results"></ol>
+<script type="module">
+// Asks the app for every plugin in docs/reference/plugins.md. Then each plugin that could reach past
+// the app does one call that works and some that the app must refuse. The refused calls go to the
+// plugin itself, since native.* already stops some of them in the page.
+import { native } from './core.js';
+import { plugins } from './plugins.js';
+
+const { invoke } = window.__TAURI_INTERNALS__;
+const platform = native.platform();
+const list = document.getElementById('results');
+let failed = 0;
+
+async function report(name, verdict, detail = '') {
+    failed += verdict === 'FAIL' ? 1 : 0;
+    const item = document.createElement('li');
+    item.className = verdict.toLowerCase();
+    item.textContent = `${verdict} ${name} ${detail}`;
+    list.append(item);
+    await fetch(`/result?${new URLSearchParams({ name, verdict, detail })}`).catch(() => {});
+}
+
+async function step(name, run) {
+    document.getElementById('step').textContent = name;
+    try {
+        const [pass, detail] = await run();
+        await report(name, pass ? 'PASS' : 'FAIL', detail);
+    } catch (error) {
+        await report(name, 'FAIL', `${error?.code ?? ''} ${error?.message ?? error}`.trim());
+    }
+}
+
+/** Makes each of `calls`, a command with its arguments and headers, which must fail with `reason`. */
+async function refused(reason, ...calls) {
+    const answers = [];
+    for (const [command, args, headers] of calls) {
+        const answer = await invoke(`plugin:${command}`, args, headers && { headers }).then(
+            (value) => `it worked: ${JSON.stringify(value)}`,
+            (error) => String(error?.message ?? error),
+        );
+        answers.push([reason.test(answer), answer]);
+    }
+    const wrong = answers.filter(([right]) => !right);
+    return [wrong.length === 0, (wrong.length > 0 ? wrong : answers).map(([, answer]) => answer).join('; ')];
+}
+
+/** The full path of `name` in one of Tauri's folders: 14 is the app's data, and 15 its local data. */
+const inFolder = (directory, name) => invoke('plugin:path|resolve_directory', { directory, path: name });
+
+// With push on, a phone gets that plugin alone, and Tauri's own `notification` stays with the desktop.
+const expected = (key) => key !== 'notification' || !native.isMobile();
+const systems = Object.keys(plugins).filter((key) => expected(key) && plugins[key].some((system) => system.toLowerCase() === platform));
+await step('every plugin', async () => {
+    const missing = systems.filter((key) => !native.supports(key));
+    return [systems.length > 0 && missing.length === 0, missing.length > 0 ? `missing: ${missing.join(', ')}` : `${platform} has ${systems.length}`];
+});
+await step('no plugin of another system', async () => {
+    const extra = Object.keys(plugins).filter((key) => !systems.includes(key) && native.supports(key));
+    return [extra.length === 0, extra.join(', ')];
+});
+
+await step('fs', async () => {
+    await native.files.writeText('check.txt', 'hello file');
+    const text = await native.files.readText('check.txt');
+    return [text === 'hello file', text];
+});
+await step('fs refused', async () => {
+    // The check scripts make these. On Android the WebView keeps the cookies in app_webview.
+    const secret = platform === 'android' ? '/data/data/app.lairport.pluginscheck/app_webview/check.txt' : await inFolder(14, 'check.txt');
+    const read = (path) => ['fs|read_text_file', { path, options: {} }];
+    const [byPath, paths] = await refused(/forbidden path|cannot traverse/, read(secret), read(await inFolder(14, 'lairport-files/../check.txt')));
+    const [byUrl, urls] = await refused(/not by URL/, read(`file://${secret}`), read('content://com.android.contacts/contacts'));
+    return [byPath && byUrl, `${paths}; ${urls}`];
+});
+
+await step('sql', async () => {
+    const notes = await native.sql.open('check');
+    await notes.execute('DROP TABLE IF EXISTS notes');
+    await notes.execute('CREATE TABLE notes (body TEXT)');
+    await notes.execute('INSERT INTO notes (body) VALUES (?)', ['hello row']);
+    const rows = await notes.select('SELECT body FROM notes');
+    return [rows.length === 1 && rows[0].body === 'hello row', JSON.stringify(rows)];
+});
+await step('sql refused', async () => {
+    const [attach, first] = await refused(/ATTACH and VACUUM/, ['sql|execute', { db: 'sqlite:check.db', query: "ATTACH '/tmp/x.db' AS x", values: [] }]);
+    const [folder, second] = await refused(/named like notes\.db/, ['sql|load', { db: 'sqlite:../check.db' }]);
+    return [attach && folder, `${first}; ${second}`];
+});
+
+await step('stronghold', async () => {
+    const started = performance.now();
+    const vault = await native.vault.open('check', 'a long password');
+    await vault.put('codes', [7, 8]);
+    await vault.save();
+    const codes = await vault.get('codes');
+    return [JSON.stringify(codes) === '[7,8]', `opened and saved in ${Math.round(performance.now() - started)} ms`];
+});
+await step('stronghold refused', async () =>
+    refused(
+        /named like secrets\.hold/,
+        ['stronghold|initialize', { snapshotPath: 'check.hold', password: 'x' }],
+        ['stronghold|initialize', { snapshotPath: await inFolder(15, 'folder/check.hold'), password: 'x' }],
+    ),
+);
+
+// The check scripts look for this line in the app's own log.
+await step('log', async () => {
+    await invoke('plugin:log|log', { level: 3, message: 'hello log from the plugins check' });
+    return [true, ''];
+});
+// The plugin has no other command, and nothing for a page to reach. It only refuses what isn't a level.
+await step('log refused', async () => refused(/level/, ['log|log', { level: 9, message: 'no such level' }]));
+
+await step('http', async () => {
+    const answer = await native.http.fetch(new URL('/header', location.href), { headers: { 'X-Check': 'hello server' } });
+    const text = await answer.text();
+    return [answer.status === 200 && text === 'hello server', text];
+});
+await step('http refused', async () => {
+    const send = (options) => {
+        const config = { method: 'GET', url: new URL('/header', location.href).href, headers: [], ...options };
+        return ['http|fetch', new Uint8Array(), { 'client-config': encodeURIComponent(JSON.stringify(config)) }];
+    };
+    const [host, first] = await refused(/isn't in network\.hosts/, send({ url: 'https://example.com/' }));
+    const [proxy, second] = await refused(/can't set a proxy/, send({ proxy: { all: 'http://127.0.0.1:9' } }));
+    return [host && proxy, `${first}; ${second}`];
+});
+
+await step('websocket', async () => {
+    const url = new URL('/socket', location.href);
+    url.protocol = 'ws:';
+    const socket = await native.websocket.connect(url, { headers: { 'X-Check': 'hello' } });
+    const heard = new Promise((resolve, reject) => {
+        socket.onMessage(resolve);
+        setTimeout(() => reject(new Error('The server never answered.')), 10_000);
+    });
+    await socket.send('socket');
+    const text = await heard;
+    await socket.close();
+    return [text === 'hello socket', text];
+});
+await step('websocket refused', async () =>
+    refused(/isn't in network\.hosts/, ['websocket|connect', { url: 'wss://example.com/', onMessage: `__CHANNEL__:${window.__TAURI_INTERNALS__.transformCallback(() => {})}`, config: {} }]),
+);
+
+if (native.isMobile()) {
+    if (await native.nfc.available()) await report('nfc', 'SKIP', 'this phone has NFC, but a check needs a tag');
+    else await report('nfc', 'SKIP', 'no NFC on this phone');
+} else {
+    await step('cli', async () => {
+        const matches = await native.cli.matches();
+        return [matches.open === '/receipts', JSON.stringify(matches)];
+    });
+    await step('shell', async () => {
+        const { code, stdout } = await native.shell.run('print');
+        return [code === 0 && stdout.trim() === 'hello from the shell', stdout.trim()];
+    });
+    await step('shell refused', async () => {
+        const run = (program, options) => ['shell|execute', { program, args: [], options }];
+        const [other, first] = await refused(/not allowed|not configured|not found/, run('sh', { encoding: 'utf-8' }));
+        const [environment, second] = await refused(/can't set the environment/, run('print', { env: { LD_PRELOAD: '/tmp/x.so' } }));
+        return [other && environment, `${first}; ${second}`];
+    });
+    await step('updater', async () => [(await native.updates.check()) === null, 'no update']);
+    await step('updater refused', async () => refused(/only set the timeout/, ['updater|check', { proxy: 'http://127.0.0.1:9' }]));
+    await step('autostart', async () => {
+        await native.autostart.enable();
+        const on = await native.autostart.enabled();
+        await native.autostart.disable();
+        return [on && !(await native.autostart.enabled()), 'turned on, then off'];
+    });
+    await step('positioner', async () => [(await native.window.moveTo('center')) === undefined, '']);
+    await step('global-shortcut refused', async () =>
+        refused(/needs Ctrl, Alt, Cmd, or Super/, ['global-shortcut|register', { shortcuts: ['K'], handler: `__CHANNEL__:${window.__TAURI_INTERNALS__.transformCallback(() => {})}` }]),
+    );
+}
+
+document.getElementById('step').textContent = 'Done';
+await report('done', failed === 0 ? 'PASS' : 'FAIL', `${failed} failed`);
+</script>
+</body>
+</html>

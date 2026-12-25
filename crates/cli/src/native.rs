@@ -241,7 +241,7 @@ pub fn template_changed(project: &Project, unpatched: &[String]) -> Report {
     miette!(
         code = "native::template_changed",
         help = format!(
-            "if you changed the project yourself, {}. If not, run `cargo install lairport` and `lairport upgrade`, or go back to the Tauri CLI version you used before",
+            "if you changed the project yourself, {}. If not, run `cargo install lairport --locked` and `lairport upgrade`, or go back to the Tauri CLI version you used before",
             sync::remake_android(project)
         ),
         "Lairport can't add its lines to the Android project from {tauri}: {}",
@@ -301,7 +301,8 @@ fn update_xcode_project(project: &Project, config: &Config, xcodegen: &Process) 
 /// Makes Cargo run the build scripts of `plugins` again for iOS, by removing what it saved of their
 /// output in `build_dir`. A plugin's script adds its keys to `Info.plist` and the entitlements, but
 /// Cargo doesn't watch those files, so a new Xcode project would stay without the keys.
-// Upstream: not reported yet. Remove when tauri-plugin emits `rerun-if-changed` for those files.
+// Upstream: https://github.com/tauri-apps/plugins-workspace/issues/3596. Remove when tauri-plugin emits
+// `rerun-if-changed` for those files.
 fn forget_plugin_builds(build_dir: &Path, plugins: &[String]) -> Result<()> {
     let folders = |dir: &Path| {
         let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();

@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# Makes a test app in <dir> with the plugin in plugins/hello, added as the Writing Your Own Plugins
+# guide says. The guide shows the plugin's files, so change both together. It loads the page from
+# http://127.0.0.1:8000.
+#
+#   tests/custom-plugin/make-app /tmp/custom-plugin-app
+#   cd /tmp/custom-plugin-app && lairport build android --debug --apk
+set -euo pipefail
+
+dir="${1:?usage: make-app <dir>}"
+here="$(cd "$(dirname "$0")" && pwd)"
+repo="$(cd "$here/../.." && pwd)"
+lairport="${LAIRPORT:-$repo/target/debug/lairport}"
+[[ -x "$lairport" ]] || (cd "$repo" && cargo build -q -p lairport)
+
+mkdir -p "$dir/src" "$dir/plugins"
+cd "$dir"
+cp -R "$here/plugins/hello" plugins/
+cat > Cargo.toml <<'TOML'
+[package]
+name = "custom-plugin-check"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+name = "app"
+
+[dependencies]
+laravel-rust = "0.5"
+TOML
+touch src/lib.rs
+echo '{ "scripts": { "dev:server": "python3 server.py" } }' > package.json
+"$lairport" init --yes --name "Custom Plugin Check" --id app.lairport.customplugincheck --url http://127.0.0.1:8000 --no-install
+# The page is static, so the server-side crate isn't needed.
+perl -ni -e 'print unless /^lairport/' Cargo.toml
+# @lairport/core from this repository, since init pins the version about to be released.
+REPO="$repo" node -e '
+const fs = require("fs");
+const app = JSON.parse(fs.readFileSync("package.json"));
+for (const deps of [app.dependencies, app.devDependencies]) {
+    if (deps?.["@lairport/core"]) deps["@lairport/core"] = `file:${process.env.REPO}/packages/mobile`;
+}
+fs.writeFileSync("package.json", JSON.stringify(app, null, 2) + "\n");
+'
+npm install --no-audit --no-fund --loglevel=error
+
+# Whether pages on a system may call the plugin.
+granted() { grep -qs '"hello:default"' "apps/native/capabilities/$1.json"; }
+wrong() { echo "$1" >&2; exit 1; }
+
+# With the desktops in `platforms`, pages there may call it too. Without the key, only on phones.
+cat >> lairport.toml <<'TOML'
+
+[plugins.custom.hello]
+path = "plugins/hello"
+permissions = ["hello:default"]
+platforms = ["ios", "android", "macos", "windows", "linux"]
+TOML
+"$lairport" sync
+granted desktop || wrong 'capabilities/desktop.json lacks hello:default, though `platforms` lists the desktops.'
+sed '/^platforms = /d' lairport.toml > lairport.toml.phones
+mv lairport.toml.phones lairport.toml
+"$lairport" sync
+granted mobile || wrong 'capabilities/mobile.json lacks hello:default.'
+for system in desktop macos windows linux; do
+    ! granted "$system" || wrong "capabilities/$system.json has hello:default, though \`platforms\` lists no desktop."
+done
+
+# The page imports the JS package as it is in this repository.
+[[ -d "$repo/packages/mobile/node_modules" ]] || (cd "$repo/packages/mobile" && npm ci --no-audit --no-fund --loglevel=error)
+(cd "$repo/packages/mobile" && npm run -s build)
+cp "$repo/packages/mobile/dist/index.js" "$here/page/core.js"
+echo "Made $dir. Serve the page with: python3 $here/server.py"

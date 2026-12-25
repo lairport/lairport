@@ -31,6 +31,13 @@ export function sameColor(a, b) {
     return parts(a).every((part, index) => Math.abs(part - parts(b)[index]) <= 40);
 }
 
+// Whether a page's text grew with the phone's text size, from how wide the same word was before and is
+// now. The runner's larger size is 1.3 on Android. On iOS it is "extra extra large", which Dynamic Type
+// makes 1.19 for body text.
+export function textGrew(before, now) {
+    return before > 0 && now >= before * 1.15;
+}
+
 // Turns the overlay that makes Android build the activity again on, then off. Each new activity's
 // WebView loads a page. False when one of them loaded none, as on a device without the overlay.
 export async function recreateActivity(device, proxy) {

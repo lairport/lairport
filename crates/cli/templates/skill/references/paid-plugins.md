@@ -78,6 +78,9 @@ It needs `permissions.biometrics`, which `lairport install privacy-screen` adds.
 
 - `native.privacyScreen.enable()` hides the app's pages in the app switcher, and in screenshots on Android.
 - `lockAfter(seconds)` locks the app after that long away. `lockAfterIdle(seconds)` locks it after that long without a touch or keystroke while it stays open. The user unlocks it with Face ID, a fingerprint, or the passcode.
+- Either lock also hides the app in the app switcher, and blocks screenshots on Android, without `enable()`.
+- A lock needs a PIN or passcode on the phone. Without one, the app opens unasked.
+- A locked app stays locked after a force quit. Passing `null` turns the locks off for the next time, but doesn't unlock an app that is locked.
 - Call them once, such as after login. Pair `onUnlock` with `native.biometricLogin.login` when the session may have ended.
 
 ## OAuth (Alpha)
