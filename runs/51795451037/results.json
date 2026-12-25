@@ -4,33 +4,295 @@
   "totals": {
     "pass": 0,
     "fail": 0,
-    "new": 0,
-    "error": 1,
-    "missing": 1
+    "new": 4,
+    "error": 5,
+    "missing": 0
   },
   "problems": {
-    "missing": [
-      "Hybrid starter kit · iOS 16.4 simulator did not run."
+    "missing": [],
+    "checks": [
+      "Hybrid starter kit · iOS 16.4 simulator · The app stays signed in when it closes right after the login: Failed.",
+      "Hybrid starter kit · iOS 16.4 simulator · The app stays signed in when an update is installed over it: Failed.",
+      "Hybrid starter kit · iOS 16.4 simulator · A page whose script is gone is loaded in full, and shows the error screen: Failed.",
+      "Hybrid starter kit · iOS 16.4 simulator · The Settings tab opens its own page from the error screen: Failed.",
+      "Hybrid starter kit · iOS 16.4 simulator · A page that fails on the server shows the Error page: Failed.",
+      "Hybrid starter kit · iOS 16.4 simulator · Home on the Error page opens the dashboard: Failed.",
+      "Hybrid starter kit · iOS 16.4 simulator · The page fails again: Failed.",
+      "Hybrid starter kit · iOS 16.4 simulator · Try again on the Error page opens the page once the server works: Failed.",
+      "Hybrid starter kit · iOS 16.4 simulator · A form that gets a 500 keeps the page and its text: Failed.",
+      "Hybrid starter kit · iOS 16.4 simulator · The form that got a 500 was sent once: Failed.",
+      "Hybrid starter kit · iOS 16.4 simulator · A form that gets a 502 keeps the page and its text: Failed.",
+      "Hybrid starter kit · iOS 16.4 simulator · The form that got a 502 was sent once: Failed.",
+      "Hybrid starter kit · iOS 16.4 simulator · A page that gets a proxy's 502 opens the offline page: Failed.",
+      "Hybrid starter kit · iOS 16.4 simulator · That page opens once the server answers: Failed.",
+      "Hybrid starter kit · iOS 16.4 simulator · A deep link opens its page with its query, once: Failed.",
+      "Hybrid starter kit · iOS 16.4 simulator · A deep link that starts the app opens its page with its query, once: Failed.",
+      "Hybrid starter kit · iOS 16.4 simulator · The page's text follows the phone's text size: Failed.",
+      "Hybrid starter kit · iOS 16.4 simulator · Deleting the account removes the user on the server: Failed."
     ],
-    "checks": [],
     "screens": [
+      "Hybrid starter kit · iOS 16.4 simulator · Dashboard in dark mode: Error.",
+      "Hybrid starter kit · iOS 16.4 simulator · Appearance settings in dark mode: Error.",
+      "Hybrid starter kit · iOS 16.4 simulator · Settings with a larger text size: Error.",
+      "Hybrid starter kit · iOS 16.4 simulator · Dashboard, right to left: Error.",
       "Native starter kit · iOS 16.4 simulator · The check: Error."
     ],
-    "new": []
+    "new": [
+      "Hybrid starter kit · iOS 16.4 simulator · Log in: New, no reference yet.",
+      "Hybrid starter kit · iOS 16.4 simulator · Dashboard, with the native header and tab bar: New, no reference yet.",
+      "Hybrid starter kit · iOS 16.4 simulator · Settings: New, no reference yet.",
+      "Hybrid starter kit · iOS 16.4 simulator · Safe areas: New, no reference yet."
+    ]
   },
   "jobs": [
     {
       "kit": "hybrid",
       "platform": "ios-16.4",
-      "missing": true,
+      "commit": "cf10aee62318986aa0cd6cdde1029cb4937c83b4",
       "screens": [
         {
-          "name": "run",
-          "label": "The check",
-          "status": "missing"
+          "name": "login",
+          "label": "Log in",
+          "path": "/login",
+          "expected": null,
+          "status": "new",
+          "images": {
+            "actual": "hybrid/ios-16.4/login.png"
+          }
+        },
+        {
+          "name": "dashboard",
+          "label": "Dashboard, with the native header and tab bar",
+          "path": "/dashboard",
+          "expected": null,
+          "status": "new",
+          "images": {
+            "actual": "hybrid/ios-16.4/dashboard.png"
+          }
+        },
+        {
+          "name": "settings",
+          "label": "Settings",
+          "path": "/settings/profile",
+          "expected": null,
+          "status": "new",
+          "images": {
+            "actual": "hybrid/ios-16.4/settings.png"
+          }
+        },
+        {
+          "name": "dashboard-dark",
+          "label": "Dashboard in dark mode",
+          "path": "/login",
+          "expected": null,
+          "status": "error",
+          "message": "Expected ^/dashboard$, but the app showed /login.",
+          "images": {
+            "actual": "hybrid/ios-16.4/dashboard-dark.png"
+          }
+        },
+        {
+          "name": "appearance-dark",
+          "label": "Appearance settings in dark mode",
+          "path": "/login",
+          "expected": null,
+          "status": "error",
+          "message": "Expected ^/settings/appearance$, but the app showed /login.",
+          "images": {
+            "actual": "hybrid/ios-16.4/appearance-dark.png"
+          }
+        },
+        {
+          "name": "insets",
+          "label": "Safe areas",
+          "path": "/__lairport/insets",
+          "expected": null,
+          "status": "new",
+          "images": {
+            "actual": "hybrid/ios-16.4/insets.png"
+          }
+        },
+        {
+          "name": "settings-large-text",
+          "label": "Settings with a larger text size",
+          "path": "/login",
+          "expected": null,
+          "status": "error",
+          "message": "Expected ^/settings/profile$, but the app showed /login.",
+          "images": {
+            "actual": "hybrid/ios-16.4/settings-large-text.png"
+          }
+        },
+        {
+          "name": "dashboard-rtl",
+          "label": "Dashboard, right to left",
+          "path": "/login",
+          "expected": null,
+          "status": "error",
+          "message": "Expected ^/dashboard$, but the app showed /login.",
+          "images": {
+            "actual": "hybrid/ios-16.4/dashboard-rtl.png"
+          }
         }
       ],
-      "checks": []
+      "checks": [
+        {
+          "label": "A cold start asks for the first page once",
+          "status": "pass",
+          "expected": "1 of GET /dashboard",
+          "got": "1"
+        },
+        {
+          "label": "Registering creates the user on the server",
+          "status": "pass",
+          "expected": "1",
+          "got": "1"
+        },
+        {
+          "label": "Saving the profile updates the user on the server",
+          "status": "pass",
+          "expected": "Ada King",
+          "got": "Ada King"
+        },
+        {
+          "label": "Settings' Log out signs the app out",
+          "status": "pass",
+          "expected": "/login",
+          "got": "/login"
+        },
+        {
+          "label": "The app stays signed in when it closes right after the login",
+          "status": "fail",
+          "expected": "/dashboard",
+          "got": "/login"
+        },
+        {
+          "label": "The app stays signed in when an update is installed over it",
+          "status": "fail",
+          "expected": "/dashboard",
+          "got": "/login"
+        },
+        {
+          "label": "A page whose script is gone is loaded in full, and shows the error screen",
+          "status": "fail",
+          "expected": "/settings/appearance, the text Something went wrong, full loads: 1",
+          "got": "No button named Appearance on /login., /login, without the text Something went wrong, full loads: 0"
+        },
+        {
+          "label": "The Settings tab opens its own page from the error screen",
+          "status": "fail",
+          "expected": "the control to answer",
+          "got": "No Settings to tap on the native screen: Error: No accessibility element matched --label 'Settings'. Make sure the app is on the expected screen, then run `axe describe-ui --udid <SIMULATOR_UDID>` and prefer --id when available."
+        },
+        {
+          "label": "A page that fails on the server shows the Error page",
+          "status": "fail",
+          "expected": "/settings/profile, the text Error 500, no frame, full loads: 0",
+          "got": "No button named Profile on /login., /login, without the text Error 500, no frame, full loads: 0"
+        },
+        {
+          "label": "Home on the Error page opens the dashboard",
+          "status": "fail",
+          "expected": "/dashboard",
+          "got": "No button named Home on /login., /login"
+        },
+        {
+          "label": "The page fails again",
+          "status": "fail",
+          "expected": "/settings/profile, the text Error 500",
+          "got": "No button named Profile on /login., /login, without the text Error 500"
+        },
+        {
+          "label": "Try again on the Error page opens the page once the server works",
+          "status": "fail",
+          "expected": "/settings/profile, the text Update your name and email address, full loads: 1",
+          "got": "No button named Try again on /login., /login, without the text Update your name and email address, full loads: 0"
+        },
+        {
+          "label": "A form that gets a 500 keeps the page and its text",
+          "status": "fail",
+          "expected": "/settings/profile, name holding Ada Byron, no frame",
+          "got": "No field named name on /login., /login, name holding nothing, no frame"
+        },
+        {
+          "label": "The form that got a 500 was sent once",
+          "status": "fail",
+          "expected": "1 of PATCH /settings/profile",
+          "got": "0"
+        },
+        {
+          "label": "A form that gets a 502 keeps the page and its text",
+          "status": "fail",
+          "expected": "/settings/profile, name holding Ada Byron, no frame",
+          "got": "No field named name on /login., /login, name holding nothing, no frame"
+        },
+        {
+          "label": "The form that got a 502 was sent once",
+          "status": "fail",
+          "expected": "1 of PATCH /settings/profile",
+          "got": "0"
+        },
+        {
+          "label": "A page that gets a proxy's 502 opens the offline page",
+          "status": "fail",
+          "expected": "no page of the server's",
+          "got": "No button named Profile on /login., /login"
+        },
+        {
+          "label": "That page opens once the server answers",
+          "status": "fail",
+          "expected": "/settings/profile, the text Update your name and email address, no frame, full loads: 1",
+          "got": "/login, without the text Update your name and email address, no frame, full loads: 0"
+        },
+        {
+          "label": "The app's own pages can call native code",
+          "status": "pass",
+          "expected": "the command answers",
+          "got": "answered: \"en-US\""
+        },
+        {
+          "label": "A page on another origin cannot call native code",
+          "status": "pass",
+          "expected": "the command is refused",
+          "got": "refused: os.locale not allowed on window \"main\", webview \"main\", URL: http://localhost:8000/\n\nallowed on: [windows: \"main\", URL: local], [windows: \"main\", URL: http://127.0.0.1:8000/*]\n\nreferenced by: capability: mobile, permission: allow-locale || capability: mobile, permission: allow-locale"
+        },
+        {
+          "label": "100vh is the window height, not 0",
+          "status": "pass",
+          "expected": "100vh about the window height",
+          "got": "{\"vh\":749,\"innerHeight\":749,\"visualHeight\":749,\"top\":0,\"bottom\":34,\"focused\":\"BODY\",\"focusedBottom\":749}"
+        },
+        {
+          "label": "A deep link opens its page with its query, once",
+          "status": "fail",
+          "expected": "/dashboard?tab=links, loaded once",
+          "got": "/login, loaded 0 times"
+        },
+        {
+          "label": "A deep link that starts the app opens its page with its query, once",
+          "status": "fail",
+          "expected": "/settings/profile?from=link, loaded once",
+          "got": "/login, loaded 0 times"
+        },
+        {
+          "label": "The page's text follows the phone's text size",
+          "status": "fail",
+          "expected": "a word at least 1.15 times as wide as 53",
+          "got": "44"
+        },
+        {
+          "label": "No session or CSRF cookie in the device log",
+          "status": "pass",
+          "expected": "none of 224 cookie values in 3372606 bytes of log",
+          "got": "none found"
+        },
+        {
+          "label": "Deleting the account removes the user on the server",
+          "status": "fail",
+          "expected": "0",
+          "got": "1"
+        }
+      ]
     },
     {
       "kit": "native",

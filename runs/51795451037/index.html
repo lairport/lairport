@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Lairport screenshots · 1 job did not run, 1 of 1 screen need a look</title>
+<title>Lairport screenshots · 5 of 9 screens and 18 server checks need a look</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono&family=Space+Grotesk:wght@700&display=swap">
 <style>
@@ -48,23 +48,51 @@ footer { margin-top: 48px; color: var(--haze); font-size: 13px; }
 <body>
 <div class="top">
 <div class="brand"><span class="mark">&gt;_</span>Lairport</div>
-<h1>Screenshots: <em>1 job did not run, 1 of 1 screen need a look</em></h1>
-<div class="meta"><a href="https://github.com/lairport/lairport/actions/runs/51795451037">Run 51795451037</a> · commit cf10aee · 2026-12-25 15:20 UTC</div>
+<h1>Screenshots: <em>5 of 9 screens and 18 server checks need a look</em></h1>
+<div class="meta"><a href="https://github.com/lairport/lairport/actions/runs/51795451037">Run 51795451037</a> · commit cf10aee · 2026-12-25 16:39 UTC</div>
 <div class="totals filters">
-<button data-filter="all" aria-pressed="true">All 2</button>
+<button data-filter="all" aria-pressed="true">All 9</button>
 <button data-filter="pass">✅ 0 match</button>
 <button data-filter="fail">❌ 0 differ</button>
-<button data-filter="new">🆕 0 new</button>
-<button data-filter="error">⚠️ 1 errors</button>
-<button data-filter="missing">⛔ 1 did not run</button>
+<button data-filter="new">🆕 4 new</button>
+<button data-filter="error">⚠️ 5 errors</button>
+<button data-filter="missing">⛔ 0 did not run</button>
 </div>
 </div>
 <main>
-<section><h2>Hybrid starter kit</h2><h3>iOS 16.4 simulator</h3><div class="screens"><article class="screen missing" data-status="missing">
-<header><h4>The check</h4><span class="chip missing">Did not run</span></header>
+<section><h2>Hybrid starter kit</h2><h3>iOS 16.4 simulator</h3><div class="screens"><article class="screen new" data-status="new">
+<header><h4>Log in</h4><span class="chip new">New, no reference yet</span></header>
 
-<div class="trio"><figure class="empty"><div>No screenshot</div><figcaption>This run</figcaption></figure></div>
-</article></div></section><section><h2>Native starter kit</h2><h3>iOS 16.4 simulator</h3><div class="screens"><article class="screen error" data-status="error">
+<div class="trio"><figure><a href="hybrid/ios-16.4/login.png"><img src="hybrid/ios-16.4/login.png" alt="Saved as the reference once accepted" loading="lazy"></a><figcaption>Saved as the reference once accepted</figcaption></figure></div>
+</article><article class="screen new" data-status="new">
+<header><h4>Dashboard, with the native header and tab bar</h4><span class="chip new">New, no reference yet</span></header>
+
+<div class="trio"><figure><a href="hybrid/ios-16.4/dashboard.png"><img src="hybrid/ios-16.4/dashboard.png" alt="Saved as the reference once accepted" loading="lazy"></a><figcaption>Saved as the reference once accepted</figcaption></figure></div>
+</article><article class="screen new" data-status="new">
+<header><h4>Settings</h4><span class="chip new">New, no reference yet</span></header>
+
+<div class="trio"><figure><a href="hybrid/ios-16.4/settings.png"><img src="hybrid/ios-16.4/settings.png" alt="Saved as the reference once accepted" loading="lazy"></a><figcaption>Saved as the reference once accepted</figcaption></figure></div>
+</article><article class="screen error" data-status="error">
+<header><h4>Dashboard in dark mode</h4><span class="chip error">Error</span></header>
+<p class="message">Expected ^/dashboard$, but the app showed /login.</p>
+<div class="trio"><figure><a href="hybrid/ios-16.4/dashboard-dark.png"><img src="hybrid/ios-16.4/dashboard-dark.png" alt="This run" loading="lazy"></a><figcaption>This run</figcaption></figure></div>
+</article><article class="screen error" data-status="error">
+<header><h4>Appearance settings in dark mode</h4><span class="chip error">Error</span></header>
+<p class="message">Expected ^/settings/appearance$, but the app showed /login.</p>
+<div class="trio"><figure><a href="hybrid/ios-16.4/appearance-dark.png"><img src="hybrid/ios-16.4/appearance-dark.png" alt="This run" loading="lazy"></a><figcaption>This run</figcaption></figure></div>
+</article><article class="screen new" data-status="new">
+<header><h4>Safe areas</h4><span class="chip new">New, no reference yet</span></header>
+
+<div class="trio"><figure><a href="hybrid/ios-16.4/insets.png"><img src="hybrid/ios-16.4/insets.png" alt="Saved as the reference once accepted" loading="lazy"></a><figcaption>Saved as the reference once accepted</figcaption></figure></div>
+</article><article class="screen error" data-status="error">
+<header><h4>Settings with a larger text size</h4><span class="chip error">Error</span></header>
+<p class="message">Expected ^/settings/profile$, but the app showed /login.</p>
+<div class="trio"><figure><a href="hybrid/ios-16.4/settings-large-text.png"><img src="hybrid/ios-16.4/settings-large-text.png" alt="This run" loading="lazy"></a><figcaption>This run</figcaption></figure></div>
+</article><article class="screen error" data-status="error">
+<header><h4>Dashboard, right to left</h4><span class="chip error">Error</span></header>
+<p class="message">Expected ^/dashboard$, but the app showed /login.</p>
+<div class="trio"><figure><a href="hybrid/ios-16.4/dashboard-rtl.png"><img src="hybrid/ios-16.4/dashboard-rtl.png" alt="This run" loading="lazy"></a><figcaption>This run</figcaption></figure></div>
+</article></div><ul class="checks"><li class="pass">✓ A cold start asks for the first page once</li><li class="pass">✓ Registering creates the user on the server</li><li class="pass">✓ Saving the profile updates the user on the server</li><li class="pass">✓ Settings' Log out signs the app out</li><li class="fail">✗ The app stays signed in when it closes right after the login <code>expected /dashboard, got /login</code></li><li class="fail">✗ The app stays signed in when an update is installed over it <code>expected /dashboard, got /login</code></li><li class="fail">✗ A page whose script is gone is loaded in full, and shows the error screen <code>expected /settings/appearance, the text Something went wrong, full loads: 1, got No button named Appearance on /login., /login, without the text Something went wrong, full loads: 0</code></li><li class="fail">✗ The Settings tab opens its own page from the error screen <code>expected the control to answer, got No Settings to tap on the native screen: Error: No accessibility element matched --label 'Settings'. Make sure the app is on the expected screen, then run `axe describe-ui --udid &lt;SIMULATOR_UDID&gt;` and prefer --id when available.</code></li><li class="fail">✗ A page that fails on the server shows the Error page <code>expected /settings/profile, the text Error 500, no frame, full loads: 0, got No button named Profile on /login., /login, without the text Error 500, no frame, full loads: 0</code></li><li class="fail">✗ Home on the Error page opens the dashboard <code>expected /dashboard, got No button named Home on /login., /login</code></li><li class="fail">✗ The page fails again <code>expected /settings/profile, the text Error 500, got No button named Profile on /login., /login, without the text Error 500</code></li><li class="fail">✗ Try again on the Error page opens the page once the server works <code>expected /settings/profile, the text Update your name and email address, full loads: 1, got No button named Try again on /login., /login, without the text Update your name and email address, full loads: 0</code></li><li class="fail">✗ A form that gets a 500 keeps the page and its text <code>expected /settings/profile, name holding Ada Byron, no frame, got No field named name on /login., /login, name holding nothing, no frame</code></li><li class="fail">✗ The form that got a 500 was sent once <code>expected 1 of PATCH /settings/profile, got 0</code></li><li class="fail">✗ A form that gets a 502 keeps the page and its text <code>expected /settings/profile, name holding Ada Byron, no frame, got No field named name on /login., /login, name holding nothing, no frame</code></li><li class="fail">✗ The form that got a 502 was sent once <code>expected 1 of PATCH /settings/profile, got 0</code></li><li class="fail">✗ A page that gets a proxy's 502 opens the offline page <code>expected no page of the server's, got No button named Profile on /login., /login</code></li><li class="fail">✗ That page opens once the server answers <code>expected /settings/profile, the text Update your name and email address, no frame, full loads: 1, got /login, without the text Update your name and email address, no frame, full loads: 0</code></li><li class="pass">✓ The app's own pages can call native code</li><li class="pass">✓ A page on another origin cannot call native code</li><li class="pass">✓ 100vh is the window height, not 0</li><li class="fail">✗ A deep link opens its page with its query, once <code>expected /dashboard?tab=links, loaded once, got /login, loaded 0 times</code></li><li class="fail">✗ A deep link that starts the app opens its page with its query, once <code>expected /settings/profile?from=link, loaded once, got /login, loaded 0 times</code></li><li class="fail">✗ The page's text follows the phone's text size <code>expected a word at least 1.15 times as wide as 53, got 44</code></li><li class="pass">✓ No session or CSRF cookie in the device log</li><li class="fail">✗ Deleting the account removes the user on the server <code>expected 0, got 1</code></li></ul></section><section><h2>Native starter kit</h2><h3>iOS 16.4 simulator</h3><div class="screens"><article class="screen error" data-status="error">
 <header><h4>The check</h4><span class="chip error">Error</span></header>
 <p class="message">The app never loaded a page; see the platform log in the artifact.</p>
 <div class="trio"><figure class="empty"><div>No screenshot</div><figcaption>This run</figcaption></figure></div>
