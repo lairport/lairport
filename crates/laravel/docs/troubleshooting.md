@@ -380,6 +380,12 @@ An iPhone doesn't save the file. Call `native.files.download` from the link ther
 
 If Android still saves nothing, look for the reason in the phone's log with `adb logcat -s Lairport`. A link to a `blob:` or `data:` address, which the page made itself, is one: write that file with [`native.files.write`](/files/#reading-and-writing-files).
 
+## A PDF Stays Blank on Android
+
+A browser shows a PDF in an `<iframe>`. Android's WebView can't, so the frame stays blank, and the phone saves the file to Downloads each time the page opens.
+
+Draw the PDF in your page with a library such as [PDF.js](https://mozilla.github.io/pdf.js/), or give your user a [download link](/files/) instead of the frame.
+
 ## `window.print()` Does Nothing on Android
 
 `window.print()` opens the print dialog in a browser. In an Android app it does nothing, because Android's WebView has no print dialog.
