@@ -27,17 +27,35 @@ func value<T>(_ element: AXUIElement, _ attribute: String) -> T? {
 
 // The simulator's screen is the one group in Simulator's window.
 let app = AXUIElementCreateApplication(simulator.processIdentifier)
-let windows: [AXUIElement] = value(app, kAXWindowsAttribute) ?? []
-let screen = windows.lazy.compactMap { window -> AXUIElement? in
-    let children: [AXUIElement] = value(window, kAXChildrenAttribute) ?? []
-    return children.first { (value($0, kAXRoleAttribute) as String?) == kAXGroupRole }
-}.first
-guard let screen, let position: AXValue = value(screen, kAXPositionAttribute), let size: AXValue = value(screen, kAXSizeAttribute) else {
-    fail("Simulator's window shows no simulator.")
+func screenFrame() -> CGRect? {
+    let windows: [AXUIElement] = value(app, kAXWindowsAttribute) ?? []
+    let screen = windows.lazy.compactMap { window -> AXUIElement? in
+        let children: [AXUIElement] = value(window, kAXChildrenAttribute) ?? []
+        return children.first { (value($0, kAXRoleAttribute) as String?) == kAXGroupRole }
+    }.first
+    guard let screen, let position: AXValue = value(screen, kAXPositionAttribute), let size: AXValue = value(screen, kAXSizeAttribute) else {
+        return nil
+    }
+    var origin = CGPoint.zero, extent = CGSize.zero
+    AXValueGetValue(position, .cgPoint, &origin)
+    AXValueGetValue(size, .cgSize, &extent)
+    return CGRect(origin: origin, size: extent)
 }
-var origin = CGPoint.zero, extent = CGSize.zero
-AXValueGetValue(position, .cgPoint, &origin)
-AXValueGetValue(size, .cgSize, &extent)
+
+// The first swipe of a run opens Simulator's window, and a drag sent while the window still comes
+// in misses the screen. So wait, up to 15 seconds, until Simulator is in front and its screen has
+// held still for half a second.
+var frame: CGRect?
+for _ in 1...30 {
+    simulator.activate()
+    // The run loop, rather than a sleep, so that isActive follows.
+    RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+    let now = screenFrame()
+    if simulator.isActive, let now, now.width > 0, now == frame { break }
+    frame = now
+}
+guard let frame else { fail("Simulator's window shows no simulator.") }
+let origin = frame.origin, extent = frame.size
 
 // Ten points out on the bezel. A drag from two to four points out reaches no app, and one from in
 // the screen has no edge.
