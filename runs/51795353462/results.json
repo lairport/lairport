@@ -3897,7 +3897,7 @@
         {
           "label": "No session cookie in the device log",
           "status": "pass",
-          "expected": "none of 2 cookie values in 11083709 bytes of log",
+          "expected": "none of 2 cookie values in 11280631 bytes of log",
           "got": "none found"
         },
         {
