@@ -10,13 +10,21 @@ const source = readFileSync(new URL('../../src/generate.rs', import.meta.url), '
 const script = (name) => source.split(`const val ${name} = """`)[1].split('"""')[0];
 
 /** A page with a modal dialog. `back` presses Back, and `arrive` goes to the page with Back. */
-function page() {
+function page({ layers = [], modal = true } = {}) {
     const window = new EventTarget();
     const listeners = new Map();
-    const dialog = { closed: 0, requestClose: () => (dialog.closed += 1) };
+    const later = [];
+    const find = (selector) => (selector.includes('[role="menu"]') ? layers : []);
+    const dialog = { closed: 0, requestClose: () => (dialog.closed += 1), querySelectorAll: find };
     const context = createContext({
         window,
-        document: { querySelectorAll: (selector) => (selector === 'dialog:modal' ? [dialog] : []) },
+        document: { querySelectorAll: (selector) => (selector === 'dialog:modal' ? (modal ? [dialog] : []) : find(selector)) },
+        KeyboardEvent: class {
+            constructor(kind, options) {
+                Object.assign(this, { kind }, options);
+            }
+        },
+        setTimeout: (run) => later.push(run),
         addEventListener: (kind, run) => listeners.set(kind, run),
         removeEventListener: (kind) => listeners.delete(kind),
     });
@@ -24,6 +32,7 @@ function page() {
         dialog,
         window,
         listeners,
+        wait: () => later.splice(0).forEach((run) => run()),
         back: () => runInContext(script('CLOSE_DIALOG'), context),
         arrive: () => runInContext(script('UNTOUCHED'), context),
         send: (kind, isTrusted = true) => listeners.get(kind)?.({ isTrusted }),
@@ -66,4 +75,76 @@ test("a page's own click is no touch", () => {
     arrive();
     send('click', false);
     assert.equal(back(), false);
+});
+
+/** A dialog or menu that a package draws as a plain element. It closes on Escape, unless it `stays`. */
+function layer(attributes, { stays = false } = {}) {
+    const element = {
+        keys: [],
+        shown: true,
+        getAttribute: (name) => attributes[name] ?? null,
+        hasAttribute: (name) => name in attributes,
+        getClientRects: () => (element.shown ? [{}] : []),
+        dispatchEvent: (event) => {
+            element.keys.push(event.key);
+            if (!stays) element.shown = false;
+        },
+    };
+    return element;
+}
+
+for (const attributes of [{ 'data-state': 'open' }, { 'data-open': '' }, { 'aria-modal': 'true' }]) {
+    test(`Back closes a package's dialog with ${Object.keys(attributes)[0]}`, () => {
+        const open = layer(attributes);
+        const { back, wait } = page({ layers: [open], modal: false });
+        assert.equal(back(), true);
+        assert.deepEqual(open.keys, ['Escape']);
+        wait();
+        assert.equal(back(), false);
+        assert.equal(open.keys.length, 1);
+    });
+}
+
+test('Back closes the top one first', () => {
+    const [under, top] = [layer({ 'data-state': 'open' }), layer({ 'data-state': 'open' })];
+    const { back } = page({ layers: [under, top], modal: false });
+    back();
+    assert.deepEqual([under.keys.length, top.keys.length], [0, 1]);
+    back();
+    assert.deepEqual([under.keys.length, top.keys.length], [1, 1]);
+});
+
+test('a menu inside a dialog closes before the dialog', () => {
+    const { back, dialog } = page({ layers: [layer({ 'data-state': 'open' })] });
+    back();
+    assert.equal(dialog.closed, 0);
+    back();
+    assert.equal(dialog.closed, 1);
+});
+
+test('one that ignores Escape takes a single Back', () => {
+    const [under, top] = [layer({ 'data-state': 'open' }), layer({ 'data-state': 'open' }, { stays: true })];
+    const { back, wait } = page({ layers: [under, top], modal: false });
+    assert.equal(back(), true);
+    wait();
+    assert.equal(back(), false);
+    wait();
+    assert.equal(back(), false);
+    assert.equal(under.keys.length, 0);
+});
+
+test('an element that is closed, hidden or always there leaves Back alone', () => {
+    const hidden = Object.assign(layer({ 'aria-modal': 'true' }), { shown: false });
+    const layers = [layer({ 'data-state': 'closed', 'aria-modal': 'true' }), hidden, layer({})];
+    assert.equal(page({ layers, modal: false }).back(), false);
+});
+
+test("Back leaves a package's dialog of a page that Back opened", () => {
+    const open = layer({ 'data-state': 'open' });
+    const { arrive, back, send } = page({ layers: [open], modal: false });
+    arrive();
+    assert.equal(back(), false);
+    send('pointerdown');
+    assert.equal(back(), true);
+    assert.deepEqual(open.keys, ['Escape']);
 });

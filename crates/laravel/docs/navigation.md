@@ -117,7 +117,7 @@ On Android, the phone's own Back button or gesture goes back. On iOS, a swipe fr
 
 All of them stay within the current tab, and first ask the handlers your page gave to [`native.app.onBack`](/app-lifecycle/). When a handler takes the swipe, the page slides back into place.
 
-On Android, Back first closes an open modal `<dialog>` or popover. There is one exception, on a page that belongs to no tab: when Back itself opened the page and the user hasn't touched it since, its dialog stays, and Back goes to the page before.
+On Android, Back first closes an open modal `<dialog>` or popover. It also closes the dialogs and menus of packages such as Radix, with the Escape key. There is one exception, on a page that belongs to no tab: when Back itself opened the page and the user hasn't touched it since, its dialog stays, and Back goes to the page before.
 
 The swipe does nothing where the header would show no Back button, which is on a tab's own page and on the first page the app opened. It is also off in a [sheet](#opening-pages-in-a-sheet), which closes with a swipe down instead.
 
