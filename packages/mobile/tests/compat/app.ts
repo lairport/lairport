@@ -172,6 +172,8 @@ function visit({ connectRouter }: Page): void {
             options.onFinish?.();
         },
         reload: nothing,
+        remember: nothing,
+        restore: nothing,
     };
     const fire = (event: string, detail: object) => listeners[event]?.forEach((listener) => listener({ detail, preventDefault: nothing }));
 
@@ -214,6 +216,7 @@ export const samples: Record<string, Call[]> = {
     ],
     forgetPages: [({ native }) => native.forgetPages()],
     'navigation.reset': [({ native }) => native.navigation.reset()],
+    'navigation.refreshOnBack': [({ native }) => native.navigation.refreshOnBack(false)],
     'app.info': [({ native }) => native.app.info()],
     'app.atLeast': [({ native }) => native.app.atLeast('1.0.0')],
     'app.onPause': [({ native }) => native.app.onPause(nothing)],

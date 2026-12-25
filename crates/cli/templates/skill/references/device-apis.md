@@ -23,6 +23,7 @@ Every API is on `native` from `@lairport/core`. In React or Vue, `useNative()` r
 | `native.app.onPause(callback)`, `onResume(callback)` | The app leaving the screen and coming back | none (Alpha) |
 | `native.app.onBack(handler)` | Back pressed, on Android or the header's Back; return `true` to keep the page, such as to close its own menu | none (Alpha) |
 | `native.navigation.reset()`, `native.forgetPages()` | Forget where each tab was; delete the pages native screens keep for offline. An app that shares `auth.user` with its `id` needs neither. Otherwise call the first after a login or logout, and the second on logout | none |
+| `native.navigation.refreshOnBack(false)` | Keep each page as the user left it on Back. Without this call, Back asks the server for a page again when a form was sent since it came, so don't write that yourself | none |
 | `native.screen.lock('portrait' \| 'landscape')`, `unlock()` | Lock the way the screen turns, within `app.orientation` | none (Alpha) |
 | `native.screen.keepAwake()`, `allowSleep()` | Keep the screen on, such as while a ticket shows. Call the first when the page mounts and the second when it unmounts: an Inertia visit doesn't end it | none (Alpha) |
 | `native.opener.open(url)` | Opens a web page, `mailto:`, or `tel:` link outside the app | none |

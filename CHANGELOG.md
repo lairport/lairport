@@ -215,6 +215,7 @@ This release ties offline requests to the user who made them, limits what a scri
 ### Changed
 
 - Offline requests go out by themselves when the app starts, comes back, or gets its connection back. `native.offline.post()` queues a request the server can't take now, such as a 401, a 429, or any 5xx, where it answered `sent` and lost the data. It refuses files.
+- After a form, Back asks your server for the page again, so a list no longer shows what the user just deleted. It works in every app that uses `@lairport/core/react` or `@lairport/core/vue`, also in a browser and in installed apps. Turn it off with `native.navigation.refreshOnBack(false)`. See [Going Back After a Form](https://docs.lairport.app/navigation/#going-back-after-a-form).
 - A haptic, a screen lock, or `native.setTheme()` does nothing in an app without it, and a toast or action sheet shows in the page. Before, they rejected and could break a form in an older app.
 - On iOS, `native.scanner.scan()` covers the page with the camera and has its own Cancel button.
 - `native.files.download()` on the desktop saves `report (1).pdf` when the name is taken, in place of replacing the file.

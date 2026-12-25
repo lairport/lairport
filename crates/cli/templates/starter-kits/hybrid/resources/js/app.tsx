@@ -98,27 +98,6 @@ if (typeof window !== 'undefined') {
     });
 }
 
-// Back shows a page the way the user left it. After a form, such as one that deleted a note, that
-// page can be out of date, so ask the server for it again. The native screens draw the new one too.
-let lastForm = Date.now();
-
-router.on('start', (event) => {
-    if (event.detail.visit.method !== 'get') {
-        lastForm = Date.now();
-    }
-});
-router.on('success', () => router.remember(lastForm, 'last_form'));
-router.on('navigate', (event) => {
-    const { page, type } = event.detail;
-
-    if (type !== 'history') {
-        router.remember(lastForm, 'last_form');
-    } else if (router.restore('last_form') !== lastForm) {
-        // A list with more rows than its first page starts again at its top.
-        router.reload({ reset: Object.keys(page.scrollProps ?? {}) });
-    }
-});
-
 // This will set light / dark mode on load...
 initializeTheme();
 

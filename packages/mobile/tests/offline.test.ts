@@ -281,8 +281,14 @@ describe.each([
     /** Connects a router whose events the test fires. */
     function fakeRouter() {
         const listeners: Record<string, (event: never) => void> = {};
-        const on = (name: string, callback: (event: never) => void) => (listeners[name] = callback);
-        connectRouter({ visit: vi.fn(), reload: vi.fn(), on } as unknown as Parameters<typeof connectRouter>[0]);
+        const on = (name: string, callback: (event: never) => void) => {
+            const earlier = listeners[name];
+            listeners[name] = (event) => {
+                earlier?.(event);
+                callback(event);
+            };
+        };
+        connectRouter({ visit: vi.fn(), reload: vi.fn(), remember: vi.fn(), restore: vi.fn(), on } as unknown as Parameters<typeof connectRouter>[0]);
         const fire = (name: string, detail: object) => listeners[name]({ detail } as never);
         const page = (props: object) => ({ page: { url: '/', props } });
 

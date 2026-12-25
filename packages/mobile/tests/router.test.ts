@@ -365,8 +365,14 @@ describe('the entry for React and Vue', () => {
             vi.resetModules();
             const visit = vi.fn();
             const listeners: Record<string, (event: unknown) => void> = {};
-            const on = (name: string, callback: (event: unknown) => void) => (listeners[name] = callback);
-            vi.doMock(inertia, () => ({ router: { visit, on }, usePage: vi.fn() }));
+            const on = (name: string, callback: (event: unknown) => void) => {
+                const earlier = listeners[name];
+                listeners[name] = (event) => {
+                    earlier?.(event);
+                    callback(event);
+                };
+            };
+            vi.doMock(inertia, () => ({ router: { visit, on, remember: vi.fn(), restore: vi.fn() }, usePage: vi.fn() }));
             await import(entry);
             Object.assign(globals.window as object, { location: new URL('http://localhost/receipts') });
             const shell = globals.window as {

@@ -121,6 +121,20 @@ The swipe does nothing where the header would show no Back button, which is on a
 
 A visit with Inertia's `replace` option takes the place of the page before it, so Back skips that page.
 
+### Going Back After a Form
+
+Inertia shows the last page the way the user left it, at the same scroll position. After a form, that page can be out of date, such as a list that still has the note the user just deleted. So when any form was sent since the page came, Back shows the page and asks your server for it again. A list made with `inertia::scroll` then starts again from its first page. When the server can't be reached, the old page stays.
+
+You have nothing to turn on, but your layout must import from `@lairport/core/react` or `@lairport/core/vue`. It works in a browser too, and in the apps you have already released. A form is any Inertia visit that isn't a `GET`. If you send one with `fetch`, call `router.reload()` yourself.
+
+To keep every page as the user left it, turn this off in `app.tsx`, or `app.ts` for Vue:
+
+```ts
+import { native } from '@lairport/core';
+
+native.navigation.refreshOnBack(false);
+```
+
 ### Motion Between Pages
 
 On iOS, a new page slides in over the last one, and slides out again when the user goes back. On Android, the new page fades in as it moves a short way. You have nothing to turn on, but your layout must import from `@lairport/core/react` or `@lairport/core/vue`, which tells the app about each Inertia visit.
