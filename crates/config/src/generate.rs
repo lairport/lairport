@@ -2839,7 +2839,9 @@ import android.webkit.HttpAuthHandler
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.SafeBrowsingResponse
 import android.webkit.SslErrorHandler
+import android.webkit.ValueCallback
 import android.webkit.WebBackForwardList
+import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -3287,6 +3289,9 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
             if (WebViewFeature.isFeatureSupported(WebViewFeature.GET_WEB_VIEW_CLIENT)) {
                 webView.webViewClient = Survivor(WebViewCompat.getWebViewClient(webView))
             }
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.GET_WEB_CHROME_CLIENT)) {
+                WebViewCompat.getWebChromeClient(webView)?.let { webView.webChromeClient = FilePicking(it) }
+            }
             val parent = webView.parent as? ViewGroup ?: return@post
             val index = parent.indexOfChild(webView)
             val params = webView.layoutParams
@@ -3589,6 +3594,57 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
     // The offline page's address, standing in for `url`. Its `reason` picks the text it shows.
     private fun offlineAddress(url: String, reason: String) = "http://lairport.localhost/?to=${Uri.encode(url)}&reason=$reason"
 
+    // Answers the file field whose picker is open, while there is one, that nothing was chosen.
+    private var closePicker: (() -> Unit)? = null
+
+    // Tauri's own client, for file fields. Android's WebView opens no other picker until the last one
+    // has its answer, and loses an answer that comes after the page that asked is gone. So a page that
+    // loads behind the picker answers it first, and what the user then picks is dropped.
+    private inner class FilePicking(private val tauri: WebChromeClient) : WebChromeClient() {
+        override fun onShowFileChooser(view: WebView, answer: ValueCallback<Array<Uri>>, field: FileChooserParams): Boolean {
+            var open = true
+            val once = ValueCallback<Array<Uri>> { files ->
+                if (open) {
+                    open = false
+                    closePicker = null
+                    answer.onReceiveValue(files)
+                }
+            }
+            closePicker = { once.onReceiveValue(null) }
+            return tauri.onShowFileChooser(view, once, field)
+        }
+
+        override fun onProgressChanged(view: WebView, progress: Int) = tauri.onProgressChanged(view, progress)
+        override fun onReceivedTitle(view: WebView, title: String) = tauri.onReceivedTitle(view, title)
+        override fun onReceivedIcon(view: WebView, icon: Bitmap) = tauri.onReceivedIcon(view, icon)
+        override fun onReceivedTouchIconUrl(view: WebView, url: String, precomposed: Boolean) =
+            tauri.onReceivedTouchIconUrl(view, url, precomposed)
+        override fun onShowCustomView(view: View, callback: CustomViewCallback) = tauri.onShowCustomView(view, callback)
+        override fun onHideCustomView() = tauri.onHideCustomView()
+        override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, result: android.os.Message) =
+            tauri.onCreateWindow(view, isDialog, isUserGesture, result)
+        override fun onRequestFocus(view: WebView) = tauri.onRequestFocus(view)
+        override fun onCloseWindow(window: WebView) = tauri.onCloseWindow(window)
+        override fun onJsAlert(view: WebView, url: String, message: String, result: android.webkit.JsResult) =
+            tauri.onJsAlert(view, url, message, result)
+        override fun onJsConfirm(view: WebView, url: String, message: String, result: android.webkit.JsResult) =
+            tauri.onJsConfirm(view, url, message, result)
+        override fun onJsPrompt(view: WebView, url: String, message: String, value: String, result: android.webkit.JsPromptResult) =
+            tauri.onJsPrompt(view, url, message, value, result)
+        override fun onJsBeforeUnload(view: WebView, url: String, message: String, result: android.webkit.JsResult) =
+            tauri.onJsBeforeUnload(view, url, message, result)
+        override fun onGeolocationPermissionsShowPrompt(origin: String, callback: android.webkit.GeolocationPermissions.Callback) =
+            tauri.onGeolocationPermissionsShowPrompt(origin, callback)
+        override fun onGeolocationPermissionsHidePrompt() = tauri.onGeolocationPermissionsHidePrompt()
+        override fun onPermissionRequest(request: android.webkit.PermissionRequest) = tauri.onPermissionRequest(request)
+        override fun onPermissionRequestCanceled(request: android.webkit.PermissionRequest) =
+            tauri.onPermissionRequestCanceled(request)
+        override fun onConsoleMessage(message: android.webkit.ConsoleMessage) = tauri.onConsoleMessage(message)
+        override fun getDefaultVideoPoster() = tauri.defaultVideoPoster
+        override fun getVideoLoadingProgressView() = tauri.videoLoadingProgressView
+        override fun getVisitedHistory(callback: ValueCallback<Array<String>>) = tauri.getVisitedHistory(callback)
+    }
+
     // Tauri's own client, with the renderer's end handled, the saved page restored, and the offline
     // page in place of a page without a secure connection or from a server that is down. Every other
     // call goes to Tauri's, which serves the app's own pages and reports each visit.
@@ -3610,6 +3666,8 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
             trail = if (request.isRedirect) trail + url else setOf(url)
             busy = null
             if (url in gone) gone = emptySet()
+            // This runs before the server is asked, so the page that opened the picker is still there.
+            webView?.post { closePicker?.invoke() }
         }
         // From here on, a request to the page's address is one of its own, such as a poll. Another
         // page can be loading by now, which stays.

@@ -264,6 +264,7 @@ This release ties offline requests to the user who made them, limits what a scri
 - The macOS app downloads a link to a file, prints, and shows the offline page when it starts without a connection.
 - Google Play no longer hides an app that asks for the camera, microphone, or location from devices without that hardware, and `permissions.photos` no longer adds permissions that Google Play restricts.
 - On Android, a link to a file, such as a CSV export, saves it in Downloads and sends the page the `lairport:download` event, as in the desktop app. Before, the tap did nothing.
+- On Android, a file field opens its picker again after a page loaded behind an open picker, such as from a notification or a reload by Vite. Before, no file field worked until the app restarted.
 - A page that can't load although the server answers, such as one that redirects to itself, no longer says "You're offline". The offline page has its own text for it, and the phone's log names the reason.
 - The offline page returns once the server is back, also when a server without `lairport-laravel` sends a `Cross-Origin-Resource-Policy` header. Before, only a restart of the app helped.
 

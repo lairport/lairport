@@ -905,6 +905,29 @@ fn plugins_rs_opens_the_desktop_window() {
     assert!(plugins.contains("new CustomEvent('lairport:download', {{ detail: {detail} }})"), "{plugins}");
 }
 
+/// The WebView loses the picker's answer once the page that asked is gone, and then opens no other.
+#[test]
+fn a_page_that_loads_behind_a_file_picker_answers_it_first() {
+    let plugin = Config::parse(MINIMAL, "lairport.toml").unwrap().android_plugin();
+    assert!(plugin.contains("webView.webChromeClient = FilePicking(it)"), "{plugin}");
+    let client = between(&plugin, "    private inner class FilePicking(", "\n    }\n");
+    let field = between(client, "override fun onShowFileChooser(", "\n        }\n");
+    assert!(field.contains("if (open) {") && field.contains("tauri.onShowFileChooser(view, once, field)"), "{field}");
+    let loads = between(&plugin, "private fun loads(request: WebResourceRequest) {", "\n        }\n");
+    let page_only = loads.find("if (!request.isForMainFrame) return").unwrap();
+    assert!(page_only < loads.find("webView?.post { closePicker?.invoke() }").unwrap(), "{loads}");
+    // Everything else Tauri's client answers has to reach it.
+    for name in [
+        "onPermissionRequest",
+        "onGeolocationPermissionsShowPrompt",
+        "onJsConfirm",
+        "onConsoleMessage",
+        "onReceivedTitle",
+    ] {
+        assert!(client.contains(&format!("tauri.{name}(")), "{name}");
+    }
+}
+
 /// Android's WebView drops a link to a file unless the app takes it.
 #[test]
 fn the_android_app_downloads_a_link_to_a_file() {
