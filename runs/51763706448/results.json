@@ -4,34 +4,56 @@
   "totals": {
     "pass": 46,
     "fail": 0,
-    "new": 18,
-    "error": 4,
-    "missing": 3
+    "new": 35,
+    "error": 2,
+    "missing": 2
   },
   "problems": {
     "missing": [
       "Hybrid starter kit · iOS simulator did not run.",
-      "Hybrid starter kit · macOS desktop did not run.",
-      "Native starter kit · iOS simulator did not run."
+      "Hybrid starter kit · macOS desktop did not run."
     ],
     "checks": [
-      "Hybrid starter kit · iOS simulator, iPad · The app stays signed in when it closes right after the login: Failed.",
-      "Hybrid starter kit · iOS simulator, iPad · The app stays signed in when an update is installed over it: Failed.",
-      "Hybrid starter kit · iOS simulator, iPad · A page whose script is gone is loaded in full, and shows the error screen: Failed.",
-      "Hybrid starter kit · iOS simulator, iPad · The Settings tab opens its own page from the error screen: Failed.",
-      "Hybrid starter kit · iOS simulator, iPad · A page that fails on the server shows the Error page: Failed.",
-      "Hybrid starter kit · iOS simulator, iPad · Home on the Error page opens the dashboard: Failed.",
-      "Hybrid starter kit · iOS simulator, iPad · The page fails again: Failed.",
-      "Hybrid starter kit · iOS simulator, iPad · Try again on the Error page opens the page once the server works: Failed.",
-      "Hybrid starter kit · iOS simulator, iPad · A form that gets a 500 keeps the page and its text: Failed.",
-      "Hybrid starter kit · iOS simulator, iPad · The form that got a 500 was sent once: Failed.",
-      "Hybrid starter kit · iOS simulator, iPad · A form that gets a 502 keeps the page and its text: Failed.",
-      "Hybrid starter kit · iOS simulator, iPad · The form that got a 502 was sent once: Failed.",
-      "Hybrid starter kit · iOS simulator, iPad · A page that gets a proxy's 502 opens the offline page: Failed.",
-      "Hybrid starter kit · iOS simulator, iPad · That page opens once the server answers: Failed.",
-      "Hybrid starter kit · iOS simulator, iPad · A deep link opens its page with its query, once: Failed.",
-      "Hybrid starter kit · iOS simulator, iPad · A deep link that starts the app opens its page with its query, once: Failed.",
-      "Hybrid starter kit · iOS simulator, iPad · Deleting the account removes the user on the server: Failed.",
+      "Native starter kit · iOS simulator · The native screen sends another verification link: Failed.",
+      "Native starter kit · iOS simulator · Log out on the native settings screen opens the login screen: Failed.",
+      "Native starter kit · iOS simulator · Log out on the native settings screen signs the app out: Failed.",
+      "Native starter kit · iOS simulator · After a log out, the phone keeps no page: Failed.",
+      "Native starter kit · iOS simulator · The native screen sends a reset link: Failed.",
+      "Native starter kit · iOS simulator · Reset password, a native screen: Failed.",
+      "Native starter kit · iOS simulator · The reset screen saves a new password and opens the login screen: Failed.",
+      "Native starter kit · iOS simulator · A wrong password on the native login screen shows the error: Failed.",
+      "Native starter kit · iOS simulator · The right password on the native login screen opens the dashboard: Failed.",
+      "Native starter kit · iOS simulator · The native form saves a note: Failed.",
+      "Native starter kit · iOS simulator · The note is on the server: Failed.",
+      "Native starter kit · iOS simulator · Back from a new note opens the list, not the form: Failed.",
+      "Native starter kit · iOS simulator · The search shows only the note it finds, with no step for Back: Failed.",
+      "Native starter kit · iOS simulator · The search shows only the note it finds, with no step for Back: Failed.",
+      "Native starter kit · iOS simulator · The search shows only the note it finds, with no step for Back: Failed.",
+      "Native starter kit · iOS simulator · A tap on the note opens it: Failed.",
+      "Native starter kit · iOS simulator · Edit opens the native form: Failed.",
+      "Native starter kit · iOS simulator · The native form changes a note: Failed.",
+      "Native starter kit · iOS simulator · The change is on the server: Failed.",
+      "Native starter kit · iOS simulator · Deleting a note asks first: Failed.",
+      "Native starter kit · iOS simulator · Cancel closes the question: Failed.",
+      "Native starter kit · iOS simulator · Cancel keeps the note: Failed.",
+      "Native starter kit · iOS simulator · Use Delete on the native screen: Failed.",
+      "Native starter kit · iOS simulator · The question deletes the note and opens the list: Failed.",
+      "Native starter kit · iOS simulator · The question deletes the note and opens the list: Failed.",
+      "Native starter kit · iOS simulator · Closing the sheet returns to row 30: Failed.",
+      "Native starter kit · iOS simulator · The delete dialog closes on its side: Failed.",
+      "Native starter kit · iOS simulator · The native password screen changes the password: Failed.",
+      "Native starter kit · iOS simulator · The app logs out to try the login form: Failed.",
+      "Native starter kit · iOS simulator · A page without a server opens the offline page: Failed.",
+      "Native starter kit · iOS simulator · That page opens once the server answers: Failed.",
+      "Native starter kit · iOS simulator · A server error shows its message and keeps the typed email: Failed.",
+      "Native starter kit · iOS simulator · Too many logins shows its message and keeps the typed email: Failed.",
+      "Native starter kit · iOS simulator · A closed connection shows its message and keeps the typed email: Failed.",
+      "Native starter kit · iOS simulator · An expired page shows its message and keeps the typed email: Failed.",
+      "Native starter kit · iOS simulator · The same form logs in once the server takes it: Failed.",
+      "Native starter kit · iOS simulator · A wrong password shows in the delete dialog: Failed.",
+      "Native starter kit · iOS simulator · The delete dialog deletes the account and opens the login screen: Failed.",
+      "Native starter kit · iOS simulator · Deleting the account removes the user on the server: Failed.",
+      "Native starter kit · iOS simulator · After that, the phone keeps no page of the account: Failed.",
       "Native starter kit · Android emulator · The delete dialog deletes the account and opens the login screen: Failed.",
       "Tabs, sheets, Back and a lost server · iOS simulator · A swipe back asks it too, and stays: Failed.",
       "Tabs, sheets, Back and a lost server · iOS simulator · A tab tapped on the offline page opens once the server answers: Failed.",
@@ -40,19 +62,35 @@
       "Tabs, sheets, Back and a lost server · iOS simulator, iPad · A swipe on a tab's own page does nothing: Failed.",
       "Tabs, sheets, Back and a lost server · iOS simulator, iPad · A swipe in a sheet does nothing: Failed.",
       "Tabs, sheets, Back and a lost server · iOS simulator, iPad · Close leaves the sheet after the swipe: Failed.",
-      "Tabs, sheets, Back and a lost server · iOS simulator, iPad · Right to left, a swipe from the right edge goes back: Failed."
+      "Tabs, sheets, Back and a lost server · iOS simulator, iPad · Right to left, a swipe from the right edge goes back: Failed.",
+      "Tabs, sheets, Back and a lost server · iOS simulator, iPad · A tab tapped on the offline page opens once the server answers: Failed."
     ],
     "screens": [
-      "Hybrid starter kit · iOS simulator, iPad · Dashboard in dark mode: Error.",
-      "Hybrid starter kit · iOS simulator, iPad · Appearance settings in dark mode: Error.",
-      "Hybrid starter kit · iOS simulator, iPad · Settings with a larger text size: Error.",
-      "Hybrid starter kit · iOS simulator, iPad · Dashboard, right to left: Error."
+      "Native starter kit · iOS simulator · Forgot password, a native screen: Error.",
+      "Native starter kit · iOS simulator · Reset password, a native screen: Error."
     ],
     "new": [
       "Hybrid starter kit · iOS simulator, iPad · Log in: New, no reference yet.",
       "Hybrid starter kit · iOS simulator, iPad · Dashboard, with the native header and tab bar: New, no reference yet.",
       "Hybrid starter kit · iOS simulator, iPad · Settings: New, no reference yet.",
+      "Hybrid starter kit · iOS simulator, iPad · Dashboard in dark mode: New, no reference yet.",
+      "Hybrid starter kit · iOS simulator, iPad · Appearance settings in dark mode: New, no reference yet.",
       "Hybrid starter kit · iOS simulator, iPad · Safe areas: New, no reference yet.",
+      "Hybrid starter kit · iOS simulator, iPad · Settings with a larger text size: New, no reference yet.",
+      "Hybrid starter kit · iOS simulator, iPad · Dashboard, right to left: New, no reference yet.",
+      "Native starter kit · iOS simulator · Log in, a native screen: New, no reference yet.",
+      "Native starter kit · iOS simulator · Register, a native screen without the header: New, no reference yet.",
+      "Native starter kit · iOS simulator · Verify email, a native screen: New, no reference yet.",
+      "Native starter kit · iOS simulator · Dashboard, a native screen with the user's name from its props: New, no reference yet.",
+      "Native starter kit · iOS simulator · Notes, a native list: New, no reference yet.",
+      "Native starter kit · iOS simulator · Profile settings, a native screen with the user's email: New, no reference yet.",
+      "Native starter kit · iOS simulator · The last field with the keyboard, on its side: New, no reference yet.",
+      "Native starter kit · iOS simulator · Password settings, a native screen: New, no reference yet.",
+      "Native starter kit · iOS simulator · Appearance settings, a native screen: New, no reference yet.",
+      "Native starter kit · iOS simulator · Dark on the native appearance screen: New, no reference yet.",
+      "Native starter kit · iOS simulator · Dashboard in dark mode: New, no reference yet.",
+      "Native starter kit · iOS simulator · Settings with a larger text size: New, no reference yet.",
+      "Native starter kit · iOS simulator · Notes, right to left: New, no reference yet.",
       "Native starter kit · Android emulator · Log in, a native screen: New, no reference yet.",
       "Native starter kit · Android emulator · Register, a native screen without the header: New, no reference yet.",
       "Native starter kit · Android emulator · Verify email, a native screen: New, no reference yet.",
@@ -121,10 +159,9 @@
         {
           "name": "dashboard-dark",
           "label": "Dashboard in dark mode",
-          "path": "/login",
+          "path": "/dashboard",
           "expected": null,
-          "status": "error",
-          "message": "Expected ^/dashboard$, but the app showed /login.",
+          "status": "new",
           "images": {
             "actual": "hybrid/ios-ipad/dashboard-dark.png"
           }
@@ -132,10 +169,9 @@
         {
           "name": "appearance-dark",
           "label": "Appearance settings in dark mode",
-          "path": "/login",
+          "path": "/settings/appearance",
           "expected": null,
-          "status": "error",
-          "message": "Expected ^/settings/appearance$, but the app showed /login.",
+          "status": "new",
           "images": {
             "actual": "hybrid/ios-ipad/appearance-dark.png"
           }
@@ -153,10 +189,9 @@
         {
           "name": "settings-large-text",
           "label": "Settings with a larger text size",
-          "path": "/login",
+          "path": "/settings/profile",
           "expected": null,
-          "status": "error",
-          "message": "Expected ^/settings/profile$, but the app showed /login.",
+          "status": "new",
           "images": {
             "actual": "hybrid/ios-ipad/settings-large-text.png"
           }
@@ -164,10 +199,9 @@
         {
           "name": "dashboard-rtl",
           "label": "Dashboard, right to left",
-          "path": "/login",
+          "path": "/dashboard",
           "expected": null,
-          "status": "error",
-          "message": "Expected ^/dashboard$, but the app showed /login.",
+          "status": "new",
           "images": {
             "actual": "hybrid/ios-ipad/dashboard-rtl.png"
           }
@@ -200,87 +234,87 @@
         },
         {
           "label": "The app stays signed in when it closes right after the login",
-          "status": "fail",
+          "status": "pass",
           "expected": "/dashboard",
-          "got": "/login"
+          "got": "/dashboard"
         },
         {
           "label": "The app stays signed in when an update is installed over it",
-          "status": "fail",
+          "status": "pass",
           "expected": "/dashboard",
-          "got": "/login"
+          "got": "/dashboard"
         },
         {
           "label": "A page whose script is gone is loaded in full, and shows the error screen",
-          "status": "fail",
+          "status": "pass",
           "expected": "/settings/appearance, the text Something went wrong, full loads: 1",
-          "got": "No button named Appearance on /login., /login, without the text Something went wrong, full loads: 0"
+          "got": "/settings/appearance, the text Something went wrong, full loads: 1"
         },
         {
           "label": "The Settings tab opens its own page from the error screen",
-          "status": "fail",
-          "expected": "the control to answer",
-          "got": "No Settings to tap on the native screen: Error: No accessibility element matched --label 'Settings'. Make sure the app is on the expected screen, then run `axe describe-ui --udid <SIMULATOR_UDID>` and prefer --id when available."
+          "status": "pass",
+          "expected": "/settings/profile, the text Update your name and email address, full loads: 1",
+          "got": "/settings/profile, the text Update your name and email address, full loads: 1"
         },
         {
           "label": "A page that fails on the server shows the Error page",
-          "status": "fail",
+          "status": "pass",
           "expected": "/settings/profile, the text Error 500, no frame, full loads: 0",
-          "got": "No button named Profile on /login., /login, without the text Error 500, no frame, full loads: 0"
+          "got": "/settings/profile, the text Error 500, no frame, full loads: 0"
         },
         {
           "label": "Home on the Error page opens the dashboard",
-          "status": "fail",
+          "status": "pass",
           "expected": "/dashboard",
-          "got": "No button named Home on /login., /login"
+          "got": "/dashboard"
         },
         {
           "label": "The page fails again",
-          "status": "fail",
+          "status": "pass",
           "expected": "/settings/profile, the text Error 500",
-          "got": "No button named Profile on /login., /login, without the text Error 500"
+          "got": "/settings/profile, the text Error 500"
         },
         {
           "label": "Try again on the Error page opens the page once the server works",
-          "status": "fail",
+          "status": "pass",
           "expected": "/settings/profile, the text Update your name and email address, full loads: 1",
-          "got": "No button named Try again on /login., /login, without the text Update your name and email address, full loads: 0"
+          "got": "/settings/profile, the text Update your name and email address, full loads: 1"
         },
         {
           "label": "A form that gets a 500 keeps the page and its text",
-          "status": "fail",
+          "status": "pass",
           "expected": "/settings/profile, name holding Ada Byron, no frame",
-          "got": "No field named name on /login., /login, name holding nothing, no frame"
+          "got": "/settings/profile, name holding Ada Byron, no frame"
         },
         {
           "label": "The form that got a 500 was sent once",
-          "status": "fail",
+          "status": "pass",
           "expected": "1 of PATCH /settings/profile",
-          "got": "0"
+          "got": "1"
         },
         {
           "label": "A form that gets a 502 keeps the page and its text",
-          "status": "fail",
+          "status": "pass",
           "expected": "/settings/profile, name holding Ada Byron, no frame",
-          "got": "No field named name on /login., /login, name holding nothing, no frame"
+          "got": "/settings/profile, name holding Ada Byron, no frame"
         },
         {
           "label": "The form that got a 502 was sent once",
-          "status": "fail",
+          "status": "pass",
           "expected": "1 of PATCH /settings/profile",
-          "got": "0"
+          "got": "1"
         },
         {
           "label": "A page that gets a proxy's 502 opens the offline page",
-          "status": "fail",
+          "status": "pass",
           "expected": "no page of the server's",
-          "got": "No button named Profile on /login., /login"
+          "got": "no page"
         },
         {
           "label": "That page opens once the server answers",
-          "status": "fail",
+          "status": "pass",
           "expected": "/settings/profile, the text Update your name and email address, no frame, full loads: 1",
-          "got": "/login, without the text Update your name and email address, no frame, full loads: 0"
+          "got": "/settings/profile, the text Update your name and email address, no frame, full loads: 1"
         },
         {
           "label": "The app's own pages can call native code",
@@ -302,27 +336,27 @@
         },
         {
           "label": "A deep link opens its page with its query, once",
-          "status": "fail",
+          "status": "pass",
           "expected": "/dashboard?tab=links, loaded once",
-          "got": "/login, loaded 0 times"
+          "got": "/dashboard?tab=links, loaded 1 times"
         },
         {
           "label": "A deep link that starts the app opens its page with its query, once",
-          "status": "fail",
+          "status": "pass",
           "expected": "/settings/profile?from=link, loaded once",
-          "got": "/login, loaded 0 times"
+          "got": "/settings/profile?from=link, loaded 1 times"
         },
         {
           "label": "No session or CSRF cookie in the device log",
           "status": "pass",
-          "expected": "none of 224 cookie values in 3230746 bytes of log",
+          "expected": "none of 196 cookie values in 2696393 bytes of log",
           "got": "none found"
         },
         {
           "label": "Deleting the account removes the user on the server",
-          "status": "fail",
+          "status": "pass",
           "expected": "0",
-          "got": "1"
+          "got": "0"
         }
       ]
     },
@@ -1512,15 +1546,805 @@
     {
       "kit": "native",
       "platform": "ios",
-      "missing": true,
+      "commit": "a9a6437148c3070cb86e606f82f65f72b4615c34",
       "screens": [
         {
-          "name": "run",
-          "label": "The check",
-          "status": "missing"
+          "name": "login",
+          "label": "Log in, a native screen",
+          "path": "/login",
+          "expected": null,
+          "status": "new",
+          "images": {
+            "actual": "native/ios/login.png"
+          }
+        },
+        {
+          "name": "register",
+          "label": "Register, a native screen without the header",
+          "path": "/register",
+          "expected": null,
+          "status": "new",
+          "images": {
+            "actual": "native/ios/register.png"
+          }
+        },
+        {
+          "name": "verify-email",
+          "label": "Verify email, a native screen",
+          "path": "/verify-email",
+          "expected": null,
+          "status": "new",
+          "images": {
+            "actual": "native/ios/verify-email.png"
+          }
+        },
+        {
+          "name": "forgot-password",
+          "label": "Forgot password, a native screen",
+          "path": "/dashboard",
+          "expected": null,
+          "status": "error",
+          "message": "Expected ^/forgot-password$, but the app showed /dashboard.",
+          "images": {
+            "actual": "native/ios/forgot-password.png"
+          }
+        },
+        {
+          "name": "reset-password",
+          "label": "Reset password, a native screen",
+          "path": "/reset-password",
+          "expected": null,
+          "status": "error",
+          "message": "Expected ^/reset-password/, but the app showed /reset-password.",
+          "images": {
+            "actual": "native/ios/reset-password.png"
+          }
+        },
+        {
+          "name": "dashboard",
+          "label": "Dashboard, a native screen with the user's name from its props",
+          "path": "/dashboard",
+          "expected": null,
+          "status": "new",
+          "images": {
+            "actual": "native/ios/dashboard.png"
+          }
+        },
+        {
+          "name": "notes",
+          "label": "Notes, a native list",
+          "path": "/notes",
+          "expected": null,
+          "status": "new",
+          "images": {
+            "actual": "native/ios/notes.png"
+          }
+        },
+        {
+          "name": "settings",
+          "label": "Profile settings, a native screen with the user's email",
+          "path": "/settings/profile",
+          "expected": null,
+          "status": "new",
+          "images": {
+            "actual": "native/ios/settings.png"
+          }
+        },
+        {
+          "name": "settings-landscape",
+          "label": "The last field with the keyboard, on its side",
+          "path": "/settings/profile",
+          "expected": null,
+          "status": "new",
+          "images": {
+            "actual": "native/ios/settings-landscape.png"
+          }
+        },
+        {
+          "name": "password",
+          "label": "Password settings, a native screen",
+          "path": "/settings/password",
+          "expected": null,
+          "status": "new",
+          "images": {
+            "actual": "native/ios/password.png"
+          }
+        },
+        {
+          "name": "appearance",
+          "label": "Appearance settings, a native screen",
+          "path": "/settings/appearance",
+          "expected": null,
+          "status": "new",
+          "images": {
+            "actual": "native/ios/appearance.png"
+          }
+        },
+        {
+          "name": "appearance-dark",
+          "label": "Dark on the native appearance screen",
+          "path": "/settings/appearance",
+          "expected": null,
+          "status": "new",
+          "images": {
+            "actual": "native/ios/appearance-dark.png"
+          }
+        },
+        {
+          "name": "dashboard-dark",
+          "label": "Dashboard in dark mode",
+          "path": "/dashboard",
+          "expected": null,
+          "status": "new",
+          "images": {
+            "actual": "native/ios/dashboard-dark.png"
+          }
+        },
+        {
+          "name": "settings-large-text",
+          "label": "Settings with a larger text size",
+          "path": "/settings/profile",
+          "expected": null,
+          "status": "new",
+          "images": {
+            "actual": "native/ios/settings-large-text.png"
+          }
+        },
+        {
+          "name": "notes-rtl",
+          "label": "Notes, right to left",
+          "path": "/notes",
+          "expected": null,
+          "status": "new",
+          "images": {
+            "actual": "native/ios/notes-rtl.png"
+          }
         }
       ],
-      "checks": []
+      "checks": [
+        {
+          "label": "A cold start asks for the first page once",
+          "status": "pass",
+          "expected": "1 of GET /dashboard",
+          "got": "1"
+        },
+        {
+          "label": "Registering on the native screen asks for a verified email",
+          "status": "pass",
+          "expected": "/verify-email, drawn by the native screen",
+          "got": "/verify-email, drawn by the native screen"
+        },
+        {
+          "label": "Registering creates the user on the server",
+          "status": "pass",
+          "expected": "1",
+          "got": "1"
+        },
+        {
+          "label": "The native screen sends another verification link",
+          "status": "fail",
+          "expected": "the control to answer",
+          "got": "No submit to tap on the native screen: Error: No accessibility element matched --label 'submit'. Make sure the app is on the expected screen, then run `axe describe-ui --udid <SIMULATOR_UDID>` and prefer --id when available."
+        },
+        {
+          "label": "With a verified email, the native dashboard opens",
+          "status": "pass",
+          "expected": "Welcome back, Ada Lovelace. on the native screen",
+          "got": "App | Dashboard | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Create an account | Name | Name | Ada Lovelace | Email address | Email address | ada@example.com | Password | Password | ••••••••••••••••••• | Confirm password | Confirm password | ••••••••••••••••••• | Create account | Already have an account? Log in | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Verify your email address | We've sent a verification link to ada@example.com. | I've verified my email | Resend verification email | Log out | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Welcome back, Ada Lovelace. | Latest notes | You have no notes yet. | All notes | Settings | Log out | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Tab Bar | Home | home | Notes | inbox | Settings | gearshape"
+        },
+        {
+          "label": "With a verified email, the native dashboard opens",
+          "status": "pass",
+          "expected": "/dashboard, drawn by the native screen",
+          "got": "/dashboard, drawn by the native screen"
+        },
+        {
+          "label": "Log out on the native settings screen opens the login screen",
+          "status": "fail",
+          "expected": "the control to answer",
+          "got": "No Log out to tap on the native screen: Error: Multiple (3) accessibility elements matched --label 'Log out', and none of the matches expose AXUniqueId on this screen. Use coordinates for this step (tap -x/-y) or target a more specific screen/state. Make sure the app is on the expected screen, then run `axe describe-ui --udid <SIMULATOR_UDID>` and prefer --id when available."
+        },
+        {
+          "label": "Log out on the native settings screen signs the app out",
+          "status": "fail",
+          "expected": "/login",
+          "got": "/dashboard"
+        },
+        {
+          "label": "After a log out, the phone keeps no page",
+          "status": "fail",
+          "expected": "none",
+          "got": "Dashboard"
+        },
+        {
+          "label": "The native screen sends a reset link",
+          "status": "fail",
+          "expected": "the control to answer",
+          "got": "No email to tap on the native screen: Error: No accessibility element matched --label 'email'. Make sure the app is on the expected screen, then run `axe describe-ui --udid <SIMULATOR_UDID>` and prefer --id when available."
+        },
+        {
+          "label": "Reset password, a native screen",
+          "status": "fail",
+          "expected": "ada@example.com on the native screen",
+          "got": "App | Vertical scroll bar, 1 page | 0% | Horizontal scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Horizontal scroll bar, 1 page | 0%"
+        },
+        {
+          "label": "The reset screen saves a new password and opens the login screen",
+          "status": "fail",
+          "expected": "the control to answer",
+          "got": "No password on the native screen after scrolling down."
+        },
+        {
+          "label": "A wrong password on the native login screen shows the error",
+          "status": "fail",
+          "expected": "the control to answer",
+          "got": "No email to tap on the native screen: Error: No accessibility element matched --label 'email'. Make sure the app is on the expected screen, then run `axe describe-ui --udid <SIMULATOR_UDID>` and prefer --id when available."
+        },
+        {
+          "label": "The right password on the native login screen opens the dashboard",
+          "status": "fail",
+          "expected": "the control to answer",
+          "got": "No email to tap on the native screen: Error: No accessibility element matched --label 'email'. Make sure the app is on the expected screen, then run `axe describe-ui --udid <SIMULATOR_UDID>` and prefer --id when available."
+        },
+        {
+          "label": "Of the native pages, the phone keeps only the dashboard",
+          "status": "pass",
+          "expected": "Dashboard",
+          "got": "Dashboard"
+        },
+        {
+          "label": "A deep link with odd characters opens its page",
+          "status": "pass",
+          "expected": "/dashboard?filter=a|b{c}^d, loaded once",
+          "got": "/dashboard?filter=a%7Cb%7Bc%7D%5Ed, loaded 1 times"
+        },
+        {
+          "label": "That link's page is the native dashboard",
+          "status": "pass",
+          "expected": "Welcome back, Ada Lovelace. on the native screen",
+          "got": "App | Dashboard | Create an account | Name | Name | Ada Lovelace | Email address | Email address | ada@example.com | Password | Password | ••••••••••••••••••• | Confirm password | Confirm password | ••••••••••••••••••• | Create account | Already have an account? Log in | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Verify your email address | We've sent a verification link to ada@example.com. | I've verified my email | Resend verification email | Log out | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Welcome back, Ada Lovelace. | Latest notes | You have no notes yet. | All notes | Settings | Log out | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Welcome back, Ada Lovelace. | Latest notes | You have no notes yet. | All notes | Settings | Log out | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Tab Bar | Home | home | Notes | inbox | Settings | gearshape"
+        },
+        {
+          "label": "That link's page is the native dashboard",
+          "status": "pass",
+          "expected": "/dashboard?filter=a|b{c}^d, drawn by the native screen",
+          "got": "/dashboard?filter=a%7Cb%7Bc%7D%5Ed, drawn by the native screen"
+        },
+        {
+          "label": "The native list says that it is empty",
+          "status": "pass",
+          "expected": "You have no notes yet. on the native screen",
+          "got": "App | Notes | Verify your email address | We've sent a verification link to ada@example.com. | I've verified my email | Resend verification email | Log out | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Welcome back, Ada Lovelace. | Latest notes | You have no notes yet. | All notes | Settings | Log out | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Welcome back, Ada Lovelace. | Latest notes | You have no notes yet. | All notes | Settings | Log out | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Notes | Search | Search notes | New note | You have no notes yet., Write your first one, and it shows here. | You have no notes yet. | Write your first one, and it shows here. | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Tab Bar | Home | home | Notes | inbox | Settings | gearshape"
+        },
+        {
+          "label": "New note opens the native form",
+          "status": "pass",
+          "expected": "/notes/create, drawn by the native screen",
+          "got": "/notes/create, drawn by the native screen"
+        },
+        {
+          "label": "The native form saves a note",
+          "status": "fail",
+          "expected": "the control to answer",
+          "got": "The body field held \"Two bottles\" after typing."
+        },
+        {
+          "label": "The note is on the server",
+          "status": "fail",
+          "expected": "1",
+          "got": "0"
+        },
+        {
+          "label": "Back from a new note opens the list, not the form",
+          "status": "fail",
+          "expected": "Buy milk on the native screen",
+          "got": "App | Notes | Welcome back, Ada Lovelace. | Latest notes | You have no notes yet. | All notes | Settings | Log out | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Welcome back, Ada Lovelace. | Latest notes | You have no notes yet. | All notes | Settings | Log out | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Notes | Search | Search notes | New note | You have no notes yet., Write your first one, and it shows here. | You have no notes yet. | Write your first one, and it shows here. | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Tab Bar | Home | home | Notes | inbox | Settings | gearshape"
+        },
+        {
+          "label": "Back from a new note opens the list, not the form",
+          "status": "pass",
+          "expected": "/notes, drawn by the native screen",
+          "got": "/notes, drawn by the native screen"
+        },
+        {
+          "label": "A form on a slow server is saved",
+          "status": "pass",
+          "expected": "Note saved. on the native screen",
+          "got": "App | Back | Buy bread | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Welcome back, Ada Lovelace. | Latest notes | You have no notes yet. | All notes | Settings | Log out | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Notes | Search | Search notes | New note | You have no notes yet., Write your first one, and it shows here. | You have no notes yet. | Write your first one, and it shows here. | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | New note | Title | Title | Buy bread | Note | Note | One loaf. | Vertical scroll bar, 1 page | 0% | Save | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Buy bread | Note saved. | One loaf. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Tab Bar | Home | home | Notes | inbox | Settings | gearshape"
+        },
+        {
+          "label": "Two taps on its button sent it once",
+          "status": "pass",
+          "expected": "1 of POST /notes",
+          "got": "1"
+        },
+        {
+          "label": "A form without an answer says so and keeps its text",
+          "status": "pass",
+          "expected": "the message Couldn't reach the server. Your changes are still here, so try again.",
+          "got": "App | Back | New note | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Welcome back, Ada Lovelace. | Latest notes | You have no notes yet. | All notes | Settings | Log out | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Notes | Search | Search notes | New note | You have no notes yet., Write your first one, and it shows here. | You have no notes yet. | Write your first one, and it shows here. | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Buy bread | Note saved. | One loaf. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | New note | Title | Title | Buy eggs | Note | Note | A dozen. | Vertical scroll bar, 1 page | 0% | Save | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Couldn't reach the server. Your changes are still here, so try again. | Couldn't reach the server. Your changes are still here, so try again. | Typing Predictions | I | But | The | Padding-Left | Padding-Right | Padding-Left | Padding-Right | Padding-Left | Padding-Right | q | w | e | r | t | y | u | i | o | p | a | s | d | f | g | h | j | k | l | shift | z | x | c | v | b | n | m | delete | numbers |   | return"
+        },
+        {
+          "label": "A form without an answer says so and keeps its text",
+          "status": "pass",
+          "expected": "Buy eggs on the native screen",
+          "got": "App | Back | New note | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Welcome back, Ada Lovelace. | Latest notes | You have no notes yet. | All notes | Settings | Log out | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Notes | Search | Search notes | New note | You have no notes yet., Write your first one, and it shows here. | You have no notes yet. | Write your first one, and it shows here. | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Buy bread | Note saved. | One loaf. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | New note | Title | Title | Buy eggs | Note | Note | A dozen. | Vertical scroll bar, 1 page | 0% | Save | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Typing Predictions | I | But | The | Padding-Left | Padding-Right | Padding-Left | Padding-Right | Padding-Left | Padding-Right | q | w | e | r | t | y | u | i | o | p | a | s | d | f | g | h | j | k | l | shift | z | x | c | v | b | n | m | delete | numbers |   | return"
+        },
+        {
+          "label": "A form without an answer says so and keeps its text",
+          "status": "pass",
+          "expected": "/notes/create, drawn by the native screen",
+          "got": "/notes/create, drawn by the native screen"
+        },
+        {
+          "label": "The same form goes through once the server answers",
+          "status": "pass",
+          "expected": "Note saved. on the native screen",
+          "got": "App | Back | Buy eggs | Welcome back, Ada Lovelace. | Latest notes | You have no notes yet. | All notes | Settings | Log out | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Notes | Search | Search notes | New note | You have no notes yet., Write your first one, and it shows here. | You have no notes yet. | Write your first one, and it shows here. | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Buy bread | Note saved. | One loaf. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | New note | Title | Title | Buy eggs | Note | Note | A dozen. | Vertical scroll bar, 1 page | 0% | Save | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Buy eggs | Note saved. | A dozen. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Tab Bar | Home | home | Notes | inbox | Settings | gearshape"
+        },
+        {
+          "label": "It had the same idempotency key again",
+          "status": "pass",
+          "expected": "one key for more than one POST /notes",
+          "got": "2 with 3771951b-9492-43aa-ad4b-968e75c357cc"
+        },
+        {
+          "label": "Its note is on the server once",
+          "status": "pass",
+          "expected": "1",
+          "got": "1"
+        },
+        {
+          "label": "The search shows only the note it finds, with no step for Back",
+          "status": "fail",
+          "expected": "Buy milk on the native screen",
+          "got": "App | Notes | Welcome back, Ada Lovelace. | Latest notes | You have no notes yet. | All notes | Settings | Log out | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Buy bread | Note saved. | One loaf. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | New note | Title | Title | Buy eggs | Note | Note | A dozen. | Vertical scroll bar, 1 page | 0% | Save | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Buy eggs | Note saved. | A dozen. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Notes | Search | Milk | New note | No notes match “Milk”., Try another word. | No notes match “Milk”. | Try another word. | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Tab Bar | Home | home | Notes | inbox | Settings | gearshape | Typing Predictions | “Milk” | Milkshake | Milky | Padding-Left | Padding-Right | Padding-Left | Padding-Right | Padding-Left | Padding-Right | q | w | e | r | t | y | u | i | o | p | a | s | d | f | g | h | j | k | l | shift | z | x | c | v | b | n | m | delete | numbers |   | search"
+        },
+        {
+          "label": "The search shows only the note it finds, with no step for Back",
+          "status": "fail",
+          "expected": "no Buy bread on the native screen",
+          "got": "App | Notes | Welcome back, Ada Lovelace. | Latest notes | You have no notes yet. | All notes | Settings | Log out | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Buy bread | Note saved. | One loaf. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | New note | Title | Title | Buy eggs | Note | Note | A dozen. | Vertical scroll bar, 1 page | 0% | Save | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Buy eggs | Note saved. | A dozen. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Notes | Search | Milk | New note | No notes match “Milk”., Try another word. | No notes match “Milk”. | Try another word. | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Tab Bar | Home | home | Notes | inbox | Settings | gearshape | Typing Predictions | “Milk” | Milkshake | Milky | Padding-Left | Padding-Right | Padding-Left | Padding-Right | Padding-Left | Padding-Right | q | w | e | r | t | y | u | i | o | p | a | s | d | f | g | h | j | k | l | shift | z | x | c | v | b | n | m | delete | numbers |   | search"
+        },
+        {
+          "label": "The search shows only the note it finds, with no step for Back",
+          "status": "fail",
+          "expected": "/notes?search=milk, drawn by the native screen, a history of 17",
+          "got": "/notes?search=Milk, drawn by the native screen, a history of 17"
+        },
+        {
+          "label": "A tap on the note opens it",
+          "status": "fail",
+          "expected": "the control to answer",
+          "got": "No Buy milk to tap on the native screen: Error: No accessibility element matched --label 'Buy milk'. Make sure the app is on the expected screen, then run `axe describe-ui --udid <SIMULATOR_UDID>` and prefer --id when available."
+        },
+        {
+          "label": "Edit opens the native form",
+          "status": "fail",
+          "expected": "the control to answer",
+          "got": "No Edit to tap on the native screen: Error: Multiple (2) accessibility elements matched --label 'Edit', and none of the matches expose AXUniqueId on this screen. Use coordinates for this step (tap -x/-y) or target a more specific screen/state. Make sure the app is on the expected screen, then run `axe describe-ui --udid <SIMULATOR_UDID>` and prefer --id when available."
+        },
+        {
+          "label": "The native form changes a note",
+          "status": "fail",
+          "expected": "the control to answer",
+          "got": "The title field held \"Buy eggs\" after typing."
+        },
+        {
+          "label": "The change is on the server",
+          "status": "fail",
+          "expected": "1",
+          "got": "0"
+        },
+        {
+          "label": "Deleting a note asks first",
+          "status": "fail",
+          "expected": "the control to answer",
+          "got": "No Delete to tap on the native screen: Error: Multiple (2) accessibility elements matched --label 'Delete', and none of the matches expose AXUniqueId on this screen. Use coordinates for this step (tap -x/-y) or target a more specific screen/state. Make sure the app is on the expected screen, then run `axe describe-ui --udid <SIMULATOR_UDID>` and prefer --id when available."
+        },
+        {
+          "label": "Cancel closes the question",
+          "status": "fail",
+          "expected": "the control to answer",
+          "got": "No Cancel to tap on the native screen: Error: No accessibility element matched --label 'Cancel'. Make sure the app is on the expected screen, then run `axe describe-ui --udid <SIMULATOR_UDID>` and prefer --id when available."
+        },
+        {
+          "label": "Cancel keeps the note",
+          "status": "fail",
+          "expected": "1",
+          "got": "0"
+        },
+        {
+          "label": "Use Delete on the native screen",
+          "status": "fail",
+          "expected": "the control to answer",
+          "got": "No Delete to tap on the native screen: Error: Multiple (2) accessibility elements matched --label 'Delete', and none of the matches expose AXUniqueId on this screen. Use coordinates for this step (tap -x/-y) or target a more specific screen/state. Make sure the app is on the expected screen, then run `axe describe-ui --udid <SIMULATOR_UDID>` and prefer --id when available."
+        },
+        {
+          "label": "The question deletes the note and opens the list",
+          "status": "fail",
+          "expected": "Note deleted. on the native screen",
+          "got": "App | Notes | Welcome back, Ada Lovelace. | Latest notes | You have no notes yet. | All notes | Settings | Log out | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Buy bread | Note saved. | One loaf. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | New note | Title | Title | Buy eggs | Note | Note | A dozen. | Vertical scroll bar, 1 page | 0% | Save | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Buy eggs | Note saved. | A dozen. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Notes | Search | Buy oat milk | New note | No notes match “Buy oat milk”., Try another word. | No notes match “Buy oat milk”. | Try another word. | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Tab Bar | Home | home | Notes | inbox | Settings | gearshape | Typing Predictions | “milk” | milkshake | milks | Padding-Left | Padding-Right | Padding-Left | Padding-Right | Padding-Left | Padding-Right | q | w | e | r | t | y | u | i | o | p | a | s | d | f | g | h | j | k | l | shift | z | x | c | v | b | n | m | delete | numbers |   | search"
+        },
+        {
+          "label": "The question deletes the note and opens the list",
+          "status": "fail",
+          "expected": "/notes, drawn by the native screen",
+          "got": "/notes?search=Buy%20oat%20milk, drawn by the native screen"
+        },
+        {
+          "label": "The note is gone from the server",
+          "status": "pass",
+          "expected": "0",
+          "got": "0"
+        },
+        {
+          "label": "Notes, a native list",
+          "status": "pass",
+          "expected": "Row 2 on the native screen",
+          "got": "App | Notes | Buy bread | Note saved. | One loaf. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | New note | Title | Title | Buy eggs | Note | Note | A dozen. | Vertical scroll bar, 1 page | 0% | Save | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Buy eggs | Note saved. | A dozen. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Notes | Search | Buy oat milk | New note | Buy eggs, A dozen. | Buy eggs | A dozen. | No notes match “Buy oat milk”., Try another word. | No notes match “Buy oat milk”. | Try another word. | Buy bread, One loaf. | Buy bread | One loaf. | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Notes | Search | Search notes | New note | Row 1, The text of a note. | Row 1 | The text of a note. | Row 2, The text of a note. | Row 2 | The text of a note. | Row 3, The text of a note. | Row 3 | The text of a note. | Row 4, The text of a note. | Row 4 | The text of a note. | Row 5, The text of a note. | Row 5 | The text of a note. | Row 6, The text of a note. | Row 6 | The text of a note. | Row 7, The text of a note. | Row 7 | The text of a note. | Vertical scroll bar, 4 pages | 0% | Vertical scroll bar, 4 pages | 0% | Tab Bar | Home | home | Notes | inbox | Settings | gearshape"
+        },
+        {
+          "label": "Notes, a native list",
+          "status": "pass",
+          "expected": "no Row 15 on the native screen",
+          "got": "App | Notes | Buy bread | Note saved. | One loaf. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | New note | Title | Title | Buy eggs | Note | Note | A dozen. | Vertical scroll bar, 1 page | 0% | Save | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Buy eggs | Note saved. | A dozen. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Notes | Search | Buy oat milk | New note | Buy eggs, A dozen. | Buy eggs | A dozen. | No notes match “Buy oat milk”., Try another word. | No notes match “Buy oat milk”. | Try another word. | Buy bread, One loaf. | Buy bread | One loaf. | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Notes | Search | Search notes | New note | Row 1, The text of a note. | Row 1 | The text of a note. | Row 2, The text of a note. | Row 2 | The text of a note. | Row 3, The text of a note. | Row 3 | The text of a note. | Row 4, The text of a note. | Row 4 | The text of a note. | Row 5, The text of a note. | Row 5 | The text of a note. | Row 6, The text of a note. | Row 6 | The text of a note. | Row 7, The text of a note. | Row 7 | The text of a note. | Vertical scroll bar, 4 pages | 0% | Vertical scroll bar, 4 pages | 0% | Tab Bar | Home | home | Notes | inbox | Settings | gearshape"
+        },
+        {
+          "label": "Scrolling loads the second page, with no step for Back",
+          "status": "pass",
+          "expected": "Row 30 on the native screen",
+          "got": "App | Notes | Buy bread | Note saved. | One loaf. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | New note | Title | Title | Buy eggs | Note | Note | A dozen. | Vertical scroll bar, 1 page | 0% | Save | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Buy eggs | Note saved. | A dozen. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Notes | Search | Buy oat milk | New note | Buy eggs, A dozen. | Buy eggs | A dozen. | No notes match “Buy oat milk”., Try another word. | No notes match “Buy oat milk”. | Try another word. | Buy bread, One loaf. | Buy bread | One loaf. | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Row 24, The text of a note. | Row 24 | The text of a note. | Row 25, The text of a note. | Row 25 | The text of a note. | Row 26, The text of a note. | Row 26 | The text of a note. | Row 27, The text of a note. | Row 27 | The text of a note. | Row 28, The text of a note. | Row 28 | The text of a note. | Row 29, The text of a note. | Row 29 | The text of a note. | Row 30, The text of a note. | Row 30 | The text of a note. | Row 31, The text of a note. | Row 31 | The text of a note. | Row 32, The text of a note. | Row 32 | The text of a note. | Row 33, The text of a note. | Row 33 | The text of a note. | Vertical scroll bar, 5 pages | 76% | Vertical scroll bar, 5 pages | 76% | Tab Bar | Home | home | Notes | inbox | Settings | gearshape"
+        },
+        {
+          "label": "Scrolling loads the second page, with no step for Back",
+          "status": "pass",
+          "expected": "/notes, drawn by the native screen, a history of 18",
+          "got": "/notes, drawn by the native screen, a history of 18"
+        },
+        {
+          "label": "Row 30 opens its note",
+          "status": "pass",
+          "expected": "Delete on the native screen",
+          "got": "App | Back | Row 30 | New note | Title | Title | Buy eggs | Note | Note | A dozen. | Vertical scroll bar, 1 page | 0% | Save | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Buy eggs | Note saved. | A dozen. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Notes | Search | Buy oat milk | New note | Buy eggs, A dozen. | Buy eggs | A dozen. | No notes match “Buy oat milk”., Try another word. | No notes match “Buy oat milk”. | Try another word. | Buy bread, One loaf. | Buy bread | One loaf. | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Notes | Search | Search notes | New note | Row 21, The text of a note. | Row 21 | The text of a note. | Row 22, The text of a note. | Row 22 | The text of a note. | Row 23, The text of a note. | Row 23 | The text of a note. | Row 24, The text of a note. | Row 24 | The text of a note. | Row 25, The text of a note. | Row 25 | The text of a note. | Row 26, The text of a note. | Row 26 | The text of a note. | Row 27, The text of a note. | Row 27 | The text of a note. | Row 28, The text of a note. | Row 28 | The text of a note. | Row 29, The text of a note. | Row 29 | The text of a note. | Row 30, The text of a note. | Row 30 | The text of a note. | Row 31, The text of a note. | Row 31 | The text of a note. | Row 32, The text of a note. | Row 32 | The text of a note. | Row 33, The text of a note. | Row 33 | The text of a note. | Vertical scroll bar, 5 pages | 78% | Vertical scroll bar, 5 pages | 78% | Row 30 | The text of a note. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Tab Bar | Home | home | Notes | inbox | Settings | gearshape"
+        },
+        {
+          "label": "Row 30 opens its note",
+          "status": "pass",
+          "expected": "/notes/1015, drawn by the native screen",
+          "got": "/notes/1015, drawn by the native screen"
+        },
+        {
+          "label": "Back returns to row 30",
+          "status": "pass",
+          "expected": "Row 30 on the native screen",
+          "got": "App | Notes | New note | Title | Title | Buy eggs | Note | Note | A dozen. | Vertical scroll bar, 1 page | 0% | Save | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Buy eggs | Note saved. | A dozen. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Notes | Search | Buy oat milk | New note | Buy eggs, A dozen. | Buy eggs | A dozen. | No notes match “Buy oat milk”., Try another word. | No notes match “Buy oat milk”. | Try another word. | Buy bread, One loaf. | Buy bread | One loaf. | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Row 24, The text of a note. | Row 24 | The text of a note. | Row 25, The text of a note. | Row 25 | The text of a note. | Row 26, The text of a note. | Row 26 | The text of a note. | Row 27, The text of a note. | Row 27 | The text of a note. | Row 28, The text of a note. | Row 28 | The text of a note. | Row 29, The text of a note. | Row 29 | The text of a note. | Row 30, The text of a note. | Row 30 | The text of a note. | Row 31, The text of a note. | Row 31 | The text of a note. | Row 32, The text of a note. | Row 32 | The text of a note. | Row 33, The text of a note. | Row 33 | The text of a note. | Vertical scroll bar, 6 pages | 67% | Vertical scroll bar, 6 pages | 67% | Tab Bar | Home | home | Notes | inbox | Settings | gearshape"
+        },
+        {
+          "label": "Back returns to row 30",
+          "status": "pass",
+          "expected": "/notes, drawn by the native screen",
+          "got": "/notes, drawn by the native screen"
+        },
+        {
+          "label": "Row 30 opens its note for the swipe",
+          "status": "pass",
+          "expected": "Delete on the native screen",
+          "got": "App | Back | Row 30 | New note | Title | Title | Buy eggs | Note | Note | A dozen. | Vertical scroll bar, 1 page | 0% | Save | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Buy eggs | Note saved. | A dozen. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Notes | Search | Buy oat milk | New note | Buy eggs, A dozen. | Buy eggs | A dozen. | No notes match “Buy oat milk”., Try another word. | No notes match “Buy oat milk”. | Try another word. | Buy bread, One loaf. | Buy bread | One loaf. | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Notes | Search | Search notes | New note | Row 21, The text of a note. | Row 21 | The text of a note. | Row 22, The text of a note. | Row 22 | The text of a note. | Row 23, The text of a note. | Row 23 | The text of a note. | Row 24, The text of a note. | Row 24 | The text of a note. | Row 25, The text of a note. | Row 25 | The text of a note. | Row 26, The text of a note. | Row 26 | The text of a note. | Row 27, The text of a note. | Row 27 | The text of a note. | Row 28, The text of a note. | Row 28 | The text of a note. | Row 29, The text of a note. | Row 29 | The text of a note. | Row 30, The text of a note. | Row 30 | The text of a note. | Row 31, The text of a note. | Row 31 | The text of a note. | Row 32, The text of a note. | Row 32 | The text of a note. | Row 33, The text of a note. | Row 33 | The text of a note. | Vertical scroll bar, 6 pages | 68% | Vertical scroll bar, 6 pages | 68% | Row 30 | The text of a note. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Tab Bar | Home | home | Notes | inbox | Settings | gearshape"
+        },
+        {
+          "label": "Row 30 opens its note for the swipe",
+          "status": "pass",
+          "expected": "/notes/1015, drawn by the native screen",
+          "got": "/notes/1015, drawn by the native screen"
+        },
+        {
+          "label": "A swipe back over a native screen returns to row 30",
+          "status": "pass",
+          "expected": "Row 30 on the native screen",
+          "got": "App | Notes | New note | Title | Title | Buy eggs | Note | Note | A dozen. | Vertical scroll bar, 1 page | 0% | Save | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Buy eggs | Note saved. | A dozen. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Notes | Search | Buy oat milk | New note | Buy eggs, A dozen. | Buy eggs | A dozen. | No notes match “Buy oat milk”., Try another word. | No notes match “Buy oat milk”. | Try another word. | Buy bread, One loaf. | Buy bread | One loaf. | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Row 24, The text of a note. | Row 24 | The text of a note. | Row 25, The text of a note. | Row 25 | The text of a note. | Row 26, The text of a note. | Row 26 | The text of a note. | Row 27, The text of a note. | Row 27 | The text of a note. | Row 28, The text of a note. | Row 28 | The text of a note. | Row 29, The text of a note. | Row 29 | The text of a note. | Row 30, The text of a note. | Row 30 | The text of a note. | Row 31, The text of a note. | Row 31 | The text of a note. | Row 32, The text of a note. | Row 32 | The text of a note. | Row 33, The text of a note. | Row 33 | The text of a note. | Vertical scroll bar, 6 pages | 67% | Vertical scroll bar, 6 pages | 67% | Tab Bar | Home | home | Notes | inbox | Settings | gearshape"
+        },
+        {
+          "label": "A swipe back over a native screen returns to row 30",
+          "status": "pass",
+          "expected": "/notes, drawn by the native screen",
+          "got": "/notes, drawn by the native screen"
+        },
+        {
+          "label": "Row 15 opens its note",
+          "status": "pass",
+          "expected": "Delete on the native screen",
+          "got": "App | Back | Row 15 | Buy eggs | Note saved. | A dozen. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Notes | Search | Buy oat milk | New note | Buy eggs, A dozen. | Buy eggs | A dozen. | No notes match “Buy oat milk”., Try another word. | No notes match “Buy oat milk”. | Try another word. | Buy bread, One loaf. | Buy bread | One loaf. | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 2 pages | 0% | Vertical scroll bar, 2 pages | 0% | Notes | Search | Search notes | New note | Row 7, The text of a note. | Row 7 | The text of a note. | Row 8, The text of a note. | Row 8 | The text of a note. | Row 9, The text of a note. | Row 9 | The text of a note. | Row 10, The text of a note. | Row 10 | The text of a note. | Row 11, The text of a note. | Row 11 | The text of a note. | Row 12, The text of a note. | Row 12 | The text of a note. | Row 13, The text of a note. | Row 13 | The text of a note. | Row 14, The text of a note. | Row 14 | The text of a note. | Row 15, The text of a note. | Row 15 | The text of a note. | Row 16, The text of a note. | Row 16 | The text of a note. | Row 17, The text of a note. | Row 17 | The text of a note. | Row 18, The text of a note. | Row 18 | The text of a note. | Row 19, The text of a note. | Row 19 | The text of a note. | Vertical scroll bar, 5 pages | 41% | Vertical scroll bar, 5 pages | 41% | Row 15 | The text of a note. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Tab Bar | Home | home | Notes | inbox | Settings | gearshape"
+        },
+        {
+          "label": "Row 15 opens its note",
+          "status": "pass",
+          "expected": "/notes/1030, drawn by the native screen",
+          "got": "/notes/1030, drawn by the native screen"
+        },
+        {
+          "label": "Another tab opens over the note",
+          "status": "pass",
+          "expected": "/dashboard, drawn by the native screen",
+          "got": "/dashboard, drawn by the native screen"
+        },
+        {
+          "label": "The tab returns to the note",
+          "status": "pass",
+          "expected": "/notes/1030, drawn by the native screen",
+          "got": "/notes/1030, drawn by the native screen"
+        },
+        {
+          "label": "Back returns to row 15 after a visit to another tab",
+          "status": "pass",
+          "expected": "Row 15 on the native screen",
+          "got": "App | Notes | Buy eggs | Note saved. | A dozen. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Notes | Search | Buy oat milk | New note | Buy eggs, A dozen. | Buy eggs | A dozen. | No notes match “Buy oat milk”., Try another word. | No notes match “Buy oat milk”. | Try another word. | Buy bread, One loaf. | Buy bread | One loaf. | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Row 10, The text of a note. | Row 10 | The text of a note. | Row 11, The text of a note. | Row 11 | The text of a note. | Row 12, The text of a note. | Row 12 | The text of a note. | Row 13, The text of a note. | Row 13 | The text of a note. | Row 14, The text of a note. | Row 14 | The text of a note. | Row 15, The text of a note. | Row 15 | The text of a note. | Row 16, The text of a note. | Row 16 | The text of a note. | Row 17, The text of a note. | Row 17 | The text of a note. | Row 18, The text of a note. | Row 18 | The text of a note. | Row 19, The text of a note. | Row 19 | The text of a note. | Vertical scroll bar, 5 pages | 43% | Vertical scroll bar, 5 pages | 43% | Tab Bar | Home | home | Notes | inbox | Settings | gearshape"
+        },
+        {
+          "label": "Back returns to row 15 after a visit to another tab",
+          "status": "pass",
+          "expected": "/notes, drawn by the native screen",
+          "got": "/notes, drawn by the native screen"
+        },
+        {
+          "label": "The app starts again with the new rules",
+          "status": "pass",
+          "expected": "/dashboard, drawn by the native screen, full loads: 1",
+          "got": "/dashboard, drawn by the native screen, full loads: 1"
+        },
+        {
+          "label": "Row 30 opens its note in a sheet",
+          "status": "pass",
+          "expected": "Close on the native screen",
+          "got": "App | Row 30 | Tab Bar | Home | home | Notes | inbox | Settings | gearshape | Close | Row 30 | Vertical scroll bar, 2 pages | 0% | Horizontal scroll bar, 1 page | 0% | Vertical scroll bar, 2 pages | 0% | Horizontal scroll bar, 1 page | 0%"
+        },
+        {
+          "label": "Row 30 opens its note in a sheet",
+          "status": "pass",
+          "expected": "/notes/1015, drawn by the web page",
+          "got": "/notes/1015, drawn by the web page"
+        },
+        {
+          "label": "Closing the sheet returns to row 30",
+          "status": "fail",
+          "expected": "Row 30 on the native screen",
+          "got": "App | Notes | Tab Bar | Home | home | Notes | inbox | Settings | gearshape"
+        },
+        {
+          "label": "Closing the sheet returns to row 30",
+          "status": "pass",
+          "expected": "/notes, drawn by the native screen, without Close",
+          "got": "/notes, drawn by the native screen, without Close"
+        },
+        {
+          "label": "The app starts again with the kit's own rules",
+          "status": "pass",
+          "expected": "/dashboard, drawn by the native screen, full loads: 1",
+          "got": "/dashboard, drawn by the native screen, full loads: 1"
+        },
+        {
+          "label": "A native form sends a file of 2 MB to a PATCH route",
+          "status": "pass",
+          "expected": "File saved. on the native screen",
+          "got": "App | Back | Upload | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Send 2 MB | Send 11 MB | File saved."
+        },
+        {
+          "label": "A native form sends a file of 2 MB to a PATCH route",
+          "status": "pass",
+          "expected": "/upload, drawn by the native screen",
+          "got": "/upload, drawn by the native screen"
+        },
+        {
+          "label": "The server got every byte of the file",
+          "status": "pass",
+          "expected": "check.bin 2097152 1e075c8d478ad21844e33e830a695ef03a4d2488b69ee275bd8947618bb1be1e",
+          "got": "check.bin 2097152 1e075c8d478ad21844e33e830a695ef03a4d2488b69ee275bd8947618bb1be1e"
+        },
+        {
+          "label": "A native form refuses a file of 11 MB and says why",
+          "status": "pass",
+          "expected": "the message That file is too large to send.",
+          "got": "App | Back | Upload | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Send 2 MB | Send 11 MB | That file is too large to send. | That file is too large to send."
+        },
+        {
+          "label": "A native form refuses a file of 11 MB and says why",
+          "status": "pass",
+          "expected": "/upload, drawn by the native screen",
+          "got": "/upload, drawn by the native screen"
+        },
+        {
+          "label": "The file of 11 MB never left the phone",
+          "status": "pass",
+          "expected": "1 of POST /upload",
+          "got": "1"
+        },
+        {
+          "label": "Profile settings, a native screen with the user's email",
+          "status": "pass",
+          "expected": "ada@example.com on the native screen",
+          "got": "App | Profile settings | Vertical scroll bar, 2 pages | 0% | Vertical scroll bar, 2 pages | 0% | Send 2 MB | Send 11 MB | Profile | Name | Name | Ada Lovelace | Email address | Email address | ada@example.com | Save | Password | Appearance | Log out | Delete account | Delete your account and all of its data. | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Tab Bar | Home | home | Notes | inbox | Settings | gearshape"
+        },
+        {
+          "label": "The native profile screen saves",
+          "status": "pass",
+          "expected": "Profile saved. on the native screen",
+          "got": "App | Profile settings | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Send 2 MB | Send 2 MB | Send 11 MB | Send 11 MB | Profile | Profile saved. | Name | Name | Ada King | Email address | Email address | ada@example.com | Save | Password | Appearance | Log out | Delete account | Delete your account and all of its data. | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Typing Predictions | “King” | Kings | Kingdom | Padding-Left | Padding-Right | Padding-Left | Padding-Right | Padding-Left | Padding-Right | q | w | e | r | t | y | u | i | o | p | a | s | d | f | g | h | j | k | l | shift | z | x | c | v | b | n | m | delete | numbers |   | next"
+        },
+        {
+          "label": "Saving the profile updates the user on the server",
+          "status": "pass",
+          "expected": "Ada King",
+          "got": "Ada King"
+        },
+        {
+          "label": "An error for a field that the screen doesn't draw shows on it",
+          "status": "pass",
+          "expected": "Add your phone number. on the native screen",
+          "got": "App | Profile settings | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Send 2 MB | Send 2 MB | Send 11 MB | Send 11 MB | Profile | Profile saved. | Name | Name | Ada King | Email address | Email address | ada@example.com | Save | Add your phone number. | Continue on the web page | Password | Appearance | Log out | Delete account | Delete your account and all of its data. | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Typing Predictions | “King” | Kings | Kingdom | Padding-Left | Padding-Right | Padding-Left | Padding-Right | Padding-Left | Padding-Right | q | w | e | r | t | y | u | i | o | p | a | s | d | f | g | h | j | k | l | shift | z | x | c | v | b | n | m | delete | numbers |   | next"
+        },
+        {
+          "label": "Its button opens the web page",
+          "status": "pass",
+          "expected": "/settings/profile, the text Update your name and email address, drawn by the web page",
+          "got": "/settings/profile, the text Update your name and email address, drawn by the web page"
+        },
+        {
+          "label": "A dashboard whose props don't fit the screen opens as the web page",
+          "status": "pass",
+          "expected": "/dashboard, the text Latest notes, drawn by the web page",
+          "got": "/dashboard, the text Latest notes, drawn by the web page"
+        },
+        {
+          "label": "A plain page at a native path shows within a second",
+          "status": "pass",
+          "expected": "#2563eb in the middle of the screen a second after the page came",
+          "got": "#2563eb"
+        },
+        {
+          "label": "The login page of another origin gets no native screen",
+          "status": "pass",
+          "expected": "/login, drawn by the web page",
+          "got": "/login, drawn by the web page"
+        },
+        {
+          "label": "The app's own server has its native screens again",
+          "status": "pass",
+          "expected": "Welcome back, Ada King. on the native screen",
+          "got": "App | Dashboard | Send 2 MB | Send 2 MB | Send 11 MB | Send 11 MB | Profile | Profile saved. | Name | Name | Ada King | Email address | Email address | ada@example.com | Save | Add your phone number. | Continue on the web page | Password | Appearance | Log out | Delete account | Delete your account and all of its data. | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Welcome back, Ada King. | Latest notes | Row 1 | Row 2 | Row 3 | Row 4 | Row 5 | All notes | Settings | Log out | Vertical scroll bar, 2 pages | 0% | Vertical scroll bar, 2 pages | 0% | Tab Bar | Home | home | Notes | inbox | Settings | gearshape"
+        },
+        {
+          "label": "The native screen stays as the phone turns",
+          "status": "pass",
+          "expected": "ada@example.com on the native screen",
+          "got": "App | Profile settings | Send 2 MB | Send 11 MB | Welcome back, Ada King. | Latest notes | Row 1 | Row 2 | Row 3 | Row 4 | Row 5 | All notes | Settings | Log out | Vertical scroll bar, 4 pages | 0% | Vertical scroll bar, 4 pages | 0% | Profile | Name | Name | Ada King | Email address | Email address | ada@example.com | Save | Password | Appearance | Log out | Delete account | Delete your account and all of its data. | Vertical scroll bar, 3 pages | 0% | Vertical scroll bar, 3 pages | 0% | Tab Bar | Home | home | Notes | inbox | Settings | gearshape | Padding-Left | Padding-Right | Padding-Left | Padding-Right | Padding-Left | Padding-Right | q | w | e | r | t | y | u | i | o | p | a | s | d | f | g | h | j | k | l | shift | z | x | c | v | b | n | m | delete | numbers |   | @ | . | done"
+        },
+        {
+          "label": "The native screen stays as the phone turns",
+          "status": "pass",
+          "expected": "/settings/profile, drawn by the native screen",
+          "got": "/settings/profile, drawn by the native screen"
+        },
+        {
+          "label": "The delete dialog opens on its side",
+          "status": "pass",
+          "expected": "to delete your account on the native screen",
+          "got": "App | Profile settings | Send 2 MB | Send 2 MB | Send 11 MB | Send 11 MB | Welcome back, Ada King. | Latest notes | Row 1 | Row 2 | Row 3 | Row 4 | Row 5 | All notes | Settings | Log out | Vertical scroll bar, 4 pages | 0% | Vertical scroll bar, 4 pages | 0% | Email address | Email address | ada@example.com | Appearance | Log out | Delete account | Delete your account and all of its data. | Vertical scroll bar, 3 pages | 100% | Vertical scroll bar, 3 pages | 100% | Tab Bar | Home | home | Notes | inbox | Settings | gearshape | Delete your account? | Enter your password to delete your account and all of its data. This can't be undone. | Password | Password | Delete account | Cancel | Vertical scroll bar, 2 pages | 0% | Vertical scroll bar, 2 pages | 0%"
+        },
+        {
+          "label": "The delete dialog closes on its side",
+          "status": "fail",
+          "expected": "the control to answer",
+          "got": "No Cancel on the native screen after scrolling down."
+        },
+        {
+          "label": "The native password screen changes the password",
+          "status": "fail",
+          "expected": "Password updated. on the native screen",
+          "got": "App | Back | Security settings | Send 2 MB | Send 2 MB | Send 11 MB | Send 11 MB | Welcome back, Ada King. | Latest notes | Row 1 | Row 2 | Row 3 | Row 4 | Row 5 | All notes | Settings | Log out | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Update password | Current password | Current password, The password is incorrect. | ••••••••••••••••••• | The password is incorrect. | New password | New password | ••••••••••••••••••• | Confirm password | Confirm password | ••••••••••••••••••• | Save password | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Padding-Left | Padding-Right | Padding-Left | Padding-Right | Padding-Left | Padding-Right | q | w | e | r | t | y | u | i | o | p | a | s | d | f | g | h | j | k | l | shift | z | x | c | v | b | n | m | delete | numbers |   | done"
+        },
+        {
+          "label": "The app logs out to try the login form",
+          "status": "fail",
+          "expected": "the control to answer",
+          "got": "No Log out to tap on the native screen: Error: Multiple (2) accessibility elements matched --label 'Log out', and none of the matches expose AXUniqueId on this screen. Use coordinates for this step (tap -x/-y) or target a more specific screen/state. Make sure the app is on the expected screen, then run `axe describe-ui --udid <SIMULATOR_UDID>` and prefer --id when available."
+        },
+        {
+          "label": "A page without a server opens the offline page",
+          "status": "fail",
+          "expected": "the control to answer",
+          "got": "No Forgot your password? to tap on the native screen: Error: No accessibility element matched --label 'Forgot your password?'. Make sure the app is on the expected screen, then run `axe describe-ui --udid <SIMULATOR_UDID>` and prefer --id when available."
+        },
+        {
+          "label": "That page opens once the server answers",
+          "status": "fail",
+          "expected": "/forgot-password, drawn by the native screen, full loads: 1",
+          "got": "/dashboard, drawn by the native screen, full loads: 0"
+        },
+        {
+          "label": "A server error shows its message and keeps the typed email",
+          "status": "fail",
+          "expected": "the control to answer",
+          "got": "No submit to tap on the native screen: Error: No accessibility element matched --label 'submit'. Make sure the app is on the expected screen, then run `axe describe-ui --udid <SIMULATOR_UDID>` and prefer --id when available."
+        },
+        {
+          "label": "Too many logins shows its message and keeps the typed email",
+          "status": "fail",
+          "expected": "the control to answer",
+          "got": "No submit to tap on the native screen: Error: No accessibility element matched --label 'submit'. Make sure the app is on the expected screen, then run `axe describe-ui --udid <SIMULATOR_UDID>` and prefer --id when available."
+        },
+        {
+          "label": "A closed connection shows its message and keeps the typed email",
+          "status": "fail",
+          "expected": "the control to answer",
+          "got": "No submit to tap on the native screen: Error: No accessibility element matched --label 'submit'. Make sure the app is on the expected screen, then run `axe describe-ui --udid <SIMULATOR_UDID>` and prefer --id when available."
+        },
+        {
+          "label": "An expired page shows its message and keeps the typed email",
+          "status": "fail",
+          "expected": "the control to answer",
+          "got": "No submit to tap on the native screen: Error: No accessibility element matched --label 'submit'. Make sure the app is on the expected screen, then run `axe describe-ui --udid <SIMULATOR_UDID>` and prefer --id when available."
+        },
+        {
+          "label": "The same form logs in once the server takes it",
+          "status": "fail",
+          "expected": "the control to answer",
+          "got": "No submit to tap on the native screen: Error: No accessibility element matched --label 'submit'. Make sure the app is on the expected screen, then run `axe describe-ui --udid <SIMULATOR_UDID>` and prefer --id when available."
+        },
+        {
+          "label": "Appearance settings, a native screen",
+          "status": "pass",
+          "expected": "System on the native screen",
+          "got": "App | Back | Appearance settings | Profile | Name | Name | Ada King | Email address | Email address | ada@example.com | Save | Password | Appearance | Log out | Delete account | Delete your account and all of its data. | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Welcome back, Ada King. | Latest notes | Row 1 | Row 2 | Row 3 | Row 4 | Row 5 | All notes | Settings | Log out | Vertical scroll bar, 2 pages | 0% | Vertical scroll bar, 2 pages | 0% | Row 1 | The text of a note. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Edit note | Title | Title | Row 1 | Note | Note | The text of a note. | Vertical scroll bar, 1 page | 0% | Save | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Appearance | Light | Dark | System | System follows your phone's setting. | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Tab Bar | Home | home | Notes | inbox | Settings | gearshape"
+        },
+        {
+          "label": "Deleting the account asks first",
+          "status": "pass",
+          "expected": "to delete your account on the native screen",
+          "got": "App | Profile settings | Vertical scroll bar, 2 pages | 0% | Vertical scroll bar, 2 pages | 0% | Profile | Name | Name | Ada King | Email address | Email address | ada@example.com | Save | Password | Appearance | Log out | Delete account | Delete your account and all of its data. | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Tab Bar | Home | home | Notes | inbox | Settings | gearshape | Delete your account? | Enter your password to delete your account and all of its data. This can't be undone. | Password | Password | Delete account | Cancel | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0%"
+        },
+        {
+          "label": "Cancel closes the delete dialog",
+          "status": "pass",
+          "expected": "no to delete your account on the native screen",
+          "got": "App | Profile settings | Vertical scroll bar, 2 pages | 0% | Vertical scroll bar, 2 pages | 0% | Profile | Name | Name | Ada King | Email address | Email address | ada@example.com | Save | Password | Appearance | Log out | Delete account | Delete your account and all of its data. | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Tab Bar | Home | home | Notes | inbox | Settings | gearshape"
+        },
+        {
+          "label": "Cancel keeps the account",
+          "status": "pass",
+          "expected": "1",
+          "got": "1"
+        },
+        {
+          "label": "A wrong password shows in the delete dialog",
+          "status": "fail",
+          "expected": "the control to answer",
+          "got": "No submit to tap on the native screen: Error: No accessibility element matched --label 'submit'. Make sure the app is on the expected screen, then run `axe describe-ui --udid <SIMULATOR_UDID>` and prefer --id when available."
+        },
+        {
+          "label": "The delete dialog deletes the account and opens the login screen",
+          "status": "fail",
+          "expected": "the control to answer",
+          "got": "No submit to tap on the native screen: Error: No accessibility element matched --label 'submit'. Make sure the app is on the expected screen, then run `axe describe-ui --udid <SIMULATOR_UDID>` and prefer --id when available."
+        },
+        {
+          "label": "Deleting the account removes the user on the server",
+          "status": "fail",
+          "expected": "0",
+          "got": "1"
+        },
+        {
+          "label": "After that, the phone keeps no page of the account",
+          "status": "fail",
+          "expected": "none",
+          "got": "Dashboard, Dashboard"
+        },
+        {
+          "label": "No session or CSRF cookie in the device log",
+          "status": "pass",
+          "expected": "none of 440 cookie values in 9605113 bytes of log",
+          "got": "none found"
+        }
+      ]
     },
     {
       "kit": "native",
@@ -1570,7 +2394,7 @@
         {
           "name": "reset-password",
           "label": "Reset password, a native screen",
-          "path": "/reset-password/3gF_xv3geYv5JqpC5R_jwYP4BY62iSbDjlw3EZdVMGs",
+          "path": "/reset-password/-ZYLInHabRvn8IEXBICiBYA8soTE9D7g_BNguBGavOk",
           "expected": null,
           "status": "new",
           "images": {
@@ -1859,7 +2683,7 @@
           "label": "It had the same idempotency key again",
           "status": "pass",
           "expected": "one key for more than one POST /notes",
-          "got": "2 with c4120e25-0c4d-47cf-b771-89de63765f90"
+          "got": "2 with c0afed5d-e1c6-4e1e-b91c-6390dbb8117d"
         },
         {
           "label": "Its note is on the server once",
@@ -1961,7 +2785,7 @@
           "label": "Scrolling loads the second page, with no step for Back",
           "status": "pass",
           "expected": "Row 30 on the native screen",
-          "got": "Notes | Row 23 | The text of a note. | Row 24 | The text of a note. | Row 25 | The text of a note. | Row 26 | The text of a note. | Row 27 | The text of a note. | Row 28 | The text of a note. | Row 29 | The text of a note. | Row 30 | The text of a note. | Row 31 | The text of a note. | Row 32 | Home | Home | Notes | Notes | Settings | Settings"
+          "got": "Notes | The text of a note. | Row 23 | The text of a note. | Row 24 | The text of a note. | Row 25 | The text of a note. | Row 26 | The text of a note. | Row 27 | The text of a note. | Row 28 | The text of a note. | Row 29 | The text of a note. | Row 30 | The text of a note. | Row 31 | The text of a note. | Home | Home | Notes | Notes | Settings | Settings"
         },
         {
           "label": "Scrolling loads the second page, with no step for Back",
@@ -1985,7 +2809,7 @@
           "label": "Back returns to row 30",
           "status": "pass",
           "expected": "Row 30 on the native screen",
-          "got": "Notes | Row 23 | The text of a note. | Row 24 | The text of a note. | Row 25 | The text of a note. | Row 26 | The text of a note. | Row 27 | The text of a note. | Row 28 | The text of a note. | Row 29 | The text of a note. | Row 30 | The text of a note. | Row 31 | The text of a note. | Row 32 | Home | Home | Notes | Notes | Settings | Settings"
+          "got": "Notes | The text of a note. | Row 23 | The text of a note. | Row 24 | The text of a note. | Row 25 | The text of a note. | Row 26 | The text of a note. | Row 27 | The text of a note. | Row 28 | The text of a note. | Row 29 | The text of a note. | Row 30 | The text of a note. | Row 31 | The text of a note. | Home | Home | Notes | Notes | Settings | Settings"
         },
         {
           "label": "Back returns to row 30",
@@ -2021,7 +2845,7 @@
           "label": "Back returns to row 15 after a visit to another tab",
           "status": "pass",
           "expected": "Row 15 on the native screen",
-          "got": "Notes | The text of a note. | Row 7 | The text of a note. | Row 8 | The text of a note. | Row 9 | The text of a note. | Row 10 | The text of a note. | Row 11 | The text of a note. | Row 12 | The text of a note. | Row 13 | The text of a note. | Row 14 | The text of a note. | Row 15 | The text of a note. | Home | Home | Notes | Notes | Settings | Settings"
+          "got": "Notes | Row 8 | The text of a note. | Row 9 | The text of a note. | Row 10 | The text of a note. | Row 11 | The text of a note. | Row 12 | The text of a note. | Row 13 | The text of a note. | Row 14 | The text of a note. | Row 15 | The text of a note. | Row 16 | The text of a note. | Row 17 | The text of a note. | Home | Home | Notes | Notes | Settings | Settings"
         },
         {
           "label": "Back returns to row 15 after a visit to another tab",
@@ -2039,7 +2863,7 @@
           "label": "Row 30 opens its note in a sheet",
           "status": "pass",
           "expected": "Close on the native screen",
-          "got": "Row 30 | Home | Home | Notes | Notes | Settings | Settings | Close | Row 30"
+          "got": "Notes | Home | Home | Notes | Notes | Settings | Settings | Close | Row 30"
         },
         {
           "label": "Row 30 opens its note in a sheet",
@@ -2051,7 +2875,7 @@
           "label": "Closing the sheet returns to row 30",
           "status": "pass",
           "expected": "Row 30 on the native screen",
-          "got": "Notes | The text of a note. | Row 23 | The text of a note. | Row 24 | The text of a note. | Row 25 | The text of a note. | Row 26 | The text of a note. | Row 27 | The text of a note. | Row 28 | The text of a note. | Row 29 | The text of a note. | Row 30 | The text of a note. | Row 31 | The text of a note. | Home | Home | Notes | Notes | Settings | Settings"
+          "got": "Notes | Row 22 | The text of a note. | Row 23 | The text of a note. | Row 24 | The text of a note. | Row 25 | The text of a note. | Row 26 | The text of a note. | Row 27 | The text of a note. | Row 28 | The text of a note. | Row 29 | The text of a note. | Row 30 | The text of a note. | Row 31 | Home | Home | Notes | Notes | Settings | Settings"
         },
         {
           "label": "Closing the sheet returns to row 30",
@@ -2303,7 +3127,7 @@
           "label": "The delete dialog deletes the account and opens the login screen",
           "status": "fail",
           "expected": "/login, drawn by the native screen",
-          "got": "/dashboard, drawn by the native screen"
+          "got": "/notes, drawn by the native screen"
         },
         {
           "label": "Deleting the account removes the user on the server",
@@ -2320,7 +3144,7 @@
         {
           "label": "No session or CSRF cookie in the device log",
           "status": "pass",
-          "expected": "none of 480 cookie values in 15747549 bytes of log",
+          "expected": "none of 500 cookie values in 15340053 bytes of log",
           "got": "none found"
         }
       ]
@@ -3248,7 +4072,7 @@
         {
           "label": "No session cookie in the device log",
           "status": "pass",
-          "expected": "none of 2 cookie values in 4491807 bytes of log",
+          "expected": "none of 2 cookie values in 4318033 bytes of log",
           "got": "none found"
         },
         {
@@ -3277,9 +4101,9 @@
         },
         {
           "label": "A tab tapped on the offline page opens once the server answers",
-          "status": "pass",
+          "status": "fail",
           "expected": "/notes, under Notes, full loads: 1",
-          "got": "/notes, under Notes, full loads: 1"
+          "got": "/home, under Home, full loads: 1"
         },
         {
           "label": "The list opens",
