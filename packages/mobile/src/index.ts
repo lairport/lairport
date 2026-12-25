@@ -1848,9 +1848,10 @@ const navigation = {
     },
 
     /**
-     * Whether Back asks your server for a page again when a form was sent since that page came, so a
-     * list doesn't show a note that the user just deleted. It does unless you pass `false`. A page
-     * load turns it on again, so call it in `app.tsx` or `app.ts`. Works in every app and in a browser.
+     * Whether Back in the app asks your server for a page again when a form was sent since that page
+     * came, so a list doesn't show a note that the user just deleted. It does unless you pass `false`.
+     * A page load turns it on again, so call it in `app.tsx` or `app.ts`. It works in every app, also
+     * on the desktop. Does nothing in a browser, where Back stays as Inertia has it.
      */
     refreshOnBack(refresh: boolean): void {
         refreshesOnBack = refresh;
@@ -7351,7 +7352,10 @@ export function connectRouter(router: InertiaRouter): void {
         }
     });
 
-    refreshAfterForms(router, screen);
+    // A browser keeps Inertia's own Back.
+    if (native.isNative()) {
+        refreshAfterForms(router, screen);
+    }
 
     if (typeof document === 'undefined' || document.readyState === 'complete') {
         guessOwner();
