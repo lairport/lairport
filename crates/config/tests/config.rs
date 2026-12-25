@@ -905,6 +905,21 @@ fn plugins_rs_opens_the_desktop_window() {
     assert!(plugins.contains("new CustomEvent('lairport:download', {{ detail: {detail} }})"), "{plugins}");
 }
 
+/// A server that is still on `@lairport/core` 0.13 sends its pages the old plugin names.
+#[test]
+fn plugins_rs_answers_the_names_from_before_0_14() {
+    let names = |plugins: &str| {
+        let config = Config::parse(&format!("{MINIMAL}\n{plugins}"), "lairport.toml").unwrap();
+        let source = config.plugins_rs();
+        let script = source.split("const plugins = ").nth(1).map(|rest| rest.split(';').next().unwrap().to_owned());
+        assert_eq!(script.is_some(), source.contains(".append_invoke_initialization_script(OLD_NAMES)"), "{source}");
+        script
+    };
+    assert_eq!(names(""), None);
+    assert_eq!(names("[plugins]\ntransfer = true"), None);
+    assert_eq!(names("[plugins]\nshare = true\ndevice = true").as_deref(), Some(r#"["device", "share"]"#));
+}
+
 #[test]
 fn the_desktop_window_opens_where_it_was_left() {
     let plugins = Config::parse(MINIMAL, "lairport.toml").unwrap().plugins_rs();

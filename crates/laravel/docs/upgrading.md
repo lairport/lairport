@@ -115,15 +115,9 @@ Lairport 0.14 gives your pages less access to the phone and the computer than ea
 
 ### Deploying Before You Release
 
-Deploy your site with the new `@lairport/core` before you release an app built with 0.14. The new package tries a plugin's new name first and then its old one, so it works with the new app and with the apps your users already have. An older package knows only the old names, which the new app doesn't have.
+Deploy your site with the new `@lairport/core` before you release an app built with 0.14. The new package tries a plugin's new name first and then its old one, so it works with the new app and with the apps your users already have.
 
-If you release the app first, a page with `@lairport/core` 0.13.1 fails with an error that asks for a key you have already set:
-
-```text
-Enable it with `camera = true` under [plugins] in lairport.toml, then run `lairport sync` and rebuild the app.
-```
-
-The key is not the problem, and neither is the build. Deploy your site with the new `@lairport/core`. Downloads and uploads keep their old names, so they go on working in the meantime.
+If you release the app first, your pages go on working. An app built with 0.14 also answers to the old names that `@lairport/core` 0.13.1 and older send, so you can open a server that is still on 0.13 in Lairport Preview too. Your pages may still no longer do what [Files and Stores](#files-and-stores) and the parts after it list.
 
 ### Renamed Plugins
 
@@ -135,7 +129,7 @@ In Tauri, the name of each of these plugins now starts with `lairport-`:
 Their keys in `lairport.toml` and their crates keep their names, and what they stored in your users' apps stays. You only have work to do if you wrote one of the old names yourself:
 
 - In a capability file of your own, change `camera:default` to `lairport-camera:default`.
-- In your pages, change `native.invoke('plugin:camera|pick')` to the method of `@lairport/core` for it, `native.gallery.pick()`. The method also works in the apps people already have, which know only the old name.
+- In your pages, change `native.invoke('plugin:camera|pick')` to the method of `@lairport/core` for it, `native.gallery.pick()`. The old name still works in the new app, but the method works in every app and doesn't depend on a name.
 
 ### Tested Plugin Versions
 

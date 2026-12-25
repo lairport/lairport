@@ -765,6 +765,24 @@ pub const ALWAYS_ON: &[&str] = &["opener", "os", "dialog"];
 /// call them.
 pub const ALWAYS_ON_DESKTOP: &[&str] = &["tauri-plugin-single-instance", "tauri-plugin-window-state"];
 
+/// Lairport's own plugins that were in 0.13, under another name.
+const RENAMED: &[&str] = &[
+    "biometric-login",
+    "browser",
+    "camera",
+    "device",
+    "keyboard",
+    "media",
+    "microphone",
+    "oauth",
+    "offline",
+    "privacy-screen",
+    "review",
+    "secure-storage",
+    "share",
+    "sqlite",
+];
+
 impl Config {
     /// The plugins the app installs: those set in `[plugins]`, plus `deep-link` when
     /// `[deep_links]` is set, and those in [`ALWAYS_ON`].
@@ -777,6 +795,12 @@ impl Config {
                     || ALWAYS_ON.contains(&plugin.key)
             })
             .collect()
+    }
+
+    /// The keys of the plugins that Tauri knew by their key before 0.14, and knows as
+    /// `lairport-<key>` since.
+    pub(crate) fn renamed_plugins(&self) -> Vec<&'static str> {
+        self.enabled_plugins().iter().map(|plugin| plugin.key).filter(|key| RENAMED.contains(key)).collect()
     }
 
     /// The systems this app installs `plugin` on. The push plugin also shows local notifications on
