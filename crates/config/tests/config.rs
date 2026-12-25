@@ -4399,11 +4399,17 @@ fn a_page_that_fails_to_load_shows_the_offline_page_with_its_reason() {
     // A redirect loop is no fault of the connection. The log names every error, without a query.
     let error = between(survivor, "override fun onReceivedError(", "\n        }\n");
     assert!(error.contains("if (!request.isForMainFrame) return"), "{error}");
-    assert!(error.contains(r#"if (brokenPage.any { it in cause }) "failed" else null"#), "{error}");
+    assert!(error.contains(r#"if (brokenPage.any { it in cause }) "failed" else "offline""#), "{error}");
+    // Tauri loads such an address again itself, so the offline page would get in between.
+    let retry = error.find("if (error.errorCode == ERROR_CONNECT && request.url.toString() != asked) return").unwrap();
+    assert!(retry < error.find("leave(view, url").unwrap(), "{error}");
+    let ask = between(survivor, "override fun shouldInterceptRequest(", "\n        }\n");
+    assert!(ask.contains("asked = request.url.toString()"), "{ask}");
+    // It leaves at once: Chromium's own error page shows while Tauri's report is on its way.
     let leave = between(survivor, "private fun leave(", "\n        }\n");
-    let log = leave.find(r#"Log.e("Lairport", "The page ${Uri.parse(url).path} can't open: $cause")"#).unwrap();
-    assert!(log < leave.find("if (reason == null) return").unwrap(), "{leave}");
+    assert!(leave.contains(r#"Log.e("Lairport", "The page ${Uri.parse(url).path} can't open: $cause")"#), "{leave}");
     assert!(leave.contains("gone = trail + url") && leave.contains("offlineAddress(url, reason)"), "{leave}");
+    assert!(!leave.contains("return"), "{leave}");
     assert!(survivor.contains("ERR_TOO_MANY_REDIRECTS"), "{survivor}");
     // Once the page shows, its own requests to the same address fail without taking it away.
     let arrived = between(survivor, "private fun arrived(url: String) {", "\n        }\n");

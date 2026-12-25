@@ -3669,8 +3669,10 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
         @Volatile private var loading: String? = null
         // That page's address, and each one it redirected to.
         @Volatile private var trail = setOf<String>()
-        // The addresses of the page that went to the offline page with a reason, until it loads again.
+        // The addresses of the page that went to the offline page from here, until it loads again.
         @Volatile private var gone = setOf<String>()
+        // The last address that Tauri was asked for, which it doesn't hear for a redirect.
+        @Volatile private var asked: String? = null
         // The page a proxy or a stopped server answered with a 502, 503, or 504, until it finishes.
         @Volatile private var busy: String? = null
 
@@ -3713,6 +3715,7 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
             view.url?.let { showScreen(view, it) }
         }
         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+            asked = request.url.toString()
             loads(request)
             return tauri.shouldInterceptRequest(view, request)
         }
@@ -3744,13 +3747,17 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
             tauri.onReceivedError(view, request, error)
             if (!request.isForMainFrame) return
             val url = request.url.toString().substringBefore('#')
+            // The page is on its way to the offline page already, with a reason of its own.
+            if (url in gone) return
+            // Tauri loads such an address once more, for a redirect that the app itself serves.
+            if (error.errorCode == ERROR_CONNECT && request.url.toString() != asked) return
             val cause = error.description?.toString().orEmpty()
-            // Every other error is the connection's, and Tauri's report opens the offline page for it.
-            leave(view, url, if (brokenPage.any { it in cause }) "failed" else null, cause)
+            // Every other error is the connection's.
+            leave(view, url, if (brokenPage.any { it in cause }) "failed" else "offline", cause)
         }
-        private fun leave(view: WebView, url: String, reason: String?, cause: String) {
+        // Goes at once, because Chromium's own error page is on its way too.
+        private fun leave(view: WebView, url: String, reason: String, cause: String) {
             android.util.Log.e("Lairport", "The page ${Uri.parse(url).path} can't open: $cause")
-            if (reason == null) return
             // After a redirect, the load ends under its first address.
             gone = trail + url
             view.loadUrl(offlineAddress(url, reason))
