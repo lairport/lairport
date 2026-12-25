@@ -199,9 +199,11 @@ test('iOS taps by ID, then by label, and types over the old text', async () => {
     // What the field holds after typing: what was typed, or a sheet's leftover.
     let holds = (typed) => typed;
     let value;
+    let typed = '';
     const axe = (...list) => {
         calls.push(list.join(' '));
-        if (list[0] === 'type') value = holds(list[1]);
+        if (list[0] === 'key') typed = '';
+        if (list[0] === 'type') value = holds((typed += list[1]));
         if (list[0] === 'describe-ui') return { status: 0, stdout: JSON.stringify([{ AXLabel: 'Acme', frame: { width: 400, height: 800 }, children: [{ AXUniqueId: 'submit', AXLabel: 'Log in', AXValue: null }, { AXUniqueId: 'email', AXValue: value }] }]) };
         return { status: list.includes('--id') && list.includes('Log in') ? 1 : 0 };
     };
@@ -230,7 +232,8 @@ const longPage = (rows) => {
     const values = {};
     let tapped;
     const axe = (...list) => {
-        if (list[0] === 'type') values[tapped] = list[1];
+        if (list[0] === 'key') values[tapped] = '';
+        if (list[0] === 'type') values[tapped] += list[1];
         if (list[0] === 'tap') tapped = list[2];
         if (list[0] === 'describe-ui') {
             const children = rows.map(([name, y]) => ({ AXUniqueId: name, AXLabel: name, AXValue: values[name], frame: { x: 0, y: y - top, width: 400, height: 40 } }));

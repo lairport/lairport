@@ -214,12 +214,14 @@ export function iosDriver({ axe, sleep, log }) {
         must('swipe', '--start-x', x(startX), '--start-y', y(startY), '--end-x', x(endX), '--end-y', y(endY), '--duration', String(seconds));
     }
 
-    // Whether the control is on the screen. A list can keep a row above or below it in the tree.
+    // Whether the control is on the screen. A list can keep a row above or below it in the tree, and
+    // the tab bar floats over the screen's bottom, where a tap reaches the bar.
     function onScreen(shown, name) {
         const node = shown.find((node) => node.AXUniqueId === name) ?? shown.find((node) => node.AXLabel === name) ?? rowOf(shown, name);
         if (!node?.frame) return Boolean(node);
         const middle = node.frame.y + node.frame.height / 2;
-        return middle > 0 && middle < shown[0].frame.height * 0.9;
+        const bar = shown.find((node) => node.AXLabel === 'Tab Bar')?.frame?.y ?? Infinity;
+        return middle > 0 && middle < Math.min(shown[0].frame.height * 0.9, bar);
     }
     // Scrolls down until the control is on screen.
     async function scrollTo(name) {
@@ -279,7 +281,13 @@ export function iosDriver({ axe, sleep, log }) {
             // Command and A select the field's own value, and Backspace deletes it.
             must('key-combo', '--modifiers', '227', '--key', '4');
             must('key', '42');
-            if (value) must('type', value);
+            // A TextEditor loses keys that come faster than anyone types, and AXe sends one every 6
+            // ms, so the text goes in four letters at a time.
+            const letters = [...value];
+            for (let at = 0; at < letters.length; at += 4) {
+                must('type', letters.slice(at, at + 4).join(''));
+                await sleep(150);
+            }
             // AXe returns before iOS has taken every key, so a long text takes a moment to arrive.
             // iOS may capitalize its first letter, and a password field holds a dot for each one.
             const holds = (text) => text.toLowerCase() === value.toLowerCase() || (/^•+$/.test(text) && [...text].length === [...value].length);
