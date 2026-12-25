@@ -12,6 +12,7 @@ const html = readFileSync(new URL('../../src/offline.html', import.meta.url), 'u
         offline: { title: "You're offline", message: 'Later.' },
         busy: { title: 'Not answering', message: 'Updating.' },
         secure: { title: 'No secure connection', message: 'Check the date.' },
+        failed: { title: "This page can't open", message: 'Try again.' },
         try_again: 'Try again',
         lang: 'en',
         dir: 'ltr',
@@ -86,6 +87,7 @@ function open({ reason, server = down, stored = {}, random = 0, now = 0 } = {}) 
 test('each reason has its own text', () => {
     for (const [reason, title] of [
         [undefined, "You're offline"], ['busy', 'Not answering'], ['secure', 'No secure connection'],
+        ['failed', "This page can't open"],
         ['constructor', "You're offline"],
     ]) {
         const page = open({ reason });
@@ -93,6 +95,15 @@ test('each reason has its own text', () => {
         assert.equal(page.document.title, title);
         assert.equal(page.elements.retry.textContent, 'Try again');
     }
+});
+
+test('a page that is broken waits for the user', async () => {
+    const page = open({ reason: 'failed', server: up });
+    await page.pass(600);
+    await page.online();
+    assert.deepEqual([page.left, page.checks], [[], []]);
+    await page.tap();
+    assert.deepEqual([page.left, page.checks], [[to], []]);
 });
 
 test('the waits grow to 30 seconds, with up to 30 percent added', async () => {

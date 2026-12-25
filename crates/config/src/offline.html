@@ -34,7 +34,7 @@
 <script>
     const query = new URLSearchParams(location.search);
     const to = query.get('to');
-    const reason = ['busy', 'secure'].includes(query.get('reason')) ? query.get('reason') : 'offline';
+    const reason = ['busy', 'secure', 'failed'].includes(query.get('reason')) ? query.get('reason') : 'offline';
     const button = document.getElementById('retry');
     const { lang, dir, [reason]: { title, message } } = window.lairportStrings;
     Object.assign(document.documentElement, { lang, dir });
@@ -76,6 +76,12 @@
     // five in a row go back. Says whether it went back.
     const look = async (waited) => {
         clearTimeout(timer);
+        // The server answers, and this page of it is broken, so only the user's own try helps.
+        if (reason === 'failed') {
+            checking = null;
+            await goBack();
+            return true;
+        }
         const waitedLongest = waited && step === longest;
         let up = false;
         let answered = true;
@@ -119,7 +125,7 @@
             const returned = JSON.parse(sessionStorage.getItem('lairport-returned'));
             if (returned?.to === to && Date.now() - returned.at < 10000) step = longest;
         } catch {}
-        wait();
+        if (reason !== 'failed') wait();
         button.addEventListener('click', () => check());
         // A pull on a saved native screen. It leaves only once the server answers, so a failed try
         // stays out of Back's history. Without an answer, the app ends the spinner and says so.
@@ -129,6 +135,7 @@
         // A connection coming back doesn't mean the server answers, as on a network with no data,
         // so it checks rather than leaving, and starts again from the short waits.
         addEventListener('online', () => {
+            if (reason === 'failed') return;
             step = 0;
             check();
         });

@@ -208,6 +208,8 @@ A text without a translation stays English. Permission prompts are not translate
 - `It may be updating. This page will continue by itself.`
 - `No secure connection`
 - `Check the date and time on this device, and the network you're on.`
+- `This page can't open`
+- `Something is wrong on the server. Try again, or come back later.`
 - `Couldn't reach the server. Your changes are still here, so try again.`
 - `Something went wrong on the server. Your changes are still here, so try again.`
 - `Something went wrong on the server. Try again.`

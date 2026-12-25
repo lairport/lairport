@@ -782,7 +782,14 @@ final class LairportLoadFailures: NSObject, WKNavigationDelegate {
             NSURLErrorServerCertificateHasUnknownRoot, NSURLErrorServerCertificateNotYetValid,
             NSURLErrorClientCertificateRejected, NSURLErrorClientCertificateRequired,
         ]
-        let reason = certificate.contains(error.code) ? "secure" : "offline"
+        // The server answered, and its answer is no page, whatever the connection.
+        let broken = [
+            NSURLErrorHTTPTooManyRedirects, NSURLErrorRedirectToNonExistentLocation, NSURLErrorBadServerResponse,
+            NSURLErrorCannotDecodeRawData, NSURLErrorCannotDecodeContentData, NSURLErrorCannotParseResponse,
+            NSURLErrorAppTransportSecurityRequiresSecureConnection,
+        ]
+        NSLog("%@", "Lairport: The page \(url.path) can't open: \(error.localizedDescription)")
+        let reason = certificate.contains(error.code) ? "secure" : broken.contains(error.code) ? "failed" : "offline"
         if let page = URL(string: offlinePage(for: url, reason: reason)) {
             webView.load(URLRequest(url: page))
         }
@@ -3589,8 +3596,10 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
         // The page that is loading, until it shows. Android asks for it on another thread. Addresses
         // here have no fragment, as the server never gets it.
         @Volatile private var loading: String? = null
-        // The page whose certificate failed, until it loads again.
-        @Volatile private var insecure: String? = null
+        // That page's address, and each one it redirected to.
+        @Volatile private var trail = setOf<String>()
+        // The addresses of the page that went to the offline page with a reason, until it loads again.
+        @Volatile private var gone = setOf<String>()
         // The page a proxy or a stopped server answered with a 502, 503, or 504, until it finishes.
         @Volatile private var busy: String? = null
 
@@ -3598,8 +3607,9 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
             if (!request.isForMainFrame) return
             val url = request.url.toString().substringBefore('#')
             loading = url
+            trail = if (request.isRedirect) trail + url else setOf(url)
             busy = null
-            if (insecure == url) insecure = null
+            if (url in gone) gone = emptySet()
         }
         // From here on, a request to the page's address is one of its own, such as a poll. Another
         // page can be loading by now, which stays.
@@ -3614,7 +3624,7 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
             val page = url.substringBefore('#')
             // The offline page is already on its way. Tauri's report would send it there again,
             // without the reason.
-            if (page == insecure) return
+            if (page in gone) return
             tauri.onPageFinished(view, url)
             if (page != busy) return loaded(view, url)
             busy = null
@@ -3657,13 +3667,39 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
             arrived(url)
             tauri.onPageCommitVisible(view, url)
         }
-        override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) =
+        override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
             tauri.onReceivedError(view, request, error)
+            if (!request.isForMainFrame) return
+            val url = request.url.toString().substringBefore('#')
+            val cause = error.description?.toString().orEmpty()
+            // Every other error is the connection's, and Tauri's report opens the offline page for it.
+            leave(view, url, if (brokenPage.any { it in cause }) "failed" else null, cause)
+        }
+        private fun leave(view: WebView, url: String, reason: String?, cause: String) {
+            android.util.Log.e("Lairport", "The page ${Uri.parse(url).path} can't open: $cause")
+            if (reason == null) return
+            // After a redirect, the load ends under its first address.
+            gone = trail + url
+            view.loadUrl(offlineAddress(url, reason))
+        }
+        // What Chromium calls an answer it can't show, whatever the connection.
+        private val brokenPage = listOf(
+            "ERR_TOO_MANY_REDIRECTS", "ERR_INVALID_REDIRECT", "ERR_UNSAFE_REDIRECT", "ERR_UNKNOWN_URL_SCHEME",
+            "ERR_INVALID_RESPONSE", "ERR_INVALID_HTTP_RESPONSE", "ERR_RESPONSE_HEADERS_", "ERR_CONTENT_DECODING_FAILED",
+            "ERR_BLOCKED_BY_RESPONSE", "ERR_UNSAFE_PORT", "ERR_CLEARTEXT_NOT_PERMITTED",
+        )
         override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
             tauri.onReceivedHttpError(view, request, response)
             // The answer to a form can't be asked for again by its address.
-            if (request.isForMainFrame && request.method == "GET" && response.statusCode in 502..504) {
-                busy = request.url.toString().substringBefore('#')
+            if (!request.isForMainFrame || request.method != "GET") return
+            val url = request.url.toString().substringBefore('#')
+            val isDown = response.statusCode in 502..504
+            // Chromium shows its own error page for an answer without a body.
+            val length = response.responseHeaders?.entries?.firstOrNull { it.key.equals("Content-Length", true) }?.value
+            if (length == "0") {
+                leave(view, url, if (isDown) "busy" else "failed", "the server answered with ${response.statusCode} and no page")
+            } else if (isDown) {
+                busy = url
             }
         }
         override fun onFormResubmission(view: WebView, dontResend: android.os.Message, resend: android.os.Message) =
@@ -3674,7 +3710,7 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
             tauri.onReceivedSslError(view, handler, error)
             val url = error.url.substringBefore('#')
             if (url != loading) return
-            insecure = url
+            gone = setOf(url)
             view.loadUrl(offlineAddress(url, "secure"))
         }
         override fun onReceivedClientCertRequest(view: WebView, request: ClientCertRequest) =

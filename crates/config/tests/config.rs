@@ -3797,6 +3797,7 @@ fn the_offline_page_takes_the_splash_colors_and_the_app_name() {
         ("offline", "You're offline", "Acme will continue when you're connected again."),
         ("busy", "Acme is not answering", "It may be updating. This page will continue by itself."),
         ("secure", "No secure connection", "Check the date and time on this device, and the network you're on."),
+        ("failed", "This page can't open", "Something is wrong on the server. Try again, or come back later."),
     ];
     for (reason, title, message) in expected {
         assert_eq!(texts[reason], serde_json::json!({ "title": title, "message": message }));
@@ -4353,7 +4354,8 @@ fn a_page_that_fails_to_load_shows_the_offline_page_with_its_reason() {
     for code in ["SecureConnectionFailed", "ServerCertificateHasBadDate", "ServerCertificateUntrusted"] {
         assert!(failed.contains(&format!("NSURLError{code}")), "{code} in {failed}");
     }
-    assert!(failed.contains(r#"certificate.contains(error.code) ? "secure" : "offline""#), "{failed}");
+    let reasons = r#"certificate.contains(error.code) ? "secure" : broken.contains(error.code) ? "failed" : "offline""#;
+    assert!(failed.contains(reasons) && failed.contains("NSURLErrorHTTPTooManyRedirects"), "{failed}");
     // Tauri still decides about each answer, and the status waits for the page to finish.
     let answer = between(failures, "decidePolicyFor navigationResponse", "\n    }\n");
     assert!(answer.contains("!answersForm && (502...504).contains(status)"), "{answer}");
@@ -4369,6 +4371,15 @@ fn a_page_that_fails_to_load_shows_the_offline_page_with_its_reason() {
     let page_only = ssl.find("if (url != loading) return").unwrap();
     assert!(page_only < ssl.find(r#"view.loadUrl(offlineAddress(url, "secure"))"#).unwrap(), "{ssl}");
     assert!(!android.contains("handler.proceed"), "{ssl}");
+    // A redirect loop is no fault of the connection. The log names every error, without a query.
+    let error = between(survivor, "override fun onReceivedError(", "\n        }\n");
+    assert!(error.contains("if (!request.isForMainFrame) return"), "{error}");
+    assert!(error.contains(r#"if (brokenPage.any { it in cause }) "failed" else null"#), "{error}");
+    let leave = between(survivor, "private fun leave(", "\n        }\n");
+    let log = leave.find(r#"Log.e("Lairport", "The page ${Uri.parse(url).path} can't open: $cause")"#).unwrap();
+    assert!(log < leave.find("if (reason == null) return").unwrap(), "{leave}");
+    assert!(leave.contains("gone = trail + url") && leave.contains("offlineAddress(url, reason)"), "{leave}");
+    assert!(survivor.contains("ERR_TOO_MANY_REDIRECTS"), "{survivor}");
     // Once the page shows, its own requests to the same address fail without taking it away.
     let arrived = between(survivor, "private fun arrived(url: String) {", "\n        }\n");
     assert!(arrived.contains("if (url.substringBefore('#') == loading) loading = null"), "{arrived}");
@@ -4377,10 +4388,8 @@ fn a_page_that_fails_to_load_shows_the_offline_page_with_its_reason() {
     let finished = between(survivor, "override fun onPageFinished(", "\n        }\n");
     assert!(finished.find("arrived(url)").unwrap() < finished.find("return").unwrap(), "{finished}");
     let status = between(survivor, "override fun onReceivedHttpError(", "\n        }\n");
-    assert!(
-        status.contains(r#"request.isForMainFrame && request.method == "GET" && response.statusCode in 502..504"#),
-        "{status}"
-    );
+    assert!(status.contains(r#"if (!request.isForMainFrame || request.method != "GET") return"#), "{status}");
+    assert!(status.contains("response.statusCode in 502..504") && status.contains("busy = url"), "{status}");
     let finished = between(survivor, "override fun onPageFinished(", "\n        }\n");
     assert!(finished.contains("script[data-page]"), "{finished}");
     assert!(finished.contains(r#"offlineAddress(url, "busy")"#), "{finished}");
@@ -7157,7 +7166,7 @@ fn every_text_of_the_app_can_be_translated() {
         serde_json::from_str(between(&page, "window.lairportStrings = ", ";\n</script>")).unwrap();
     let of_the_page = ["/offline/title", "/offline/message", "/busy/title", "/busy/message", "/secure/title"]
         .into_iter()
-        .chain(["/secure/message", "/try_again"])
+        .chain(["/secure/message", "/failed/title", "/failed/message", "/try_again"])
         .map(|text| strings.pointer(text).unwrap().as_str().unwrap().replace("Acme", ":app"));
     shown.extend(of_the_page);
     let script = between(include_str!("../src/offline.js"), "const texts = {\n", "\n    };");
