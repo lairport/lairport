@@ -279,7 +279,13 @@ export function iosDriver({ axe, sleep, log }) {
             // Command and A select the field's own value, and Backspace deletes it.
             must('key-combo', '--modifiers', '227', '--key', '4');
             must('key', '42');
-            if (value) must('type', value);
+            // A TextEditor loses keys that come faster than anyone types, and AXe sends one every 6
+            // ms, so the text goes in four letters at a time.
+            const letters = [...value];
+            for (let at = 0; at < letters.length; at += 4) {
+                must('type', letters.slice(at, at + 4).join(''));
+                await sleep(150);
+            }
             // AXe returns before iOS has taken every key, so a long text takes a moment to arrive.
             // iOS may capitalize its first letter, and a password field holds a dot for each one.
             const holds = (text) => text.toLowerCase() === value.toLowerCase() || (/^•+$/.test(text) && [...text].length === [...value].length);
