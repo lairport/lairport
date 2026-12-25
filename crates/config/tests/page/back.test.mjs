@@ -14,7 +14,7 @@ function page({ layers = [], modal = true } = {}) {
     const window = new EventTarget();
     const listeners = new Map();
     const later = [];
-    const find = (selector) => (selector.includes('[role="menu"]') ? layers : []);
+    const find = (selector) => layers.filter((layer) => selector.includes(`[role="${layer.getAttribute('role')}"]`));
     const dialog = { closed: 0, requestClose: () => (dialog.closed += 1), querySelectorAll: find };
     const context = createContext({
         window,
@@ -77,12 +77,12 @@ test("a page's own click is no touch", () => {
     assert.equal(back(), false);
 });
 
-/** A dialog or menu that a package draws as a plain element. It closes on Escape, unless it `stays`. */
+/** A dialog, menu or list that a package draws as a plain element. It closes on Escape, unless it `stays`. */
 function layer(attributes, { stays = false } = {}) {
     const element = {
         keys: [],
         shown: true,
-        getAttribute: (name) => attributes[name] ?? null,
+        getAttribute: (name) => ({ role: 'menu', ...attributes })[name] ?? null,
         hasAttribute: (name) => name in attributes,
         getClientRects: () => (element.shown ? [{}] : []),
         dispatchEvent: (event) => {
@@ -104,6 +104,18 @@ for (const attributes of [{ 'data-state': 'open' }, { 'data-open': '' }, { 'aria
         assert.equal(open.keys.length, 1);
     });
 }
+
+for (const role of ['dialog', 'alertdialog', 'menu', 'listbox']) {
+    test(`Back closes a package's ${role}`, () => {
+        const open = layer({ role, 'data-state': 'open' });
+        assert.equal(page({ layers: [open], modal: false }).back(), true);
+        assert.deepEqual(open.keys, ['Escape']);
+    });
+}
+
+test('a list that is always on the page leaves Back alone', () => {
+    assert.equal(page({ layers: [layer({ role: 'listbox' })], modal: false }).back(), false);
+});
 
 test('Back closes the top one first', () => {
     const [under, top] = [layer({ 'data-state': 'open' }), layer({ 'data-state': 'open' })];
