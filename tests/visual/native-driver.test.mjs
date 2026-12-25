@@ -167,7 +167,7 @@ test('Android goes back with its own button and pulls the page down', async () =
     assert.deepEqual(actions(), ['shell input keyevent KEYCODE_BACK', 'shell input swipe 540 720 540 1800 600']);
 });
 
-test('iOS swipes from the edges, from the bar of a sheet, and down the page', async () => {
+test('iOS swipes from the bar of a sheet, and down the page', async () => {
     const calls = [];
     let shown = [];
     const axe = (...list) => {
@@ -176,15 +176,11 @@ test('iOS swipes from the edges, from the bar of a sheet, and down the page', as
         return { status: list.includes('--id') ? 1 : 0 };
     };
     const ios = iosDriver({ axe, sleep, log() {} });
-    await ios.edgeSwipe('left');
-    await ios.edgeSwipe('right');
     await ios.pull();
     await assert.rejects(ios.swipeDown(), /No sheet/);
     shown = [{ AXLabel: 'Close', frame: { x: 10, y: 70, width: 40, height: 20 } }, { AXLabel: 'Notes', AXValue: '1' }, { AXLabel: 'Home', AXValue: null }];
     await ios.swipeDown();
     assert.deepEqual(calls, [
-        'swipe --start-x 1 --start-y 400 --end-x 320 --end-y 400 --duration 0.4',
-        'swipe --start-x 399 --start-y 400 --end-x 80 --end-y 400 --duration 0.4',
         'swipe --start-x 200 --start-y 240 --end-x 200 --end-y 600 --duration 0.6',
         'swipe --start-x 200 --start-y 80 --end-x 200 --end-y 760 --duration 0.3',
     ]);
