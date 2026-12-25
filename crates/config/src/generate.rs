@@ -5013,8 +5013,8 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
         // dialogs or menus, so toast stacks stay out of Back's way. A dialog on a page that Back
         // opened, and that the user hasn't touched since, is the page itself. Closing it can visit
         // the page before, and Back would go between the two without end.
-        // Packages such as Radix also draw dialogs and menus as plain elements, which close on
-        // Escape. One that is still open half a second later keeps no other Back.
+        // Packages such as Radix also draw dialogs, menus and the lists of selects as plain
+        // elements, which close on Escape. One that is still open half a second later keeps no other Back.
         const val CLOSE_DIALOG = """(() => {
             const isOverlay = (el) => {
                 if (el.getAttribute('popover') !== 'manual') return true;
@@ -5036,7 +5036,7 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
             const dialog = [...document.querySelectorAll('dialog:modal')].pop();
             const isOpen = (el) => el.getClientRects().length > 0 && el.getAttribute('data-state') !== 'closed'
                 && (el.getAttribute('data-state') === 'open' || el.hasAttribute('data-open') || el.getAttribute('aria-modal') === 'true');
-            const layer = [...(dialog || document).querySelectorAll('[role="dialog"], [role="alertdialog"], [role="menu"]')].filter(isOpen).pop();
+            const layer = [...(dialog || document).querySelectorAll('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]')].filter(isOpen).pop();
             if (layer && layer !== window.__lairportStuck && !window.__lairportUntouched) {
                 layer.dispatchEvent(escape);
                 setTimeout(() => { window.__lairportStuck = isOpen(layer) ? layer : null; }, 500);
