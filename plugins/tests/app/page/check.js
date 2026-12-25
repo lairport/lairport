@@ -211,19 +211,15 @@ await step('transfer', async () => {
 });
 
 // A page deployed with @lairport/core 0.13.1 opens in this app until the server has the new one. It
-// calls the plugins by their old names, which are gone, and must say to rebuild the app. Its
-// downloads and uploads must still work.
+// calls the plugins by their old names, which the app still answers. Without an answer, 0.13.1
+// makes up an install ID of its own, so the two IDs match only when the old name reached the plugin.
 await step('released', async () => {
-    const text = new File(['hello'], 'hello.txt', { type: 'text/plain' });
-    const refused = [];
-    for (const call of [() => released.camera.takePhoto(), () => released.share({ files: [text] }), () => released.device.installId()]) {
-        refused.push(await refusal(call()));
-    }
+    const [id, old] = [await installId(), await released.device.installId()];
     const saved = await released.files.download('/report.txt', { name: 'check-released.txt' });
     const answer = await released.files.upload(new URL('/upload', location.href).href, saved.path);
-    const ok = refused.every((message) => message.includes('run `lairport sync` and rebuild the app')) && answer === 'hello report';
-    return [ok, JSON.stringify({ refused, ...saved, answer })];
-}, { plugins: ['camera', 'share', 'device', 'transfer'] });
+    const ok = old === id && answer === 'hello report';
+    return [ok, JSON.stringify({ id, old, ...saved, answer })];
+}, { plugins: ['device', 'transfer'] });
 
 // Last, since the iOS simulator leaves the prompt open over the page.
 await step('review', async () => {
