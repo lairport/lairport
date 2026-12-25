@@ -165,8 +165,9 @@ async function answerInertia2() {
 const answerWith = (version: Version) => (version === 3 ? answerInertia3() : answerInertia2());
 
 /** Connects the package to the router of this version. Inertia starts with `start`. */
-async function connect(version: Version, url: string) {
+async function connect(version: Version, url: string, prepare = () => {}) {
     openWindow(url);
+    prepare();
     vi.resetModules();
     ({ router } = (await (version === 3 ? import('@inertiajs/core') : import('inertia-core-2'))) as unknown as { router: Router });
     await answerWith(version);
@@ -497,11 +498,54 @@ describe.each<[Version]>([[2], [3]])('with Inertia %i', (version) => {
             expect(shell.__lairportPage).toMatchObject(old);
         });
 
-        it('works in a browser', async () => {
-            delete (globals.window as Record<string, unknown>).__TAURI_INTERNALS__;
+    });
+
+    describe('Back after a form, by where the page runs', () => {
+        /** Opens a page, sends a form on the next one, and goes back. Gives the requests that Back made. */
+        async function backAfterForm(prepare: () => void, afterwards = () => {}) {
+            await connect(version, '/notes', prepare);
+            afterwards();
+            await start(page('/notes', { notes: ['Milk'] }));
+            await answered(page('/notes/1'), () => router.visit('/notes/1'));
             await answered(page('/notes/1'), () => router.patch('/notes/1', {}));
+            const sent = requests.length;
             await goBack();
-            expect(requests.at(-1)).toMatchObject({ method: 'get', url: expect.stringMatching(/\/notes$/) });
+
+            return requests.slice(sent).map(({ method, url }) => `${method} ${new URL(url, 'https://acme.com').pathname}`);
+        }
+
+        it.each<[string, object | undefined]>([
+            ['a phone app from before 0.14, which only names its platform', { platform: 'android' }],
+            ['an app that says nothing about itself', undefined],
+            ['the desktop app', { platform: 'linux', lairport: '0.14.0' }],
+        ])('loads the page again in %s', async (_, details) => {
+            expect(await backAfterForm(() => void Object.assign(globals.window as object, { __LAIRPORT__: details }))).toEqual(['get /notes']);
+        });
+
+        it.each([undefined, true, false])('leaves Inertia as it is in a browser, with refreshOnBack(%s)', async (refresh) => {
+            const remember = vi.spyOn((await (version === 3 ? import('@inertiajs/core') : import('inertia-core-2'))).router, 'remember');
+            const listen = vi.fn(EventTarget.prototype.addEventListener);
+            let heard: unknown[] = [];
+            const made = await backAfterForm(
+                () => {
+                    delete (globals.window as Record<string, unknown>).__TAURI_INTERNALS__;
+                    (globals.window as EventTarget).addEventListener = listen;
+                },
+                () => {
+                    heard = listen.mock.calls.map(([event]) => event);
+
+                    if (refresh !== undefined) {
+                        native.navigation.refreshOnBack(refresh);
+                    }
+                },
+            );
+
+            expect(made).toEqual([]);
+            // What the package itself listened for, before Inertia started.
+            expect(heard).not.toContain('popstate');
+            expect(remember).not.toHaveBeenCalled();
+            expect(JSON.stringify(trail)).not.toContain('last_form');
+            expect(shell.__lairportPage).toMatchObject({ url: '/notes', props: { notes: ['Milk'] } });
         });
     });
 
