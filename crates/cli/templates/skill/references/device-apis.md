@@ -404,7 +404,8 @@ A page reaches only the app's own files:
 - Store the `name` of a downloaded file, not its `path`: iOS can move the app's folder in an update. On the desktop a taken name becomes `report (1).pdf`, so use the `name` that `download` resolves.
 - `download` replaces a file of the same name on a phone, and not on the desktop. Pass `overwrite` to choose. On the desktop it never replaces a file in Downloads that this app didn't save.
 - `native.files.read`, `readText`, and `write` don't reach the desktop's Downloads. To read a download there, move it into the app's own folder first: `native.isDesktop() ? await native.files.move(path, name, { overwrite: true }) : path`.
-- Downloads carry no session cookie, so the page downloads its own routes through a `url::temporary_signed_route` URL behind `ValidateSignature`.
+- A plain `<a>` to a route that answers with a `Download` saves the file in Downloads on the desktop and on Android, with the session cookie, and sends the page the `lairport:download` event. An iPhone doesn't save it: call `native.files.download` there.
+- `native.files.download` carries no session cookie, so the page downloads its own routes through a `url::temporary_signed_route` URL behind `ValidateSignature`.
 - `upload` posts a `File` as a form with the session. It sends a file on the phone as the request's body, without the session, for `storage::temporary_upload_url`.
 - To let the user pick a file on a phone or in a browser, use `<input type="file">` and submit it with an Inertia form. `native.dialog.pickFile()` throws there. On the desktop it resolves a path for `native.files.read`, and `saveFile()` a path for `write`.
 - Every script on your pages can read and change what `fs` reaches. Ask the user before you turn it on.

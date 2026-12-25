@@ -94,7 +94,7 @@ export default function DownloadNotice() {
 }
 ```
 
-Only the desktop app sends this event. For a progress bar, or a download that also works on phones, use [`native.files.download`](/files/#downloading-files) instead.
+An Android app sends this event too, as [Links to a File](/files/#links-to-a-file) describes, and an iPhone doesn't. For a progress bar, or a download that works in every app, use [`native.files.download`](/files/#downloading-files) instead.
 
 ## Building the Installers
 

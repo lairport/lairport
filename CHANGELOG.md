@@ -262,6 +262,7 @@ This release ties offline requests to the user who made them, limits what a scri
 - TalkBack stays inside an open sheet, and VoiceOver names the header's Back button.
 - The macOS app downloads a link to a file, prints, and shows the offline page when it starts without a connection.
 - Google Play no longer hides an app that asks for the camera, microphone, or location from devices without that hardware, and `permissions.photos` no longer adds permissions that Google Play restricts.
+- On Android, a link to a file, such as a CSV export, saves it in Downloads and sends the page the `lairport:download` event, as in the desktop app. Before, the tap did nothing.
 - The offline page returns once the server is back, also when a server without `lairport-laravel` sends a `Cross-Origin-Resource-Policy` header. Before, only a restart of the app helped.
 
 #### Paid Plugins

@@ -104,18 +104,21 @@ export interface HeaderItems {
     menu?: HeaderItem[];
 }
 
-/** A download that ended in the desktop app, as the window event `lairport:download` gives it in `detail`. */
+/** A download that ended in the desktop or Android app, as the window event `lairport:download` gives it in `detail`. */
 export interface DesktopDownload {
     /** The address it came from. */
     url: string;
-    /** Where the file is on this computer, or `null` when the download failed. */
+    /**
+     * Where the file is on this device, or `null` when the download failed. The methods of
+     * `native.files` can reach it on the desktop, and not on a phone.
+     */
     path: string | null;
     success: boolean;
 }
 
 declare global {
     interface WindowEventMap {
-        /** A download of the page ended. Only the desktop app sends it. */
+        /** A download of the page ended. The desktop and Android apps send it, the latter from 0.14 on. */
         'lairport:download': CustomEvent<DesktopDownload>;
     }
 }

@@ -905,6 +905,23 @@ fn plugins_rs_opens_the_desktop_window() {
     assert!(plugins.contains("new CustomEvent('lairport:download', {{ detail: {detail} }})"), "{plugins}");
 }
 
+/// Android's WebView drops a link to a file unless the app takes it.
+#[test]
+fn the_android_app_downloads_a_link_to_a_file() {
+    let plugin = Config::parse(MINIMAL, "lairport.toml").unwrap().android_plugin();
+    let load = plugin.split("override fun load(webView: WebView) {").nth(1).unwrap();
+    assert!(load.split("webView.post {").next().unwrap().contains("webView.setDownloadListener"), "{plugin}");
+    for part in [
+        r#"request.addRequestHeader("Cookie", it)"#,
+        r#"Regex("filename\\*\\s*=\\s*UTF-8''([^;\\s]+)""#,
+        r#"Regex("[\\\\/:*?\"<>|\\p{Cntrl}]")"#,
+        "if (origin(webView.url ?: return) != appOrigin) return",
+        "new CustomEvent('lairport:download', { detail: $detail })",
+    ] {
+        assert!(plugin.contains(part), "{part}");
+    }
+}
+
 /// A server that is still on `@lairport/core` 0.13 sends its pages the old plugin names.
 #[test]
 fn plugins_rs_answers_the_names_from_before_0_14() {

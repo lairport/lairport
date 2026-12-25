@@ -3265,6 +3265,12 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
         val owner = activity as AppCompatActivity
         owner.onBackPressedDispatcher.addCallback(owner, back)
         takeRememberedPage()
+        webView.setDownloadListener { url, agent, disposition, type, _ ->
+            runCatching { saveDownload(url, agent, disposition, type) }.onFailure {
+                android.util.Log.e("Lairport", "${url.substringBefore('?')} can't be downloaded: ${it.message}")
+                downloadEnded(url, null)
+            }
+        }
         webView.post {
             dropUnsafeBridge(webView)
             askForWebViewUpdate()
@@ -3346,6 +3352,72 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
             paint(activity.resources.configuration)
             follow(webView)
         }
+    }
+
+    // The downloads on their way, by Android's ID for each, with the address each came from.
+    private val downloads = mutableMapOf<Long, String>()
+
+    // Saves a file the page links to in Downloads, as a browser does. The WebView leaves that to the
+    // app. Android's own service asks for the file again, with the page's cookies, shows it in the
+    // notifications, and never replaces another file.
+    private fun saveDownload(url: String, agent: String?, disposition: String?, type: String?) {
+        require(url.startsWith("https:") || url.startsWith("http:")) {
+            "Android saves only files that a server sends. Write this one with `native.files.write`."
+        }
+        val name = downloadName(url, disposition, type)
+        val request = android.app.DownloadManager.Request(Uri.parse(url))
+            .setTitle(name)
+            .setMimeType(type)
+            .setNotificationVisibility(android.app.DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+        agent?.let { request.addRequestHeader("User-Agent", it) }
+        android.webkit.CookieManager.getInstance().getCookie(url)?.let { request.addRequestHeader("Cookie", it) }
+        val folder = android.os.Environment.DIRECTORY_DOWNLOADS
+        // Before Android 10 the shared folder needs a permission, so the file goes in the app's own.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) request.setDestinationInExternalPublicDir(folder, name)
+        else request.setDestinationInExternalFilesDir(activity, folder, name)
+        val service = activity.getSystemService(Context.DOWNLOAD_SERVICE) as android.app.DownloadManager
+        if (downloads.isEmpty()) {
+            // Android's download app sends this, so it must reach the app from outside.
+            androidx.core.content.ContextCompat.registerReceiver(
+                activity.applicationContext,
+                downloadReceiver,
+                android.content.IntentFilter(android.app.DownloadManager.ACTION_DOWNLOAD_COMPLETE),
+                androidx.core.content.ContextCompat.RECEIVER_EXPORTED,
+            )
+        }
+        downloads[service.enqueue(request)] = url
+    }
+
+    private val downloadReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            val id = intent.getLongExtra(android.app.DownloadManager.EXTRA_DOWNLOAD_ID, -1)
+            val url = downloads.remove(id) ?: return
+            if (downloads.isEmpty()) context.unregisterReceiver(this)
+            val service = context.getSystemService(Context.DOWNLOAD_SERVICE) as android.app.DownloadManager
+            val path = service.query(android.app.DownloadManager.Query().setFilterById(id))?.use { row ->
+                if (!row.moveToFirst()) return@use null
+                val status = row.getInt(row.getColumnIndexOrThrow(android.app.DownloadManager.COLUMN_STATUS))
+                val file = row.getString(row.getColumnIndexOrThrow(android.app.DownloadManager.COLUMN_LOCAL_URI))
+                if (status == android.app.DownloadManager.STATUS_SUCCESSFUL) Uri.parse(file).path else null
+            }
+            downloadEnded(url, path)
+        }
+    }
+
+    // Tells the page, as the desktop app does. Another website's page has no use for the path.
+    private fun downloadEnded(url: String, path: String?) {
+        val webView = webView ?: return
+        if (origin(webView.url ?: return) != appOrigin) return
+        val detail = org.json.JSONObject().put("url", url).put("path", path ?: org.json.JSONObject.NULL).put("success", path != null)
+        webView.evaluateJavascript("window.dispatchEvent(new CustomEvent('lairport:download', { detail: $detail }))", null)
+    }
+
+    // The name the server gives the file. Android's own reader knows no `filename*`, which holds a
+    // name with letters outside ASCII.
+    private fun downloadName(url: String, disposition: String?, type: String?): String {
+        val exact = Regex("filename\\*\\s*=\\s*UTF-8''([^;\\s]+)", RegexOption.IGNORE_CASE).find(disposition ?: "")
+        val name = exact?.let { Uri.decode(it.groupValues[1]) } ?: android.webkit.URLUtil.guessFileName(url, disposition, type)
+        return name.replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "_").trimStart('.', ' ').ifEmpty { "download" }
     }
 
     // A WebView without message listeners can't tell which page calls native code, so an iframe of

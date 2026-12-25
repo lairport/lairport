@@ -374,7 +374,11 @@ On Android 11 and later, a file input with `capture` opens the photo picker unle
 
 ## A Download Link Does Nothing on a Phone
 
-A link to a file, such as an "Export CSV" button, saves the file in a browser and in the desktop app. In the phone app, the tap does nothing. Call `native.files.download` from the link instead, as [Links to a File](/files/#links-to-a-file) shows.
+A link to a file, such as an "Export CSV" button, saves the file in a browser, in the desktop app, and in an Android app built with Lairport 0.14 or later. Build an older Android app again with the newest version.
+
+An iPhone doesn't save the file. Call `native.files.download` from the link there, as [Links to a File](/files/#links-to-a-file) shows.
+
+If Android still saves nothing, look for the reason in the phone's log with `adb logcat -s Lairport`. A link to a `blob:` or `data:` address, which the page made itself, is one: write that file with [`native.files.write`](/files/#reading-and-writing-files).
 
 ## A Sign-In Popup Never Finishes
 

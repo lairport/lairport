@@ -167,7 +167,7 @@ Some calls don't throw in an app without them:
 
 ### Downloads in the desktop app
 
-The desktop app also sends the window event `lairport:download` when a download of the page ends. `path` is `null` when it failed:
+The desktop and Android apps also send the window event `lairport:download` when a download of the page ends, such as a link to a file. `path` is `null` when it failed:
 
 ```ts
 window.addEventListener('lairport:download', (event) => {

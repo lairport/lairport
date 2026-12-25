@@ -58,14 +58,18 @@ const isHere = files.some((file) => file.name === 'episode-12.mp3');
 
 ### Links to a File
 
-In a browser and in the desktop app, a link to a route that answers with laravel-rust's `Download` saves the file. In the phone app it doesn't: on Android the tap does nothing, and the page stays as it is. So give an export button a handler that calls `native.files.download` in the phone app:
+In a browser, in the desktop app, and on Android, a link to a route that answers with laravel-rust's `Download` saves the file in your user's Downloads folder. Use a plain `<a>`, not Inertia's `<Link>`. Android shows the file in the phone's notifications, where a tap opens it in an app that can read it. The page stays open and receives the [`lairport:download` event](/desktop-apps/#downloading-files) when the download ends.
+
+The link sends your session cookie, so it works for a route behind your login. Android asks your server for the file twice, so don't delete the file, or end its link, on the first request.
+
+An iPhone doesn't save the file. Give the link a handler that calls `native.files.download` there:
 
 ```tsx title="resources/js/pages/Posts/Index.tsx"
 import { native } from '@lairport/core';
 
 export default function Index({ export_url }: { export_url: string }) {
     const save = async (event: React.MouseEvent) => {
-        if (!native.isMobile()) {
+        if (native.platform() !== 'ios') {
             return;
         }
 
@@ -80,7 +84,9 @@ export default function Index({ export_url }: { export_url: string }) {
 }
 ```
 
-The route needs a signed URL, as [Downloading Your Own Routes](#downloading-your-own-routes) explains.
+This method needs a signed URL, as [Downloading Your Own Routes](#downloading-your-own-routes) explains.
+
+In an Android app built with Lairport 0.13 or earlier, the link does nothing. Before Android 10, the file goes in your app's own folder, and your user opens it from the notification.
 
 ### Naming the File
 
