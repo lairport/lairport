@@ -1,11 +1,11 @@
-## 🛫 Screenshots: 1 job did not run, 1 of 87 screens and 10 server checks need a look
+## 🛫 Screenshots: 1 job did not run, 11 server checks need a look
 
-✅ 78 match · ❌ 0 differ · 🆕 8 new · ⚠️ 1 errors · ⛔ 1 did not run · 🗄️ 463 of 473 server checks pass · **[Open the gallery](https://lairport.github.io/lairport/runs/51795353462/)**
+✅ 78 match · ❌ 0 differ · 🆕 22 new · ⚠️ 0 errors · ⛔ 1 did not run · 🗄️ 571 of 582 server checks pass · **[Open the gallery](https://lairport.github.io/lairport/runs/51795353462/)**
 
 | Kit | iOS simulator | iOS simulator, iPad | Android emulator | Android · cloud build | Android · deployed server | Android · new pages, last release's app | Android · app upgraded from the last release | macOS desktop | Windows desktop | Linux desktop |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Hybrid starter kit | ✅ ✅ ✅ ✅ ✅ ✅ ✅ ✅ | 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 | ✅ ✅ ✅ ✅ ✅ ✅ ✅ ✅ ✅ | ✅ ✅ ✅ ✅ ✅ ✅ ✅ ✅ ✅ | ✅ ✅ ✅ ✅ ✅ ✅ ✅ ✅ ✅ | ✅ ✅ ✅ ✅ ✅ ✅ ✅ ✅ ✅ | ✅ ✅ ✅ ✅ ✅ ✅ ✅ ✅ ✅ | ✅ ✅ ✅ ✅ ✅ ✅ | ✅ ✅ ✅ ✅ ✅ ✅ | ✅ ✅ ✅ ✅ ✅ ✅ |
-| Native starter kit | ⛔ | — | ⚠️ | — | — | — | — | — | — | — |
+| Native starter kit | ⛔ | — | 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 | — | — | — | — | — | — | — |
 | huis, an open source household app | — | — | ✅ ✅ ✅ ✅ ✅ | — | — | — | — | — | — | — |
 | dont-text-them, an open source game | — | — | ✅ ✅ | — | — | — | — | — | — | — |
 | Tabs, sheets, Back and a lost server | ❌ | ❌ | ❌ | — | — | — | — | — | — | ✅ |
@@ -412,12 +412,134 @@
 
 </details>
 
-<details open><summary><b>Native starter kit · Android emulator</b> ⚠️</summary>
+<details open><summary><b>Native starter kit · Android emulator</b> 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕</summary>
 
 <table><tr><th>Screen</th><th>Reference</th><th>This run</th><th>Difference</th></tr>
-<tr><td><b>The check</b><br>⚠️ Error<br><sub>The app never loaded a page; see the platform log in the artifact.</sub></td><td>—</td><td>—</td><td>—</td></tr>
+<tr><td><b>Log in, a native screen</b><br>🆕 New, no reference yet</td><td>—</td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51795353462/native/android/login.png" width="150" alt="This run"></td><td>—</td></tr>
+<tr><td><b>Register, a native screen without the header</b><br>🆕 New, no reference yet</td><td>—</td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51795353462/native/android/register.png" width="150" alt="This run"></td><td>—</td></tr>
+<tr><td><b>Verify email, a native screen</b><br>🆕 New, no reference yet</td><td>—</td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51795353462/native/android/verify-email.png" width="150" alt="This run"></td><td>—</td></tr>
+<tr><td><b>Forgot password, a native screen</b><br>🆕 New, no reference yet</td><td>—</td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51795353462/native/android/forgot-password.png" width="150" alt="This run"></td><td>—</td></tr>
+<tr><td><b>Reset password, a native screen</b><br>🆕 New, no reference yet</td><td>—</td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51795353462/native/android/reset-password.png" width="150" alt="This run"></td><td>—</td></tr>
+<tr><td><b>Dashboard, a native screen with the user's name from its props</b><br>🆕 New, no reference yet</td><td>—</td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51795353462/native/android/dashboard.png" width="150" alt="This run"></td><td>—</td></tr>
+<tr><td><b>Notes, a native list</b><br>🆕 New, no reference yet</td><td>—</td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51795353462/native/android/notes.png" width="150" alt="This run"></td><td>—</td></tr>
+<tr><td><b>Profile settings, a native screen with the user's email</b><br>🆕 New, no reference yet</td><td>—</td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51795353462/native/android/settings.png" width="150" alt="This run"></td><td>—</td></tr>
+<tr><td><b>Password settings, a native screen</b><br>🆕 New, no reference yet</td><td>—</td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51795353462/native/android/password.png" width="150" alt="This run"></td><td>—</td></tr>
+<tr><td><b>Appearance settings, a native screen</b><br>🆕 New, no reference yet</td><td>—</td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51795353462/native/android/appearance.png" width="150" alt="This run"></td><td>—</td></tr>
+<tr><td><b>Dark on the native appearance screen</b><br>🆕 New, no reference yet</td><td>—</td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51795353462/native/android/appearance-dark.png" width="150" alt="This run"></td><td>—</td></tr>
+<tr><td><b>Dashboard in dark mode</b><br>🆕 New, no reference yet</td><td>—</td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51795353462/native/android/dashboard-dark.png" width="150" alt="This run"></td><td>—</td></tr>
+<tr><td><b>Settings with a larger text size</b><br>🆕 New, no reference yet</td><td>—</td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51795353462/native/android/settings-large-text.png" width="150" alt="This run"></td><td>—</td></tr>
+<tr><td><b>Notes, right to left</b><br>🆕 New, no reference yet</td><td>—</td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51795353462/native/android/notes-rtl.png" width="150" alt="This run"></td><td>—</td></tr>
 </table>
 
+- ✅ Registering on the native screen asks for a verified email
+- ✅ Registering creates the user on the server
+- ✅ The native screen sends another verification link
+- ✅ With a verified email, the native dashboard opens
+- ✅ With a verified email, the native dashboard opens
+- ✅ Log out on the native settings screen opens the login screen
+- ✅ Log out on the native settings screen signs the app out
+- ✅ After a log out, the phone keeps no page
+- ✅ The native screen sends a reset link
+- ✅ Reset password, a native screen
+- ✅ The reset screen saves a new password and opens the login screen
+- ✅ The reset screen saves a new password and opens the login screen
+- ✅ A wrong password on the native login screen shows the error
+- ✅ The right password on the native login screen opens the dashboard
+- ✅ The right password on the native login screen opens the dashboard
+- ✅ Of the native pages, the phone keeps only the dashboard
+- ✅ A deep link with odd characters opens its page
+- ✅ That link's page is the native dashboard
+- ✅ That link's page is the native dashboard
+- ✅ The native list says that it is empty
+- ✅ New note opens the native form
+- ✅ The native form saves a note
+- ✅ The note is on the server
+- ✅ Back from a new note opens the list, not the form
+- ✅ Back from a new note opens the list, not the form
+- ✅ A form on a slow server is saved
+- ✅ Two taps on its button sent it once
+- ✅ A form without an answer says so and keeps its text
+- ✅ A form without an answer says so and keeps its text
+- ✅ A form without an answer says so and keeps its text
+- ✅ The same form goes through once the server answers
+- ✅ It had the same idempotency key again
+- ✅ Its note is on the server once
+- ✅ The search shows only the note it finds, with no step for Back
+- ✅ The search shows only the note it finds, with no step for Back
+- ✅ The search shows only the note it finds, with no step for Back
+- ✅ A tap on the note opens it
+- ✅ Edit opens the native form
+- ✅ The native form changes a note
+- ✅ The change is on the server
+- ✅ Deleting a note asks first
+- ✅ Cancel closes the question
+- ✅ Cancel keeps the note
+- ✅ The question deletes the note and opens the list
+- ✅ The question deletes the note and opens the list
+- ✅ The note is gone from the server
+- ✅ Notes, a native list
+- ✅ Notes, a native list
+- ✅ Scrolling loads the second page, with no step for Back
+- ✅ Scrolling loads the second page, with no step for Back
+- ✅ Row 30 opens its note
+- ✅ Row 30 opens its note
+- ✅ Back returns to row 30
+- ✅ Back returns to row 30
+- ✅ Row 15 opens its note
+- ✅ Row 15 opens its note
+- ✅ Another tab opens over the note
+- ✅ The tab returns to the note
+- ✅ Back returns to row 15 after a visit to another tab
+- ✅ Back returns to row 15 after a visit to another tab
+- ✅ The app starts again with the new rules
+- ✅ Row 30 opens its note in a sheet
+- ✅ Row 30 opens its note in a sheet
+- ✅ Closing the sheet returns to row 30
+- ✅ Closing the sheet returns to row 30
+- ✅ The app starts again with the kit's own rules
+- ✅ A native form sends a file of 2 MB to a PATCH route
+- ✅ A native form sends a file of 2 MB to a PATCH route
+- ✅ The server got every byte of the file
+- ✅ A native form refuses a file of 11 MB and says why
+- ✅ A native form refuses a file of 11 MB and says why
+- ✅ The file of 11 MB never left the phone
+- ✅ Profile settings, a native screen with the user's email
+- ✅ The native profile screen saves
+- ✅ Saving the profile updates the user on the server
+- ✅ An error for a field that the screen doesn't draw shows on it
+- ✅ Its button opens the web page
+- ✅ A dashboard whose props don't fit the screen opens as the web page
+- ✅ A plain page at a native path shows within a second
+- ✅ The login page of another origin gets no native screen
+- ✅ The app's own server has its native screens again
+- ✅ The native password screen changes the password
+- ✅ The app logs out to try the login form
+- ✅ A page without a server opens the offline page
+- ✅ That page opens once the server answers
+- ✅ A server error shows its message and keeps the typed email
+- ✅ A server error shows its message and keeps the typed email
+- ✅ A server error shows its message and keeps the typed email
+- ✅ Too many logins shows its message and keeps the typed email
+- ✅ Too many logins shows its message and keeps the typed email
+- ✅ Too many logins shows its message and keeps the typed email
+- ✅ A closed connection shows its message and keeps the typed email
+- ✅ A closed connection shows its message and keeps the typed email
+- ✅ A closed connection shows its message and keeps the typed email
+- ✅ An expired page shows its message and keeps the typed email
+- ✅ An expired page shows its message and keeps the typed email
+- ✅ An expired page shows its message and keeps the typed email
+- ✅ The same form logs in once the server takes it
+- ✅ The same form logs in once the server takes it
+- ✅ Appearance settings, a native screen
+- ✅ The native dashboard shows again after Android makes the activity again
+- ✅ Deleting the account asks first
+- ✅ Cancel closes the delete dialog
+- ✅ Cancel keeps the account
+- ✅ A wrong password shows in the delete dialog
+- ❌ The delete dialog deletes the account and opens the login screen (expected `/login, drawn by the native screen`, got `/notes, drawn by the native screen`)
+- ✅ Deleting the account removes the user on the server
+- ✅ After that, the phone keeps no page of the account
+- ✅ No session or CSRF cookie in the device log
 
 </details>
 
