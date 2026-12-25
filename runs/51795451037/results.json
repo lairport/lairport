@@ -1,0 +1,51 @@
+{
+  "run": "51795451037",
+  "commit": "cf10aee62318986aa0cd6cdde1029cb4937c83b4",
+  "totals": {
+    "pass": 0,
+    "fail": 0,
+    "new": 0,
+    "error": 1,
+    "missing": 1
+  },
+  "problems": {
+    "missing": [
+      "Hybrid starter kit · iOS 16.4 simulator did not run."
+    ],
+    "checks": [],
+    "screens": [
+      "Native starter kit · iOS 16.4 simulator · The check: Error."
+    ],
+    "new": []
+  },
+  "jobs": [
+    {
+      "kit": "hybrid",
+      "platform": "ios-16.4",
+      "missing": true,
+      "screens": [
+        {
+          "name": "run",
+          "label": "The check",
+          "status": "missing"
+        }
+      ],
+      "checks": []
+    },
+    {
+      "kit": "native",
+      "platform": "ios-16.4",
+      "commit": "cf10aee62318986aa0cd6cdde1029cb4937c83b4",
+      "screens": [
+        {
+          "name": "run",
+          "label": "The check",
+          "status": "error",
+          "message": "The app never loaded a page; see the platform log in the artifact."
+        }
+      ],
+      "checks": [],
+      "error": "The app never loaded a page; see the platform log in the artifact."
+    }
+  ]
+}
