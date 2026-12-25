@@ -4,7 +4,7 @@ Every Lairport release ships the same version of `lairport` (the CLI), `lairport
 
 New features are Alpha until the [status page](https://docs.lairport.app/status/) says otherwise.
 
-## [v0.14.0](https://github.com/lairport/lairport/compare/v0.13.1...v0.14.0) - Unreleased
+## [v0.14.0](https://github.com/lairport/lairport/compare/v0.13.1...v0.14.0) - 2026-12-25
 
 `lairport`, `lairport-laravel`, `lairport-config`, `@lairport/core`, and `lairport-cli` 0.14.0. New free plugin `lairport-transfer` 0.1.0-alpha.1. The free plugins `lairport-browser`, `lairport-camera`, `lairport-device`, `lairport-keyboard`, `lairport-media`, `lairport-microphone`, `lairport-review`, and `lairport-share`, with their JavaScript packages, are 0.2.0-alpha.1, and the six paid plugins are 0.2.0.
 
