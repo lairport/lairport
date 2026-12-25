@@ -268,6 +268,7 @@ This release ties offline requests to the user who made them, limits what a scri
 - On Android, a file field opens its picker again after a page loaded behind an open picker, such as from a notification or a reload by Vite. Before, no file field worked until the app restarted.
 - A page that can't load although the server answers, such as one that redirects to itself, no longer says "You're offline". The offline page has its own text for it, and the phone's log names the reason.
 - The offline page returns once the server is back, also when a server without `lairport-laravel` sends a `Cross-Origin-Resource-Policy` header. Before, only a restart of the app helped.
+- On Android, Back no longer goes round in a loop between two pages when one of them is a `<dialog>` with its own URL that visits the other as it closes. When Back opened that page and the user hasn't touched it since, the next Back goes one page further back.
 
 #### Paid Plugins
 

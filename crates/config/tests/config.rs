@@ -4601,7 +4601,7 @@ fn closing_a_sheet_returns_to_the_page_under_it() {
     assert!(close.contains("history.go(${under - history.currentIndex})"), "{close}");
     // The phone's Back still goes one page back.
     assert!(android.contains("override fun handleOnBackPressed() = goBack()"));
-    assert!(between(&android, "    private fun goBack() {", "\n    }\n").contains("history.go($steps)"));
+    assert!(between(&android, "    private fun goBack() {", "\n    }\n").contains("${UNTOUCHED}history.go($steps)"));
 }
 
 /// Tabs opened the last user's pages after a logout, in apps without native screens too.

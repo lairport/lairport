@@ -4878,7 +4878,7 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
                 // added without a tap, which every visit a tab starts is.
                 history.currentIndex + steps >= 0 -> {
                     if (sheet == null) turn = Turn(page.toString(), previous)
-                    webView.evaluateJavascript("history.go($steps)", null)
+                    webView.evaluateJavascript("${UNTOUCHED}history.go($steps)", null)
                 }
                 sheet != null -> openFirstTab(webView)
                 else -> leave()
@@ -5010,7 +5010,9 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
         // does, else asks the page's `native.app.onBack` handlers, and says whether any of them
         // took the Back. WebViews older than popover support have neither popovers nor dialogs.
         // Manual popovers (such as @ui-sdk / Radix menus and sheets) count only when they are
-        // dialogs or menus, so toast stacks stay out of Back's way.
+        // dialogs or menus, so toast stacks stay out of Back's way. A dialog on a page that Back
+        // opened, and that the user hasn't touched since, is the page itself. Closing it can visit
+        // the page before, and Back would go between the two without end.
         const val CLOSE_DIALOG = """(() => {
             const isOverlay = (el) => {
                 if (el.getAttribute('popover') !== 'manual') return true;
@@ -5029,11 +5031,23 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
                 return true;
             }
             const dialog = [...document.querySelectorAll('dialog:modal')].pop();
-            if (!dialog) return window.__lairportBack ? window.__lairportBack() === true : false;
+            if (!dialog || window.__lairportUntouched) return window.__lairportBack ? window.__lairportBack() === true : false;
             if (dialog.requestClose) dialog.requestClose();
             else if (dialog.dispatchEvent(new Event('cancel', { cancelable: true }))) dialog.close();
             return true;
         })()"""
+
+        // Runs as Back goes through the history. TalkBack sends only the click.
+        const val UNTOUCHED = """(() => {
+            const kinds = ['pointerdown', 'keydown', 'click'];
+            const touched = (event) => {
+                if (!event.isTrusted) return;
+                window.__lairportUntouched = false;
+                for (const kind of kinds) removeEventListener(kind, touched, true);
+            };
+            window.__lairportUntouched = true;
+            for (const kind of kinds) addEventListener(kind, touched, true);
+        })();"""
     }
 
     // Whether the page shows a modal <dialog> or a popover, which each page sends as it changes.
