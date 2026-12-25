@@ -4,6 +4,22 @@ Every Lairport release ships the same version of `lairport` (the CLI), `lairport
 
 New features are Alpha until the [status page](https://docs.lairport.app/status/) says otherwise.
 
+## [v0.14.1](https://github.com/lairport/lairport/compare/v0.14.0...v0.14.1) - 2026-12-25
+
+`lairport`, `lairport-laravel`, `lairport-config`, `@lairport/core`, and `lairport-cli` 0.14.1.
+
+### Upgrading
+
+- Run `cargo install lairport --locked --force` and `lairport upgrade`, then build your app again. The Android fixes are in the app itself, so your users get them with the new build. Your server needs no deploy.
+
+### Fixed
+
+- On Android, a list that scrolls inside the page scrolls back up, and a drawing canvas or a map takes a stroke down. Before, pull to refresh took that swipe and reloaded the page, when the page itself couldn't scroll, such as a chat under a header. An element with `touch-action: none` keeps the pull too. If you set `pull_to_refresh = false` for such a page, you can remove that rule after your users have the new build.
+- On Android, Back closes the open list of a select from packages such as Radix and Reka UI, as it closes their dialogs and menus. Before, Back left the page.
+- `lairport build` no longer stops with `icon ... is not RGBA` when `resources/native/icon.png` has no alpha channel. `lairport sync` gives the app's copy one, and leaves your picture as it is.
+- On Android, the phone's own "Web page not available" page shows less often before your offline page when the connection is gone.
+- The troubleshooting page says what to do about [`window.print()`](https://docs.lairport.app/troubleshooting/#windowprint-does-nothing-on-android) and a [PDF in a frame](https://docs.lairport.app/troubleshooting/#a-pdf-stays-blank-on-android), which Android's WebView doesn't support.
+
 ## [v0.14.0](https://github.com/lairport/lairport/compare/v0.13.1...v0.14.0) - 2026-12-25
 
 `lairport`, `lairport-laravel`, `lairport-config`, `@lairport/core`, and `lairport-cli` 0.14.0. New free plugin `lairport-transfer` 0.1.0-alpha.1. The free plugins `lairport-browser`, `lairport-camera`, `lairport-device`, `lairport-keyboard`, `lairport-media`, `lairport-microphone`, `lairport-review`, and `lairport-share`, with their JavaScript packages, are 0.2.0-alpha.1, and the six paid plugins are 0.2.0.
