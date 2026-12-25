@@ -509,9 +509,11 @@ async function screen(step, landed) {
     try {
         // The native header and tab bar update after the page; give them a moment.
         await sleep(1500);
+        // Before the screenshot: a slow one holds up the page's reports to the proxy, and the last
+        // one is then too old to count.
+        words.set(step.screen, proxy.where()?.word ?? null);
         const raw = await device.screenshot();
         writeFileSync(join(out, `${step.screen}.full.png`), raw);
-        words.set(step.screen, proxy.where()?.word ?? null);
         Object.assign(entry, await compare(raw, join(references, `${step.screen}.png`), out, step.screen, step.tolerance));
         if (!landed) {
             entry.status = 'error';
