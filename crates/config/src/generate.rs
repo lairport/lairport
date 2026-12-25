@@ -3740,7 +3740,7 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
             // Every other error is the connection's.
             leave(view, url, if (brokenPage.any { it in cause }) "failed" else "offline", cause)
         }
-        // Goes at once, before Chromium's own error page shows.
+        // Goes at once, because Chromium's own error page is on its way too.
         private fun leave(view: WebView, url: String, reason: String, cause: String) {
             android.util.Log.e("Lairport", "The page ${Uri.parse(url).path} can't open: $cause")
             // After a redirect, the load ends under its first address.
