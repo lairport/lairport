@@ -7082,7 +7082,7 @@ function refreshAfterForms(router: InertiaRouter, screen: Pick<InertiaRouter, 'r
             // The user didn't ask for this visit. So when it fails, the page stays as it was, without
             // Inertia's error dialog or the offline page. Your app's own error page still shows.
             screen.reload({
-                // A list with more rows than its first page starts again at its top.
+                // A list with more rows than its first page loads them again, a page at a time.
                 reset: Object.keys(page.scrollProps ?? {}),
                 onHttpException: ({ status, headers }) => {
                     if (headers['x-inertia'] === undefined) {

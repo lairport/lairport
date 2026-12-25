@@ -6572,6 +6572,21 @@ fn a_native_page_hides_until_its_screen_draws_or_none_can() {
     assert!(finished.contains("self?.follow()"), "{finished}");
 }
 
+/// After a form, the page behind is the form, so Back opened the list with a visit, and a page that
+/// `native.navigation.refreshOnBack` leaves out lost its rows and its place.
+#[test]
+fn back_in_a_tab_goes_through_the_history_past_a_form_on_android() {
+    let android = Config::parse(MINIMAL, "lairport.toml").unwrap().android_plugin();
+    let back = between(&android, "    private fun backInTab(", "\n    }\n");
+    let steps =
+        "if (steps != null) webView.evaluateJavascript(\"history.go($steps)\", null) else returnTo(webView, page)";
+    assert!(back.contains(steps), "{back}");
+    // The nearest entry behind this page, never this page or one ahead of it.
+    let behind = between(&android, "    private fun stepsBack(", "\n\n");
+    assert!(behind.contains("(history.currentIndex - 1 downTo 0).firstOrNull {"), "{behind}");
+    assert!(behind.contains("?.let { it - history.currentIndex }"), "{behind}");
+}
+
 /// Back from a row showed the list at its top.
 #[test]
 fn back_shows_a_native_screen_where_the_user_left_it() {

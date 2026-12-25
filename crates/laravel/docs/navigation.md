@@ -123,9 +123,11 @@ A visit with Inertia's `replace` option takes the place of the page before it, s
 
 ### Going Back After a Form
 
-Inertia shows the last page the way the user left it, at the same scroll position. After a form, that page can be out of date, such as a list that still has the note the user just deleted. So when any form was sent since the page came, Back in the app shows the page and asks your server for it again. A list made with `inertia::scroll` then starts again from its first page. It starts at the top, so a user who was far down the list loses their place. When the server can't be reached, the old page stays.
+Inertia shows the last page the way the user left it, at the same scroll position. After a form, that page can be out of date, such as a list that still has the note the user just deleted. So when any form was sent since the page came, Back in the app shows the page and asks your server for it again. A list made with `inertia::scroll` keeps the user's place and loads its rows again, with one request for each page of rows down to there. When the server can't be reached, the old page stays.
 
-To keep a long list in place, leave its page out in `app.tsx`, or `app.ts` for Vue:
+On iOS, and in Android apps built before Lairport 0.14, this differs in one case, in an app with tabs. After a form on a page of its own, such as an edit page, the form is between the list and the page the user is on. Back then opens the list as a new visit, at its top, whatever you choose below.
+
+To save those requests on a long list, leave its page out in `app.tsx`, or `app.ts` for Vue:
 
 ```ts
 import { native } from '@lairport/core';

@@ -4870,7 +4870,7 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
             val steps = if (failedVisitBehind) -2 else -1
             when {
                 onConnectPage(webView) -> leave()
-                sheet == null && page.host != "lairport.localhost" && backInTab(webView, previous) -> Unit
+                sheet == null && page.host != "lairport.localhost" && backInTab(webView, history) -> Unit
                 // Back on a server's first page returns to the connect page.
                 currentTab == 0 && sheet == null && page.host != "lairport.localhost" ->
                     if (picksServer) changeServer(webView) else leave()
@@ -4898,15 +4898,17 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
 
     // Back on a tab's page goes down that tab's stack, then from another tab's own page to the
     // first tab, as Material apps do, and from the first tab's own page out of the app.
-    private fun backInTab(webView: WebView, previous: String?): Boolean {
+    private fun backInTab(webView: WebView, history: WebBackForwardList): Boolean {
         val tab = currentTab ?: return false
         val stack = stacks[tab].orEmpty()
         if (stack.size > 1) {
             stacks[tab] = stack.dropLast(1)
             val page = stack[stack.size - 2]
             turn = webView.url?.let { Turn(it, page) }
-            // The WebView's own history keeps the page's scroll position, so it goes back when it agrees.
-            if (previous == page) webView.evaluateJavascript("history.back()", null) else returnTo(webView, page)
+            // The WebView's own history keeps the page's scroll position, so it goes back when it has the
+            // page. Other pages can be between, such as a form that led back to the page it came from.
+            val steps = stepsBack(history, page)
+            if (steps != null) webView.evaluateJavascript("history.go($steps)", null) else returnTo(webView, page)
             return true
         }
         if (tab == 0) return false
@@ -4914,6 +4916,11 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
         if (first != null) returnTo(webView, first) else open(webView, tabs[0])
         return true
     }
+
+    // How far behind this page the history last had `page`, such as -1, or null when it has it nowhere.
+    private fun stepsBack(history: WebBackForwardList, page: String): Int? =
+        (history.currentIndex - 1 downTo 0).firstOrNull { history.getItemAtIndex(it)?.url == page }
+            ?.let { it - history.currentIndex }
 
     private fun returnTo(webView: WebView, page: String) {
         visit(webView, page, false)
