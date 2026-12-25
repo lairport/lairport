@@ -1,10 +1,10 @@
-## 🛫 Screenshots: 2 jobs did not run, 2 of 83 screens and 50 server checks need a look
+## 🛫 Screenshots: 1 job did not run, 2 of 89 screens and 49 server checks need a look
 
-✅ 46 match · ❌ 0 differ · 🆕 35 new · ⚠️ 2 errors · ⛔ 2 did not run · 🗄️ 530 of 580 server checks pass · **[Open the gallery](https://lairport.github.io/lairport/runs/51763706448/)**
+✅ 52 match · ❌ 0 differ · 🆕 35 new · ⚠️ 2 errors · ⛔ 1 did not run · 🗄️ 549 of 598 server checks pass · **[Open the gallery](https://lairport.github.io/lairport/runs/51763706448/)**
 
 | Kit | iOS simulator | iOS simulator, iPad | Android emulator | Android · new pages, last release's app | Android · app upgraded from the last release | macOS desktop | Windows desktop | Linux desktop |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Hybrid starter kit | ⛔ | 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 | ✅ ✅ ✅ ✅ ✅ ✅ ✅ ✅ ✅ | ✅ ✅ ✅ ✅ ✅ ✅ ✅ ✅ ✅ | ✅ ✅ ✅ ✅ ✅ ✅ ✅ ✅ ✅ | ⛔ | ✅ ✅ ✅ ✅ ✅ ✅ | ✅ ✅ ✅ ✅ ✅ ✅ |
+| Hybrid starter kit | ⛔ | 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 | ✅ ✅ ✅ ✅ ✅ ✅ ✅ ✅ ✅ | ✅ ✅ ✅ ✅ ✅ ✅ ✅ ✅ ✅ | ✅ ✅ ✅ ✅ ✅ ✅ ✅ ✅ ✅ | ✅ ✅ ✅ ✅ ✅ ✅ | ✅ ✅ ✅ ✅ ✅ ✅ | ✅ ✅ ✅ ✅ ✅ ✅ |
 | Native starter kit | 🆕 🆕 🆕 ⚠️ ⚠️ 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 | — | 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 | — | — | — | — | — |
 | huis, an open source household app | — | — | ✅ ✅ ✅ ✅ ✅ | — | — | — | — | — |
 | dont-text-them, an open source game | — | — | ✅ ✅ | — | — | — | — | — |
@@ -174,12 +174,37 @@
 
 </details>
 
-<details open><summary><b>Hybrid starter kit · macOS desktop</b> ⛔</summary>
+<details><summary><b>Hybrid starter kit · macOS desktop</b> ✅ ✅ ✅ ✅ ✅ ✅</summary>
 
 <table><tr><th>Screen</th><th>Reference</th><th>This run</th><th>Difference</th></tr>
-<tr><td><b>The check</b><br>⛔ Did not run</td><td>—</td><td>—</td><td>—</td></tr>
+<tr><td><b>Log in</b><br>✅ Matches<br><sub>0.04% of pixels differ</sub></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51763706448/hybrid/desktop-macos/login.reference.png" width="150" alt="Reference"></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51763706448/hybrid/desktop-macos/login.png" width="150" alt="This run"></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51763706448/hybrid/desktop-macos/login.diff.png" width="150" alt="Difference"></td></tr>
+<tr><td><b>Dashboard, with the native header and tab bar</b><br>✅ Matches<br><sub>0.00% of pixels differ</sub></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51763706448/hybrid/desktop-macos/dashboard.reference.png" width="150" alt="Reference"></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51763706448/hybrid/desktop-macos/dashboard.png" width="150" alt="This run"></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51763706448/hybrid/desktop-macos/dashboard.diff.png" width="150" alt="Difference"></td></tr>
+<tr><td><b>Settings</b><br>✅ Matches<br><sub>0.00% of pixels differ</sub></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51763706448/hybrid/desktop-macos/settings.reference.png" width="150" alt="Reference"></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51763706448/hybrid/desktop-macos/settings.png" width="150" alt="This run"></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51763706448/hybrid/desktop-macos/settings.diff.png" width="150" alt="Difference"></td></tr>
+<tr><td><b>Safe areas</b><br>✅ Matches<br><sub>0.00% of pixels differ</sub></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51763706448/hybrid/desktop-macos/insets.reference.png" width="150" alt="Reference"></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51763706448/hybrid/desktop-macos/insets.png" width="150" alt="This run"></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51763706448/hybrid/desktop-macos/insets.diff.png" width="150" alt="Difference"></td></tr>
+<tr><td><b>Settings with a larger text size</b><br>✅ Matches<br><sub>0.00% of pixels differ</sub></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51763706448/hybrid/desktop-macos/settings-large-text.reference.png" width="150" alt="Reference"></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51763706448/hybrid/desktop-macos/settings-large-text.png" width="150" alt="This run"></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51763706448/hybrid/desktop-macos/settings-large-text.diff.png" width="150" alt="Difference"></td></tr>
+<tr><td><b>Dashboard, right to left</b><br>✅ Matches<br><sub>0.00% of pixels differ</sub></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51763706448/hybrid/desktop-macos/dashboard-rtl.reference.png" width="150" alt="Reference"></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51763706448/hybrid/desktop-macos/dashboard-rtl.png" width="150" alt="This run"></td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51763706448/hybrid/desktop-macos/dashboard-rtl.diff.png" width="150" alt="Difference"></td></tr>
 </table>
 
+- ✅ Registering creates the user on the server
+- ✅ Saving the profile updates the user on the server
+- ✅ A page whose script is gone is loaded in full, and shows the error screen
+- ✅ Try again loads that page again
+- ✅ Try again opens the page once its script is back
+- ✅ A page that fails on the server shows the Error page
+- ✅ Home on the Error page opens the dashboard
+- ✅ The page fails again
+- ✅ Try again on the Error page opens the page once the server works
+- ✅ A form that gets a 500 keeps the page and its text
+- ✅ The form that got a 500 was sent once
+- ✅ A form that gets a 502 keeps the page and its text
+- ✅ The form that got a 502 was sent once
+- ✅ A page that gets a proxy's 502 opens the offline page
+- ✅ That page opens once the server answers
+- ✅ The app's own pages can call native code
+- ✅ A page on another origin cannot call native code
+- ✅ 100vh is the window height, not 0
+- ✅ No session or CSRF cookie in the device log
+- ✅ Deleting the account removes the user on the server
 
 </details>
 
@@ -297,14 +322,12 @@
 - ✅ Back from a new note opens the list, not the form
 - ✅ A form on a slow server is saved
 - ✅ Two taps on its button sent it once
-- ✅ A form without an answer says so and keeps its text
-- ✅ A form without an answer says so and keeps its text
-- ✅ A form without an answer says so and keeps its text
+- ❌ A form without an answer says so and keeps its text (expected `the control to answer`, got `The body field held "A dozen" after typing.`)
 - ✅ The same form goes through once the server answers
-- ✅ It had the same idempotency key again
+- ❌ It had the same idempotency key again (expected `one key for more than one POST /notes`, got `1 with 45e155ae-c399-4ab8-93d9-1dfc377ede05`)
 - ✅ Its note is on the server once
-- ❌ The search shows only the note it finds, with no step for Back (expected `Buy milk on the native screen`, got `App | Notes | Welcome back, Ada Lovelace. | Latest notes | You have no notes yet. | All notes | Settings | Log out | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Buy bread | Note saved. | One loaf. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | New note | Title | Title | Buy eggs | Note | Note | A dozen. | Vertical scroll bar, 1 page | 0% | Save | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Buy eggs | Note saved. | A dozen. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Notes | Search | Milk | New note | No notes match “Milk”., Try another word. | No notes match “Milk”. | Try another word. | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Tab Bar | Home | home | Notes | inbox | Settings | gearshape | Typing Predictions | “Milk” | Milkshake | Milky | Padding-Left | Padding-Right | Padding-Left | Padding-Right | Padding-Left | Padding-Right | q | w | e | r | t | y | u | i | o | p | a | s | d | f | g | h | j | k | l | shift | z | x | c | v | b | n | m | delete | numbers |   | search`)
-- ❌ The search shows only the note it finds, with no step for Back (expected `no Buy bread on the native screen`, got `App | Notes | Welcome back, Ada Lovelace. | Latest notes | You have no notes yet. | All notes | Settings | Log out | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Buy bread | Note saved. | One loaf. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | New note | Title | Title | Buy eggs | Note | Note | A dozen. | Vertical scroll bar, 1 page | 0% | Save | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Buy eggs | Note saved. | A dozen. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Notes | Search | Milk | New note | No notes match “Milk”., Try another word. | No notes match “Milk”. | Try another word. | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Tab Bar | Home | home | Notes | inbox | Settings | gearshape | Typing Predictions | “Milk” | Milkshake | Milky | Padding-Left | Padding-Right | Padding-Left | Padding-Right | Padding-Left | Padding-Right | q | w | e | r | t | y | u | i | o | p | a | s | d | f | g | h | j | k | l | shift | z | x | c | v | b | n | m | delete | numbers |   | search`)
+- ❌ The search shows only the note it finds, with no step for Back (expected `Buy milk on the native screen`, got `App | Notes | Welcome back, Ada Lovelace. | Latest notes | You have no notes yet. | All notes | Settings | Log out | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Buy bread | Note saved. | One loaf. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | New note | Title | Title | Buy eggs | Note | Note | A dozen | Vertical scroll bar, 1 page | 0% | Save | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Buy eggs | Note saved. | A dozen | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Notes | Search | Milk | New note | No notes match “Milk”., Try another word. | No notes match “Milk”. | Try another word. | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Tab Bar | Home | home | Notes | inbox | Settings | gearshape | Typing Predictions | “Milk” | Milkshake | Milky | Padding-Left | Padding-Right | Padding-Left | Padding-Right | Padding-Left | Padding-Right | q | w | e | r | t | y | u | i | o | p | a | s | d | f | g | h | j | k | l | shift | z | x | c | v | b | n | m | delete | numbers |   | search`)
+- ❌ The search shows only the note it finds, with no step for Back (expected `no Buy bread on the native screen`, got `App | Notes | Welcome back, Ada Lovelace. | Latest notes | You have no notes yet. | All notes | Settings | Log out | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Buy bread | Note saved. | One loaf. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | New note | Title | Title | Buy eggs | Note | Note | A dozen | Vertical scroll bar, 1 page | 0% | Save | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Buy eggs | Note saved. | A dozen | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Notes | Search | Milk | New note | No notes match “Milk”., Try another word. | No notes match “Milk”. | Try another word. | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Tab Bar | Home | home | Notes | inbox | Settings | gearshape | Typing Predictions | “Milk” | Milkshake | Milky | Padding-Left | Padding-Right | Padding-Left | Padding-Right | Padding-Left | Padding-Right | q | w | e | r | t | y | u | i | o | p | a | s | d | f | g | h | j | k | l | shift | z | x | c | v | b | n | m | delete | numbers |   | search`)
 - ❌ The search shows only the note it finds, with no step for Back (expected `/notes?search=milk, drawn by the native screen, a history of 17`, got `/notes?search=Milk, drawn by the native screen, a history of 17`)
 - ❌ A tap on the note opens it (expected `the control to answer`, got `No Buy milk to tap on the native screen: Error: No accessibility element matched --label 'Buy milk'. Make sure the app is on the expected screen, then run `axe describe-ui --udid <SIMULATOR_UDID>` and prefer --id when available.`)
 - ❌ Edit opens the native form (expected `the control to answer`, got `No Edit to tap on the native screen: Error: Multiple (2) accessibility elements matched --label 'Edit', and none of the matches expose AXUniqueId on this screen. Use coordinates for this step (tap -x/-y) or target a more specific screen/state. Make sure the app is on the expected screen, then run `axe describe-ui --udid <SIMULATOR_UDID>` and prefer --id when available.`)
@@ -314,7 +337,7 @@
 - ❌ Cancel closes the question (expected `the control to answer`, got `No Cancel to tap on the native screen: Error: No accessibility element matched --label 'Cancel'. Make sure the app is on the expected screen, then run `axe describe-ui --udid <SIMULATOR_UDID>` and prefer --id when available.`)
 - ❌ Cancel keeps the note (expected `1`, got `0`)
 - ❌ Use Delete on the native screen (expected `the control to answer`, got `No Delete to tap on the native screen: Error: Multiple (2) accessibility elements matched --label 'Delete', and none of the matches expose AXUniqueId on this screen. Use coordinates for this step (tap -x/-y) or target a more specific screen/state. Make sure the app is on the expected screen, then run `axe describe-ui --udid <SIMULATOR_UDID>` and prefer --id when available.`)
-- ❌ The question deletes the note and opens the list (expected `Note deleted. on the native screen`, got `App | Notes | Welcome back, Ada Lovelace. | Latest notes | You have no notes yet. | All notes | Settings | Log out | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Buy bread | Note saved. | One loaf. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | New note | Title | Title | Buy eggs | Note | Note | A dozen. | Vertical scroll bar, 1 page | 0% | Save | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Buy eggs | Note saved. | A dozen. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Notes | Search | Buy oat milk | New note | No notes match “Buy oat milk”., Try another word. | No notes match “Buy oat milk”. | Try another word. | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Tab Bar | Home | home | Notes | inbox | Settings | gearshape | Typing Predictions | “milk” | milkshake | milks | Padding-Left | Padding-Right | Padding-Left | Padding-Right | Padding-Left | Padding-Right | q | w | e | r | t | y | u | i | o | p | a | s | d | f | g | h | j | k | l | shift | z | x | c | v | b | n | m | delete | numbers |   | search`)
+- ❌ The question deletes the note and opens the list (expected `Note deleted. on the native screen`, got `App | Notes | Welcome back, Ada Lovelace. | Latest notes | You have no notes yet. | All notes | Settings | Log out | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Buy bread | Note saved. | One loaf. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | New note | Title | Title | Buy eggs | Note | Note | A dozen | Vertical scroll bar, 1 page | 0% | Save | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Buy eggs | Note saved. | A dozen | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Notes | Search | Buy oat milk | New note | No notes match “Buy oat milk”., Try another word. | No notes match “Buy oat milk”. | Try another word. | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Tab Bar | Home | home | Notes | inbox | Settings | gearshape | Typing Predictions | “milk” | milkshake | milks | Padding-Left | Padding-Right | Padding-Left | Padding-Right | Padding-Left | Padding-Right | q | w | e | r | t | y | u | i | o | p | a | s | d | f | g | h | j | k | l | shift | z | x | c | v | b | n | m | delete | numbers |   | search`)
 - ❌ The question deletes the note and opens the list (expected `/notes, drawn by the native screen`, got `/notes?search=Buy%20oat%20milk, drawn by the native screen`)
 - ✅ The note is gone from the server
 - ✅ Notes, a native list
@@ -505,7 +528,7 @@
 - ✅ Cancel closes the delete dialog
 - ✅ Cancel keeps the account
 - ✅ A wrong password shows in the delete dialog
-- ❌ The delete dialog deletes the account and opens the login screen (expected `/login, drawn by the native screen`, got `/notes, drawn by the native screen`)
+- ✅ The delete dialog deletes the account and opens the login screen
 - ✅ Deleting the account removes the user on the server
 - ✅ After that, the phone keeps no page of the account
 - ✅ No session or CSRF cookie in the device log
@@ -600,7 +623,7 @@
 - ✅ Try again loads the page again
 - ✅ The Home tab opens its page from the error screen
 - ✅ Without its server, the app opens on the offline page
-- ❌ A tab tapped on the offline page opens once the server answers (expected `/notes, under Notes, full loads: 1`, got `/home, under Home, full loads: 2`)
+- ✅ A tab tapped on the offline page opens once the server answers
 - ✅ The list opens
 - ✅ A link without a server opens the offline page, and keeps the tab
 - ✅ The link's page opens once the server answers
@@ -686,7 +709,7 @@
 - ✅ Try again loads the page again
 - ✅ The Home tab opens its page from the error screen
 - ✅ Without its server, the app opens on the offline page
-- ❌ A tab tapped on the offline page opens once the server answers (expected `/notes, under Notes, full loads: 1`, got `/home, under Home, full loads: 1`)
+- ✅ A tab tapped on the offline page opens once the server answers
 - ✅ The list opens
 - ✅ A link without a server opens the offline page, and keeps the tab
 - ✅ The link's page opens once the server answers
