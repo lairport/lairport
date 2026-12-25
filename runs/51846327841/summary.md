@@ -1,14 +1,14 @@
-## 🛫 Screenshots: 3 jobs did not run, 8 server checks need a look
+## 🛫 Screenshots: 2 of 115 screens and 45 server checks need a look
 
-✅ 78 match · ❌ 0 differ · 🆕 14 new · ⚠️ 0 errors · ⛔ 3 did not run · 🗄️ 452 of 460 server checks pass · **[Open the gallery](https://lairport.github.io/lairport/runs/51846327841/)**
+✅ 78 match · ❌ 0 differ · 🆕 35 new · ⚠️ 2 errors · ⛔ 0 did not run · 🗄️ 620 of 665 server checks pass · **[Open the gallery](https://lairport.github.io/lairport/runs/51846327841/)**
 
 | Kit | iOS simulator | iOS simulator, iPad | Android emulator | Android · cloud build | Android · deployed server | Android · new pages, last release's app | Android · app upgraded from the last release | macOS desktop | Windows desktop | Linux desktop |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Hybrid starter kit | ✅ ✅ ✅ ✅ ✅ ✅ ✅ ✅ | ⛔ | ✅ ✅ ✅ ✅ ✅ ✅ ✅ ✅ ✅ | ✅ ✅ ✅ ✅ ✅ ✅ ✅ ✅ ✅ | ✅ ✅ ✅ ✅ ✅ ✅ ✅ ✅ ✅ | ✅ ✅ ✅ ✅ ✅ ✅ ✅ ✅ ✅ | ✅ ✅ ✅ ✅ ✅ ✅ ✅ ✅ ✅ | ✅ ✅ ✅ ✅ ✅ ✅ | ✅ ✅ ✅ ✅ ✅ ✅ | ✅ ✅ ✅ ✅ ✅ ✅ |
-| Native starter kit | ⛔ | — | 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 | — | — | — | — | — | — | — |
+| Hybrid starter kit | ✅ ✅ ✅ ✅ ✅ ✅ ✅ ✅ | 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 | ✅ ✅ ✅ ✅ ✅ ✅ ✅ ✅ ✅ | ✅ ✅ ✅ ✅ ✅ ✅ ✅ ✅ ✅ | ✅ ✅ ✅ ✅ ✅ ✅ ✅ ✅ ✅ | ✅ ✅ ✅ ✅ ✅ ✅ ✅ ✅ ✅ | ✅ ✅ ✅ ✅ ✅ ✅ ✅ ✅ ✅ | ✅ ✅ ✅ ✅ ✅ ✅ | ✅ ✅ ✅ ✅ ✅ ✅ | ✅ ✅ ✅ ✅ ✅ ✅ |
+| Native starter kit | 🆕 🆕 🆕 ⚠️ ⚠️ 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 | — | 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 | — | — | — | — | — | — | — |
 | huis, an open source household app | — | — | ✅ ✅ ✅ ✅ ✅ | — | — | — | — | — | — | — |
 | dont-text-them, an open source game | — | — | ✅ ✅ | — | — | — | — | — | — | — |
-| Tabs, sheets, Back and a lost server | ⛔ | ❌ | ❌ | — | — | — | — | — | — | ✅ |
+| Tabs, sheets, Back and a lost server | ❌ | ❌ | ❌ | — | — | — | — | — | — | ✅ |
 
 <details><summary><b>Hybrid starter kit · iOS simulator</b> ✅ ✅ ✅ ✅ ✅ ✅ ✅ ✅</summary>
 
@@ -52,12 +52,44 @@
 
 </details>
 
-<details open><summary><b>Hybrid starter kit · iOS simulator, iPad</b> ⛔</summary>
+<details open><summary><b>Hybrid starter kit · iOS simulator, iPad</b> 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕</summary>
 
 <table><tr><th>Screen</th><th>Reference</th><th>This run</th><th>Difference</th></tr>
-<tr><td><b>The check</b><br>⛔ Did not run</td><td>—</td><td>—</td><td>—</td></tr>
+<tr><td><b>Log in</b><br>🆕 New, no reference yet</td><td>—</td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51846327841/hybrid/ios-ipad/login.png" width="150" alt="This run"></td><td>—</td></tr>
+<tr><td><b>Dashboard, with the native header and tab bar</b><br>🆕 New, no reference yet</td><td>—</td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51846327841/hybrid/ios-ipad/dashboard.png" width="150" alt="This run"></td><td>—</td></tr>
+<tr><td><b>Settings</b><br>🆕 New, no reference yet</td><td>—</td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51846327841/hybrid/ios-ipad/settings.png" width="150" alt="This run"></td><td>—</td></tr>
+<tr><td><b>Dashboard in dark mode</b><br>🆕 New, no reference yet</td><td>—</td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51846327841/hybrid/ios-ipad/dashboard-dark.png" width="150" alt="This run"></td><td>—</td></tr>
+<tr><td><b>Appearance settings in dark mode</b><br>🆕 New, no reference yet</td><td>—</td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51846327841/hybrid/ios-ipad/appearance-dark.png" width="150" alt="This run"></td><td>—</td></tr>
+<tr><td><b>Safe areas</b><br>🆕 New, no reference yet</td><td>—</td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51846327841/hybrid/ios-ipad/insets.png" width="150" alt="This run"></td><td>—</td></tr>
+<tr><td><b>Settings with a larger text size</b><br>🆕 New, no reference yet</td><td>—</td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51846327841/hybrid/ios-ipad/settings-large-text.png" width="150" alt="This run"></td><td>—</td></tr>
+<tr><td><b>Dashboard, right to left</b><br>🆕 New, no reference yet</td><td>—</td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51846327841/hybrid/ios-ipad/dashboard-rtl.png" width="150" alt="This run"></td><td>—</td></tr>
 </table>
 
+- ✅ A cold start asks for the first page once
+- ✅ Registering creates the user on the server
+- ✅ Saving the profile updates the user on the server
+- ✅ Settings' Log out signs the app out
+- ✅ The app stays signed in when it closes right after the login
+- ✅ The app stays signed in when an update is installed over it
+- ✅ A page whose script is gone is loaded in full, and shows the error screen
+- ✅ The Settings tab opens its own page from the error screen
+- ✅ A page that fails on the server shows the Error page
+- ✅ Home on the Error page opens the dashboard
+- ✅ The page fails again
+- ✅ Try again on the Error page opens the page once the server works
+- ✅ A form that gets a 500 keeps the page and its text
+- ✅ The form that got a 500 was sent once
+- ✅ A form that gets a 502 keeps the page and its text
+- ✅ The form that got a 502 was sent once
+- ✅ A page that gets a proxy's 502 opens the offline page
+- ✅ That page opens once the server answers
+- ✅ The app's own pages can call native code
+- ✅ A page on another origin cannot call native code
+- ✅ 100vh is the window height, not 0
+- ✅ A deep link opens its page with its query, once
+- ✅ A deep link that starts the app opens its page with its query, once
+- ✅ No session or CSRF cookie in the device log
+- ✅ Deleting the account removes the user on the server
 
 </details>
 
@@ -347,12 +379,133 @@
 
 </details>
 
-<details open><summary><b>Native starter kit · iOS simulator</b> ⛔</summary>
+<details open><summary><b>Native starter kit · iOS simulator</b> 🆕 🆕 🆕 ⚠️ ⚠️ 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕</summary>
 
 <table><tr><th>Screen</th><th>Reference</th><th>This run</th><th>Difference</th></tr>
-<tr><td><b>The check</b><br>⛔ Did not run</td><td>—</td><td>—</td><td>—</td></tr>
+<tr><td><b>Log in, a native screen</b><br>🆕 New, no reference yet</td><td>—</td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51846327841/native/ios/login.png" width="150" alt="This run"></td><td>—</td></tr>
+<tr><td><b>Register, a native screen without the header</b><br>🆕 New, no reference yet</td><td>—</td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51846327841/native/ios/register.png" width="150" alt="This run"></td><td>—</td></tr>
+<tr><td><b>Verify email, a native screen</b><br>🆕 New, no reference yet</td><td>—</td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51846327841/native/ios/verify-email.png" width="150" alt="This run"></td><td>—</td></tr>
+<tr><td><b>Forgot password, a native screen</b><br>⚠️ Error<br><sub>Expected ^/forgot-password$, but the app showed /dashboard.</sub></td><td>—</td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51846327841/native/ios/forgot-password.png" width="150" alt="This run"></td><td>—</td></tr>
+<tr><td><b>Reset password, a native screen</b><br>⚠️ Error<br><sub>Expected ^/reset-password/, but the app showed /reset-password.</sub></td><td>—</td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51846327841/native/ios/reset-password.png" width="150" alt="This run"></td><td>—</td></tr>
+<tr><td><b>Dashboard, a native screen with the user's name from its props</b><br>🆕 New, no reference yet</td><td>—</td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51846327841/native/ios/dashboard.png" width="150" alt="This run"></td><td>—</td></tr>
+<tr><td><b>Notes, a native list</b><br>🆕 New, no reference yet</td><td>—</td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51846327841/native/ios/notes.png" width="150" alt="This run"></td><td>—</td></tr>
+<tr><td><b>Profile settings, a native screen with the user's email</b><br>🆕 New, no reference yet</td><td>—</td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51846327841/native/ios/settings.png" width="150" alt="This run"></td><td>—</td></tr>
+<tr><td><b>The last field with the keyboard, on its side</b><br>🆕 New, no reference yet</td><td>—</td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51846327841/native/ios/settings-landscape.png" width="150" alt="This run"></td><td>—</td></tr>
+<tr><td><b>Password settings, a native screen</b><br>🆕 New, no reference yet</td><td>—</td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51846327841/native/ios/password.png" width="150" alt="This run"></td><td>—</td></tr>
+<tr><td><b>Appearance settings, a native screen</b><br>🆕 New, no reference yet</td><td>—</td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51846327841/native/ios/appearance.png" width="150" alt="This run"></td><td>—</td></tr>
+<tr><td><b>Dark on the native appearance screen</b><br>🆕 New, no reference yet</td><td>—</td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51846327841/native/ios/appearance-dark.png" width="150" alt="This run"></td><td>—</td></tr>
+<tr><td><b>Dashboard in dark mode</b><br>🆕 New, no reference yet</td><td>—</td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51846327841/native/ios/dashboard-dark.png" width="150" alt="This run"></td><td>—</td></tr>
+<tr><td><b>Settings with a larger text size</b><br>🆕 New, no reference yet</td><td>—</td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51846327841/native/ios/settings-large-text.png" width="150" alt="This run"></td><td>—</td></tr>
+<tr><td><b>Notes, right to left</b><br>🆕 New, no reference yet</td><td>—</td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/51846327841/native/ios/notes-rtl.png" width="150" alt="This run"></td><td>—</td></tr>
 </table>
 
+- ✅ A cold start asks for the first page once
+- ✅ Registering on the native screen asks for a verified email
+- ✅ Registering creates the user on the server
+- ❌ The native screen sends another verification link (expected `the control to answer`, got `No submit to tap on the native screen: Error: No accessibility element matched --label 'submit'. Make sure the app is on the expected screen, then run `axe describe-ui --udid <SIMULATOR_UDID>` and prefer --id when available.`)
+- ✅ With a verified email, the native dashboard opens
+- ✅ With a verified email, the native dashboard opens
+- ❌ Log out on the native settings screen opens the login screen (expected `the control to answer`, got `No Log out to tap on the native screen: Error: Multiple (3) accessibility elements matched --label 'Log out', and none of the matches expose AXUniqueId on this screen. Use coordinates for this step (tap -x/-y) or target a more specific screen/state. Make sure the app is on the expected screen, then run `axe describe-ui --udid <SIMULATOR_UDID>` and prefer --id when available.`)
+- ❌ Log out on the native settings screen signs the app out (expected `/login`, got `/dashboard`)
+- ❌ After a log out, the phone keeps no page (expected `none`, got `Dashboard`)
+- ❌ The native screen sends a reset link (expected `the control to answer`, got `No email to tap on the native screen: Error: No accessibility element matched --label 'email'. Make sure the app is on the expected screen, then run `axe describe-ui --udid <SIMULATOR_UDID>` and prefer --id when available.`)
+- ❌ Reset password, a native screen (expected `ada@example.com on the native screen`, got `App | Vertical scroll bar, 1 page | 0% | Horizontal scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Horizontal scroll bar, 1 page | 0%`)
+- ❌ The reset screen saves a new password and opens the login screen (expected `the control to answer`, got `No password on the native screen after scrolling down.`)
+- ❌ A wrong password on the native login screen shows the error (expected `the control to answer`, got `No email to tap on the native screen: Error: No accessibility element matched --label 'email'. Make sure the app is on the expected screen, then run `axe describe-ui --udid <SIMULATOR_UDID>` and prefer --id when available.`)
+- ❌ The right password on the native login screen opens the dashboard (expected `the control to answer`, got `No email to tap on the native screen: Error: No accessibility element matched --label 'email'. Make sure the app is on the expected screen, then run `axe describe-ui --udid <SIMULATOR_UDID>` and prefer --id when available.`)
+- ✅ Of the native pages, the phone keeps only the dashboard
+- ✅ A deep link with odd characters opens its page
+- ✅ That link's page is the native dashboard
+- ✅ That link's page is the native dashboard
+- ✅ The native list says that it is empty
+- ✅ New note opens the native form
+- ✅ The native form saves a note
+- ✅ The note is on the server
+- ✅ Back from a new note opens the list, not the form
+- ✅ Back from a new note opens the list, not the form
+- ✅ A form on a slow server is saved
+- ✅ Two taps on its button sent it once
+- ✅ A form without an answer says so and keeps its text
+- ✅ A form without an answer says so and keeps its text
+- ✅ A form without an answer says so and keeps its text
+- ✅ The same form goes through once the server answers
+- ✅ It had the same idempotency key again
+- ✅ Its note is on the server once
+- ✅ The search shows only the note it finds, with no step for Back
+- ❌ The search shows only the note it finds, with no step for Back (expected `no Buy bread on the native screen`, got `App | Notes | Welcome back, Ada Lovelace. | Latest notes | You have no notes yet. | All notes | Settings | Log out | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Buy bread | Note saved. | One loaf. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | New note | Title | Title | Buy eggs | Note | Note | A dozen. | Vertical scroll bar, 1 page | 0% | Save | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Buy eggs | Note saved. | A dozen. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Notes | Search | Milk | New note | Buy milk, Two bottles. | Buy milk | Two bottles. | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Tab Bar | Home | home | Notes | inbox | Settings | gearshape | Typing Predictions | “Milk” | Milkshake | Milky | Padding-Left | Padding-Right | Padding-Left | Padding-Right | Padding-Left | Padding-Right | q | w | e | r | t | y | u | i | o | p | a | s | d | f | g | h | j | k | l | shift | z | x | c | v | b | n | m | delete | numbers |   | search`)
+- ❌ The search shows only the note it finds, with no step for Back (expected `/notes?search=milk, drawn by the native screen, a history of 17`, got `/notes?search=Milk, drawn by the native screen, a history of 17`)
+- ✅ A tap on the note opens it
+- ❌ Edit opens the native form (expected `the control to answer`, got `No Edit to tap on the native screen: Error: Multiple (3) accessibility elements matched --label 'Edit', and none of the matches expose AXUniqueId on this screen. Use coordinates for this step (tap -x/-y) or target a more specific screen/state. Make sure the app is on the expected screen, then run `axe describe-ui --udid <SIMULATOR_UDID>` and prefer --id when available.`)
+- ❌ The native form changes a note (expected `the control to answer`, got `The title field held "Buy eggs" after typing.`)
+- ❌ The change is on the server (expected `1`, got `0`)
+- ❌ Deleting a note asks first (expected `the control to answer`, got `No Delete to tap on the native screen: Error: Multiple (3) accessibility elements matched --label 'Delete', and none of the matches expose AXUniqueId on this screen. Use coordinates for this step (tap -x/-y) or target a more specific screen/state. Make sure the app is on the expected screen, then run `axe describe-ui --udid <SIMULATOR_UDID>` and prefer --id when available.`)
+- ❌ Cancel closes the question (expected `the control to answer`, got `No Cancel to tap on the native screen: Error: No accessibility element matched --label 'Cancel'. Make sure the app is on the expected screen, then run `axe describe-ui --udid <SIMULATOR_UDID>` and prefer --id when available.`)
+- ❌ Cancel keeps the note (expected `1`, got `0`)
+- ❌ Use Delete on the native screen (expected `the control to answer`, got `No Delete to tap on the native screen: Error: Multiple (3) accessibility elements matched --label 'Delete', and none of the matches expose AXUniqueId on this screen. Use coordinates for this step (tap -x/-y) or target a more specific screen/state. Make sure the app is on the expected screen, then run `axe describe-ui --udid <SIMULATOR_UDID>` and prefer --id when available.`)
+- ❌ The question deletes the note and opens the list (expected `Note deleted. on the native screen`, got `App | Back | Buy milk | Buy bread | Note saved. | One loaf. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | New note | Title | Title | Buy eggs | Note | Note | A dozen. | Vertical scroll bar, 1 page | 0% | Save | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Buy eggs | Note saved. | A dozen. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Notes | Search | Milk | New note | Buy eggs, A dozen. | Buy eggs | A dozen. | Buy milk, Two bottles. | Buy milk | Two bottles. | Buy bread, One loaf. | Buy bread | One loaf. | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Buy milk | Two bottles. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Tab Bar | Home | home | Notes | inbox | Settings | gearshape`)
+- ❌ The question deletes the note and opens the list (expected `/notes, drawn by the native screen`, got `/notes/1, drawn by the native screen`)
+- ✅ The note is gone from the server
+- ✅ Notes, a native list
+- ✅ Notes, a native list
+- ✅ Scrolling loads the second page, with no step for Back
+- ✅ Scrolling loads the second page, with no step for Back
+- ✅ Row 30 opens its note
+- ✅ Row 30 opens its note
+- ✅ Back returns to row 30
+- ✅ Back returns to row 30
+- ✅ Row 30 opens its note for the swipe
+- ✅ Row 30 opens its note for the swipe
+- ✅ A swipe back over a native screen returns to row 30
+- ✅ A swipe back over a native screen returns to row 30
+- ✅ Row 15 opens its note
+- ✅ Row 15 opens its note
+- ✅ Another tab opens over the note
+- ✅ The tab returns to the note
+- ✅ Back returns to row 15 after a visit to another tab
+- ✅ Back returns to row 15 after a visit to another tab
+- ✅ The app starts again with the new rules
+- ✅ Row 30 opens its note in a sheet
+- ✅ Row 30 opens its note in a sheet
+- ❌ Closing the sheet returns to row 30 (expected `Row 30 on the native screen`, got `App | Notes | Tab Bar | Home | home | Notes | inbox | Settings | gearshape`)
+- ✅ Closing the sheet returns to row 30
+- ✅ The app starts again with the kit's own rules
+- ✅ A native form sends a file of 2 MB to a PATCH route
+- ✅ A native form sends a file of 2 MB to a PATCH route
+- ✅ The server got every byte of the file
+- ✅ A native form refuses a file of 11 MB and says why
+- ✅ A native form refuses a file of 11 MB and says why
+- ✅ The file of 11 MB never left the phone
+- ✅ Profile settings, a native screen with the user's email
+- ✅ The native profile screen saves
+- ✅ Saving the profile updates the user on the server
+- ✅ An error for a field that the screen doesn't draw shows on it
+- ✅ Its button opens the web page
+- ✅ A dashboard whose props don't fit the screen opens as the web page
+- ✅ A plain page at a native path shows within a second
+- ✅ The login page of another origin gets no native screen
+- ✅ The app's own server has its native screens again
+- ✅ The native screen stays as the phone turns
+- ✅ The native screen stays as the phone turns
+- ✅ The delete dialog opens on its side
+- ❌ The delete dialog closes on its side (expected `the control to answer`, got `No Cancel on the native screen after scrolling down.`)
+- ❌ The native password screen changes the password (expected `Password updated. on the native screen`, got `App | Back | Security settings | Send 2 MB | Send 11 MB | Welcome back, Ada King. | Latest notes | Row 1 | Row 2 | Row 3 | Row 4 | Row 5 | All notes | Settings | Log out | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Update password | Current password | Current password, The password is incorrect. | ••••••••••••••••••• | The password is incorrect. | New password | New password | ••••••••••••••••••• | Confirm password | Confirm password | ••••••••••••••••••• | Save password | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Padding-Left | Padding-Right | Padding-Left | Padding-Right | Padding-Left | Padding-Right | q | w | e | r | t | y | u | i | o | p | a | s | d | f | g | h | j | k | l | shift | z | x | c | v | b | n | m | delete | numbers |   | done`)
+- ❌ The app logs out to try the login form (expected `the control to answer`, got `No Log out to tap on the native screen: Error: Multiple (2) accessibility elements matched --label 'Log out', and none of the matches expose AXUniqueId on this screen. Use coordinates for this step (tap -x/-y) or target a more specific screen/state. Make sure the app is on the expected screen, then run `axe describe-ui --udid <SIMULATOR_UDID>` and prefer --id when available.`)
+- ❌ A page without a server opens the offline page (expected `the control to answer`, got `No Forgot your password? to tap on the native screen: Error: No accessibility element matched --label 'Forgot your password?'. Make sure the app is on the expected screen, then run `axe describe-ui --udid <SIMULATOR_UDID>` and prefer --id when available.`)
+- ❌ That page opens once the server answers (expected `/forgot-password, drawn by the native screen, full loads: 1`, got `/dashboard, drawn by the native screen, full loads: 0`)
+- ❌ A server error shows its message and keeps the typed email (expected `the control to answer`, got `No submit to tap on the native screen: Error: No accessibility element matched --label 'submit'. Make sure the app is on the expected screen, then run `axe describe-ui --udid <SIMULATOR_UDID>` and prefer --id when available.`)
+- ❌ Too many logins shows its message and keeps the typed email (expected `the control to answer`, got `No submit to tap on the native screen: Error: No accessibility element matched --label 'submit'. Make sure the app is on the expected screen, then run `axe describe-ui --udid <SIMULATOR_UDID>` and prefer --id when available.`)
+- ❌ A closed connection shows its message and keeps the typed email (expected `the control to answer`, got `No submit to tap on the native screen: Error: No accessibility element matched --label 'submit'. Make sure the app is on the expected screen, then run `axe describe-ui --udid <SIMULATOR_UDID>` and prefer --id when available.`)
+- ❌ An expired page shows its message and keeps the typed email (expected `the control to answer`, got `No submit to tap on the native screen: Error: No accessibility element matched --label 'submit'. Make sure the app is on the expected screen, then run `axe describe-ui --udid <SIMULATOR_UDID>` and prefer --id when available.`)
+- ❌ The same form logs in once the server takes it (expected `the control to answer`, got `No submit to tap on the native screen: Error: No accessibility element matched --label 'submit'. Make sure the app is on the expected screen, then run `axe describe-ui --udid <SIMULATOR_UDID>` and prefer --id when available.`)
+- ✅ Appearance settings, a native screen
+- ✅ Deleting the account asks first
+- ✅ Cancel closes the delete dialog
+- ✅ Cancel keeps the account
+- ❌ A wrong password shows in the delete dialog (expected `the control to answer`, got `No submit to tap on the native screen: Error: No accessibility element matched --label 'submit'. Make sure the app is on the expected screen, then run `axe describe-ui --udid <SIMULATOR_UDID>` and prefer --id when available.`)
+- ❌ The delete dialog deletes the account and opens the login screen (expected `the control to answer`, got `No submit to tap on the native screen: Error: No accessibility element matched --label 'submit'. Make sure the app is on the expected screen, then run `axe describe-ui --udid <SIMULATOR_UDID>` and prefer --id when available.`)
+- ❌ Deleting the account removes the user on the server (expected `0`, got `1`)
+- ❌ After that, the phone keeps no page of the account (expected `none`, got `Dashboard, Dashboard`)
+- ✅ No session or CSRF cookie in the device log
 
 </details>
 
@@ -480,7 +633,7 @@
 - ✅ Cancel closes the delete dialog
 - ✅ Cancel keeps the account
 - ✅ A wrong password shows in the delete dialog
-- ❌ The delete dialog deletes the account and opens the login screen (expected `/login, drawn by the native screen`, got `/notes, drawn by the native screen`)
+- ✅ The delete dialog deletes the account and opens the login screen
 - ✅ Deleting the account removes the user on the server
 - ✅ After that, the phone keeps no page of the account
 - ✅ No session or CSRF cookie in the device log
@@ -512,12 +665,84 @@
 
 </details>
 
-<details open><summary><b>Tabs, sheets, Back and a lost server · iOS simulator</b> ⛔</summary>
+<details><summary><b>Tabs, sheets, Back and a lost server · iOS simulator</b> ❌</summary>
 
 <table><tr><th>Screen</th><th>Reference</th><th>This run</th><th>Difference</th></tr>
-<tr><td><b>The check</b><br>⛔ Did not run</td><td>—</td><td>—</td><td>—</td></tr>
 </table>
 
+- ✅ A cold start asks for the first page once
+- ✅ The first tab opens, without a Back
+- ✅ A tab opens its page as an Inertia visit
+- ✅ A page below a tab's own keeps the tab selected
+- ✅ Another tab opens its own page
+- ✅ A tab returns to the page it last showed, for a guest too
+- ✅ The selected tab goes back to its own page
+- ✅ The selected tab reloads its own page
+- ✅ A second page opens in the tab
+- ✅ Another tab opens over two pages
+- ✅ The tab returns to its second page
+- ✅ Back stays in the tab after a tab switch
+- ✅ Back ends at the tab's own page, which has no Back
+- ✅ The last note of the list opens
+- ✅ Back returns to the list at its scroll position
+- ✅ Three filter values replace each other
+- ✅ One Back after three filter values returns to the list
+- ✅ A second page opens in the sheet
+- ✅ Close leaves a sheet of two pages for the page under it
+- ✅ A swipe down closes a sheet of two pages
+- ✅ A form's redirect closes the sheet and opens under it
+- ✅ Back from there returns to the list, not to the sheet
+- ✅ The page's Save button in the sheet's bar sends the form, and goes with the sheet
+- ✅ Pulling down reloads the page
+- ✅ A page under no tab hides the tab bar
+- ✅ Pulling down does nothing where a rule turns it off
+- ✅ Back returns from it to the tab
+- ✅ The header's first button acts
+- ✅ The header's second button, with an icon, acts
+- ✅ The third button acts from the menu
+- ✅ The page's own menu item acts
+- ✅ The app's own menu item follows the page's, and the next page drops the buttons
+- ✅ A filter button in the header acts
+- ✅ The filter button stays after the query changes
+- ✅ The next page drops the filter button
+- ✅ Back asks a page with an onBack handler, and stays
+- ❌ A swipe back asks it too, and stays (expected `/home/unsaved?asked=2, under Home`, got `/home/unsaved?asked=1, under Home`)
+- ✅ The tab leaves that page
+- ✅ The list opens for the swipe
+- ❌ A swipe back returns to the list at its scroll position (expected `/notes, scrolled down, under Notes`, got `/notes/40, at the top, under Notes`)
+- ✅ A swipe on a tab's own page does nothing
+- ✅ A swipe in a sheet does nothing
+- ✅ Close leaves the sheet after the swipe
+- ✅ Right to left, a swipe from the left edge does nothing
+- ✅ Right to left, a swipe from the right edge goes back
+- ✅ The action sheet answers with the action
+- ✅ The login page is under no tab
+- ✅ Ada signs in
+- ✅ Ada opens her Account tab
+- ✅ Ada opens a page below the Account tab's own
+- ✅ Ada logs out
+- ✅ Grace signs in
+- ✅ A tab opens its own page for the next user, not the last user's
+- ✅ No session cookie in the device log
+- ✅ A page that throws shows the error screen
+- ✅ Try again loads the page again
+- ✅ The Home tab opens its page from the error screen
+- ✅ Without its server, the app opens on the offline page
+- ❌ A tab tapped on the offline page opens once the server answers (expected `/notes, under Notes, full loads: 1`, got `/home, under Home, full loads: 2`)
+- ✅ The list opens
+- ✅ A link without a server opens the offline page, and keeps the tab
+- ✅ The link's page opens once the server answers
+- ✅ The first tab opens its own page after that
+- ✅ A refresh without a server keeps the page and its text
+- ✅ A form without a server keeps the page and its text
+- ✅ A form that gets no answer keeps the page and its text
+- ✅ The form fails when the server goes away
+- ✅ A form that gets a 502 keeps the page and its text
+- ✅ The form goes through once the server answers
+- ✅ A link that gets a 502 opens the offline page
+- ✅ That link's page opens once the server answers
+- ✅ A full load that gets a 502 opens the offline page
+- ✅ That page opens once the server answers
 
 </details>
 
