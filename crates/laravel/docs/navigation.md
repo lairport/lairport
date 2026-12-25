@@ -123,7 +123,7 @@ A visit with Inertia's `replace` option takes the place of the page before it, s
 
 ### Going Back After a Form
 
-Inertia shows the last page the way the user left it, at the same scroll position. After a form, that page can be out of date, such as a list that still has the note the user just deleted. So when any form was sent since the page came, Back in the app shows the page and asks your server for it again. A list made with `inertia::scroll` then starts again from its first page. When the server can't be reached, the old page stays.
+Inertia shows the last page the way the user left it, at the same scroll position. After a form, that page can be out of date, such as a list that still has the note the user just deleted. So when any form was sent since the page came, Back in the app shows the page and asks your server for it again. A list made with `inertia::scroll` then starts again from its first page. It starts at the top, so a user who was far down the list loses their place. `native.navigation.refreshOnBack(false)` keeps their place, and the old rows with it. When the server can't be reached, the old page stays.
 
 You have nothing to turn on, but your layout must import from `@lairport/core/react` or `@lairport/core/vue`. It works on phones and in the desktop app, and once you deploy it, also in the apps you have already released. In a browser, Back stays as Inertia has it. A form is any Inertia visit that isn't a `GET`. If you send one with `fetch`, call `router.reload()` yourself.
 
