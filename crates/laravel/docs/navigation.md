@@ -316,7 +316,7 @@ The hybrid starter kit already does this, in `resources/js/hooks/use-appearance.
 
 A `[[rules]]` table changes how the app treats the pages that match it. Its `patterns` are regular expressions, matched against the URL path. They may use only the [syntax that iOS and Android share](#writing-patterns). A rule can then set these keys:
 
-The `pull_to_refresh` key decides whether pulling down reloads a page. It defaults to `true`, so set it to `false` on a page where a reload would lose what the user typed. While a page shows a modal `<dialog>` or a popover, such as a bottom sheet from a modal package, pulling down belongs to it instead, so a swipe that closes the sheet never reloads the page beneath.
+The `pull_to_refresh` key decides whether pulling down reloads a page. It defaults to `true`, so set it to `false` on a page where a reload would lose what the user typed. While a page shows a modal `<dialog>` or a popover, such as a bottom sheet from a modal package, pulling down belongs to it instead, so a swipe that closes the sheet never reloads the page beneath. On Android, a list that scrolls inside the page keeps the pull until it's back at its top, and so does an element with `touch-action: none`, such as a drawing canvas or a map.
 
 The `header` key decides whether a page shows the native header. It defaults to `true`, so set it to `false` on a page with its own branding, such as the login page.
 
