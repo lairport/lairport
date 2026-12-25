@@ -6972,6 +6972,10 @@ dependencies {{
             "// Enable plugins in the [plugins] table of lairport.toml, then run `lairport sync`.\n\n",
             "pub fn register<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {\n",
         ));
+        let renamed = self.renamed_plugins();
+        if !renamed.is_empty() {
+            source.push_str("    let builder = builder.append_invoke_initialization_script(OLD_NAMES);\n");
+        }
         source.push_str(SINGLE_INSTANCE_RS);
         source.push_str(WINDOW_STATE_RS);
         let mut keys = String::new();
@@ -7062,6 +7066,10 @@ dependencies {{
         if self.plugins.stronghold {
             source.push_str(VAULTS_RS);
         }
+        if !renamed.is_empty() {
+            let script = include_str!("old_names.js").replacen("OLD_NAMES", &format!("{renamed:?}"), 1);
+            source.push_str(&OLD_NAMES_RS.replacen("OLD_NAMES_JS", script.trim_end(), 1));
+        }
         source.push_str(WINDOW_RS);
         source.push_str(&OFFLINE_RS.replace("OFFLINE_JS", include_str!("offline.js")).replacen(
             "TRANSLATIONS",
@@ -7086,6 +7094,15 @@ dependencies {{
         source
     }
 }
+
+/// The script that answers to the plugin names from before 0.14, in `src/plugins.rs`.
+const OLD_NAMES_RS: &str = r##"
+/// Runs before Tauri's own script. A web app that is still on `@lairport/core` 0.13 keeps its plugins
+/// in this app.
+const OLD_NAMES: &str = r#"
+OLD_NAMES_JS
+"#;
+"##;
 
 /// The lines in `src/plugins.rs` that register `plugin`, behind its guard if it has one, each after
 /// `only`. A guarded plugin takes two lines, because one can be too long for rustfmt.
