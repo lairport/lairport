@@ -230,6 +230,7 @@ const METHODS: Record<string, Method> = {
     share: { plugin: 'share', command: 'plugin:lairport|share' },
     forgetPages: { command: 'plugin:lairport|forget_pages' },
     'navigation.reset': { command: 'plugin:lairport|reset_navigation' },
+    'navigation.refreshOnBack': {},
     'app.onPause': { command: 'plugin:lairport|register_listener' },
     'app.onResume': {},
     'app.onBack': {},
@@ -1831,6 +1832,9 @@ const app = {
     },
 };
 
+/** Whether Back loads a page again after a form. */
+let refreshesOnBack = true;
+
 /** The history that the app's tab bar and Back keep. */
 const navigation = {
     /**
@@ -1841,6 +1845,15 @@ const navigation = {
      */
     async reset(): Promise<void> {
         await callExtra('plugin:lairport|reset_navigation');
+    },
+
+    /**
+     * Whether Back asks your server for a page again when a form was sent since that page came, so a
+     * list doesn't show a note that the user just deleted. It does unless you pass `false`. A page
+     * load turns it on again, so call it in `app.tsx` or `app.ts`. Works in every app and in a browser.
+     */
+    refreshOnBack(refresh: boolean): void {
+        refreshesOnBack = refresh;
     },
 };
 
@@ -3604,9 +3617,19 @@ let vaultOpening: Promise<unknown> = Promise.resolve();
  */
 const vaultPasswords = new Map<string, string>();
 
-/** Unlocks the vault in the file at `snapshotPath`, or starts a new one. */
-async function unlockVault(snapshotPath: string, password: string): Promise<void> {
-    await call('plugin:stronghold|initialize', { snapshotPath, password });
+/** Unlocks the vault called `name`, in the file at `snapshotPath`, or starts a new one. */
+async function unlockVault(name: string, snapshotPath: string, password: string): Promise<void> {
+    try {
+        await call('plugin:stronghold|initialize', { snapshotPath, password });
+    } catch (error) {
+        // The plugin has no code for this. These are the names that the crate which decrypts the
+        // file gives its errors for a wrong password.
+        if (error instanceof NativeError && /\b(BadFileKey|BadHeaderMac)\b/.test(error.message)) {
+            throw new NativeError(`Wrong password for the vault \`${name}\`. Check the password and try again.`, 'wrongPassword', 'stronghold', error.cause);
+        }
+
+        throw error;
+    }
 
     try {
         await call('plugin:stronghold|load_client', { snapshotPath, client: VAULT_CLIENT });
@@ -3641,9 +3664,9 @@ async function unlockVault(snapshotPath: string, password: string): Promise<void
 const vault = {
     /**
      * Opens the vault called `name`, starting an empty one the first time. A name may have
-     * letters, digits, `-`, and `_`. Rejects when the password is wrong. Until the page reloads,
-     * opening a vault again with the same password gives the same vault, with the values that you
-     * didn't `save` yet. A reload drops those.
+     * letters, digits, `-`, and `_`. Rejects with a `NativeError` whose `code` is `wrongPassword`
+     * when the password is wrong. Until the page reloads, opening a vault again with the same
+     * password gives the same vault, with the values that you didn't `save` yet. A reload drops those.
      */
     async open(name: string, password: string): Promise<Vault> {
         refuseUnsafeName('vault', name);
@@ -3659,10 +3682,10 @@ const vault = {
         })) as string;
         const opened = vaultOpening.then(async () => {
             if (!vaultPasswords.has(snapshotPath)) {
-                await unlockVault(snapshotPath, password);
+                await unlockVault(name, snapshotPath, password);
                 vaultPasswords.set(snapshotPath, password);
             } else if (vaultPasswords.get(snapshotPath) !== password) {
-                throw new NativeError(`The vault \`${name}\` is already open on this page with another password.`, 'failed', 'stronghold');
+                throw new NativeError(`The vault \`${name}\` is already open on this page with another password.`, 'wrongPassword', 'stronghold');
             }
         });
         vaultOpening = opened.catch(() => {});
@@ -6614,6 +6637,8 @@ interface SentRequest {
 interface InertiaRouter {
     visit(url: string, options?: InertiaVisitOptions): unknown;
     reload(options?: InertiaVisitOptions): unknown;
+    remember(data: unknown, key: string): void;
+    restore(key: string): unknown;
     on(event: 'before', callback: (event: CustomEvent<{ visit: PendingVisit }>) => void): unknown;
     on(event: 'start' | 'finish', callback: (event: CustomEvent<{ visit: InertiaVisit }>) => void): unknown;
     on(event: 'clientVisit', callback: () => void): unknown;
@@ -6979,6 +7004,74 @@ function formSender(router: InertiaRouter, screen: Pick<InertiaRouter, 'visit' |
     };
 }
 
+/** Where a page in the history keeps which form was the last one before it came. */
+const LAST_FORM = 'lairport.last_form';
+
+/**
+ * Loads a page again on Back when a form was sent since it came. Inertia shows a page of the history
+ * the way the user left it, so after a form that deleted a note, the list would still have it.
+ */
+function refreshAfterForms(router: InertiaRouter, screen: Pick<InertiaRouter, 'reload'>): void {
+    // A full load forgets the forms before it, so the pages from before it load again too.
+    let lastForm = Date.now();
+    let keeping: ReturnType<typeof setTimeout> | undefined;
+    // Not in the event itself. `remember` makes a new page object, and `connectRouter` compares the
+    // ones of `navigate` and `success`. Inertia can also leave what it should write until later, and
+    // then writes it over the page that the user went back to.
+    const keepLastForm = () => {
+        const last = lastForm;
+        clearTimeout(keeping);
+        keeping = setTimeout(() => {
+            if (router.restore(LAST_FORM) !== last) {
+                router.remember(last, LAST_FORM);
+            }
+        });
+    };
+    // Inertia 2 doesn't say which pages come from the history.
+    let wentBack = loadedByGoingBack();
+    window.addEventListener?.('popstate', ({ state }) => {
+        clearTimeout(keeping);
+        wentBack = Boolean(state?.page);
+    });
+    router.on('start', (event) => {
+        // Inertia 3 reads a page with `query` when its search is too long for a URL.
+        if (!['get', 'query'].includes(event.detail.visit.method)) {
+            lastForm = Math.max(Date.now(), lastForm + 1);
+        }
+    });
+    router.on('success', keepLastForm);
+    // Only the first page has no `success`.
+    let first = true;
+    router.on('navigate', (event) => {
+        const { page, type = wentBack ? 'history' : first ? 'initial' : 'visit' } = event.detail;
+        wentBack = false;
+        first = false;
+
+        if (type === 'initial') {
+            keepLastForm();
+        } else if (type === 'history' && refreshesOnBack && router.restore(LAST_FORM) !== lastForm) {
+            // The user didn't ask for this visit. So when it fails, the page stays as it was, without
+            // Inertia's error dialog or the offline page. Your app's own error page still shows.
+            screen.reload({
+                // A list with more rows than its first page starts again at its top.
+                reset: Object.keys(page.scrollProps ?? {}),
+                onHttpException: ({ status, headers }) => {
+                    if (headers['x-inertia'] === undefined) {
+                        console.error(`Loading ${page.url} again on Back failed with status ${status}.`);
+
+                        return false;
+                    }
+                },
+                onNetworkError: (error) => {
+                    noteLostVisit(error);
+
+                    return false;
+                },
+            });
+        }
+    });
+}
+
 /**
  * Connects the app to Inertia's router: its tab bar opens pages as Inertia visits, so a tab tap
  * keeps the page's layout and state the way a `<Link>` does, and a page that opens in a sheet
@@ -7257,6 +7350,8 @@ export function connectRouter(router: InertiaRouter): void {
             resumeSync();
         }
     });
+
+    refreshAfterForms(router, screen);
 
     if (typeof document === 'undefined' || document.readyState === 'complete') {
         guessOwner();

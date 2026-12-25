@@ -412,6 +412,114 @@ describe.each<[Version]>([[2], [3]])('with Inertia %i', (version) => {
         });
     });
 
+    describe('Back after a form', () => {
+        const old = page('/notes', { notes: ['Milk', 'Bread'] });
+        const fresh = page('/notes', { notes: ['Bread'] });
+
+        beforeEach(async () => {
+            await load(version, '/notes', { notes: ['Milk', 'Bread'] });
+            await answered(page('/notes/1'), () => router.visit('/notes/1'));
+        });
+
+        it('keeps the page of the history when no form was sent', async () => {
+            await goBack();
+            expect(requests).toHaveLength(1);
+            expect(shell.__lairportPage).toMatchObject(old);
+        });
+
+        it.each<[string, () => void, ReturnType<typeof page>]>([
+            ['that opened another page', () => router.delete('/notes/1'), page('/trash')],
+            ['that came back to the same page', () => router.patch('/notes/1', {}), page('/notes/1')],
+            ['that came back with errors', () => router.patch('/notes/1', {}), page('/notes/1', { errors: { title: 'Required' } })],
+        ])('loads the page again after one %s, once', async (_, send, answer) => {
+            await answered(answer, send);
+
+            while (trail.length > 1) {
+                await goBack();
+            }
+
+            const reload = requests.at(-1)!;
+            expect(reload).toMatchObject({ method: 'get', url: expect.stringMatching(/\/notes$/) });
+            expect(shell.__lairportPage).toMatchObject(old);
+            await reload.answer(200, fresh, inertia);
+            expect(shell.__lairportPage).toMatchObject(fresh);
+
+            // The page is new now, so the next Back finds it as it is.
+            const sent = requests.length;
+            await answered(page('/notes/2'), () => router.visit('/notes/2'));
+            await goBack();
+            expect(requests).toHaveLength(sent + 1);
+            expect(shell.__lairportPage).toMatchObject(fresh);
+        });
+
+        it('keeps the page, without a dialog or the offline page, when the server fails or has no such page', async () => {
+            const lost = vi.fn();
+            (globals.document as EventTarget).addEventListener(version === 3 ? 'inertia:networkError' : 'inertia:exception', (event) => event.defaultPrevented || lost());
+            await answered(page('/notes/1'), () => router.patch('/notes/1', {}));
+
+            for (const fail of [(reload: Asked) => reload.answer(404), (reload: Asked) => reload.lose()]) {
+                await goBack();
+                await fail(requests.at(-1)!);
+                expect(shell.__lairportPage).toMatchObject(old);
+                await answered(page('/notes/1'), () => router.visit('/notes/1'));
+            }
+
+            expect(requests).toHaveLength(6);
+            expect(dialogs).toBe(0);
+            expect(lost).not.toHaveBeenCalled();
+            expect(unhandled).not.toHaveBeenCalled();
+        });
+
+        it('shows a page that your app answers with, such as its error page', async () => {
+            await answered(page('/trash'), () => router.delete('/notes/1'));
+            await goBack();
+            const reload = requests.at(-1)!;
+            expect(reload.url).toMatch(/\/notes\/1$/);
+            await reload.answer(version === 3 ? 404 : 200, page('/notes/1', { status: 404 }), inertia);
+            expect(shell.__lairportPage).toMatchObject({ props: { status: 404 } });
+            expect(dialogs).toBe(0);
+        });
+
+        it('starts a list again from its first page', async () => {
+            const scrollProps = { notes: { pageName: 'page', previousPage: null, nextPage: 2, currentPage: 1, reset: false } };
+            await answered(page('/list', { notes: ['a'] }, { scrollProps }), () => router.visit('/list'));
+            await answered(page('/list/1'), () => router.visit('/list/1'));
+            await answered(page('/list/1'), () => router.patch('/list/1', {}));
+            await goBack();
+            expect(requests.at(-1)).toMatchObject({ method: 'get', headers: { 'X-Inertia-Reset': 'notes' } });
+        });
+
+        it('leaves the page alone when the app turns it off', async () => {
+            native.navigation.refreshOnBack(false);
+            await answered(page('/notes/1'), () => router.patch('/notes/1', {}));
+            await goBack();
+            expect(requests).toHaveLength(2);
+            expect(shell.__lairportPage).toMatchObject(old);
+        });
+
+        it('works in a browser', async () => {
+            delete (globals.window as Record<string, unknown>).__TAURI_INTERNALS__;
+            await answered(page('/notes/1'), () => router.patch('/notes/1', {}));
+            await goBack();
+            expect(requests.at(-1)).toMatchObject({ method: 'get', url: expect.stringMatching(/\/notes$/) });
+        });
+    });
+
+    // The page's script starts again, so it can't know of the forms before.
+    it('loads a page again that Back loaded in full', async () => {
+        await connect(version, '/notes');
+        const state = { page: page('/notes', { notes: ['Milk'] }), rememberedState: {} };
+        Object.assign(globals.window as object, { performance: { getEntriesByType: () => [{ type: 'back_forward' }] } });
+        // Inertia read the kind of load as it started, before this test.
+        const detail = { page: state.page, ...(version === 3 && { type: 'history' }) };
+        vi.resetModules();
+        const core = await import('../src/index');
+        core.connectRouter(router as unknown as Parameters<typeof core.connectRouter>[0]);
+        (globals.document as EventTarget).dispatchEvent(new CustomEvent('inertia:navigate', { detail }));
+        await settle();
+        expect(requests.at(-1)).toMatchObject({ method: 'get', url: expect.stringMatching(/\/notes$/) });
+    });
+
     describe('under a native screen', () => {
         const scroll = (nextPage: number | null) => ({ notes: { pageName: 'page', previousPage: null, nextPage, currentPage: 1, reset: false } });
 

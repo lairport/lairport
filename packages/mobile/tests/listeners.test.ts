@@ -345,8 +345,14 @@ describe('an app that refuses every call', () => {
     /** Makes three visits, each with its page. */
     async function visitThreePages() {
         const listeners: Record<string, (event: never) => void> = {};
-        const on = (name: string, callback: (event: never) => void) => (listeners[name] = callback);
-        connectRouter({ visit: vi.fn(), reload: vi.fn(), on } as unknown as Parameters<typeof connectRouter>[0]);
+        const on = (name: string, callback: (event: never) => void) => {
+            const earlier = listeners[name];
+            listeners[name] = (event) => {
+                earlier?.(event);
+                callback(event);
+            };
+        };
+        connectRouter({ visit: vi.fn(), reload: vi.fn(), remember: vi.fn(), restore: vi.fn(), on } as unknown as Parameters<typeof connectRouter>[0]);
 
         Object.assign(globals.window as object, { location: new URL('http://localhost/') });
 

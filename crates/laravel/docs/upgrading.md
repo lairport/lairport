@@ -175,6 +175,10 @@ photo_library = true
 
 Google Play then asks you to declare why your app reads every photo.
 
+### Going Back After a Form
+
+With the new `@lairport/core`, Back asks your server for a page again when a form was sent since that page came. This also happens in a browser and in the apps your users already have. If your own code reloads pages on Back, remove it, or each page loads twice. To turn the new behavior off, call `native.navigation.refreshOnBack(false)`, as [Going Back After a Form](/navigation/#going-back-after-a-form) shows.
+
 ### Layouts That Test `chrome.tabs`
 
 The `native.chrome` prop now describes the current page, not the whole app, so `chrome.tabs` is `false` on a page under no tab, such as `/login`. A layout that shows your sidebar when `chrome.tabs` is `false` now shows it there in the phone app too. Test the platform instead, which Inertia's `usePage()` gives you:
