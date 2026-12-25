@@ -208,7 +208,7 @@ export function iosDriver({ axe, sleep, log }) {
     function swipe([startX, startY], [endX, endY], seconds) {
         const { width, height } = nodes()[0]?.frame ?? {};
         if (!width) throw new Error('The screen could not be read.');
-        // A swipe from the edge must start on the screen's first point.
+        // Every point stays on the screen.
         const x = (share) => String(Math.min(Math.max(Math.round(width * share), 1), width - 1));
         const y = (share) => String(Math.round(height * share));
         must('swipe', '--start-x', x(startX), '--start-y', y(startY), '--end-x', x(endX), '--end-y', y(endY), '--duration', String(seconds));
@@ -255,10 +255,6 @@ export function iosDriver({ axe, sleep, log }) {
             const close = shown.find((node) => node.AXLabel === 'Close')?.frame;
             if (!close) throw new Error('No sheet with a Close button is open.');
             swipe([0.5, (close.y + close.height / 2) / shown[0].frame.height], [0.5, 0.95], 0.3);
-        },
-        // From the `left` or `right` edge to the other side.
-        async edgeSwipe(side) {
-            swipe([side === 'left' ? 0 : 1, 0.5], [side === 'left' ? 0.8 : 0.2, 0.5], 0.4);
         },
         async menu(name) {
             await tap('Menu');

@@ -339,6 +339,13 @@ const platforms = {
             const menu = `tell application "System Events" to tell process "Simulator" to click menu item "${item}" of menu "Device" of menu bar 1`;
             run('osascript', ['-e', 'tell application "Simulator" to activate', '-e', 'delay 2', '-e', menu]);
         },
+        // From the `left` or `right` edge to the other side, with the mouse in Simulator's window,
+        // since only that swipe starts a screen-edge gesture.
+        edgeSwipe(side) {
+            run('open', ['-a', 'Simulator', '--args', '-CurrentDeviceUDID', simulator]);
+            run('osascript', ['-e', 'tell application "Simulator" to activate', '-e', 'delay 1']);
+            run('swift', [join(here, 'edge-swipe.swift'), side]);
+        },
         // iOS closes the app to install over it.
         installOver() {
             run('xcrun', ['simctl', 'install', simulator, args.bundle]);
@@ -502,9 +509,11 @@ async function screen(step, landed) {
     try {
         // The native header and tab bar update after the page; give them a moment.
         await sleep(1500);
+        // Before the screenshot: a slow one holds up the page's reports to the proxy, and the last
+        // one is then too old to count.
+        words.set(step.screen, proxy.where()?.word ?? null);
         const raw = await device.screenshot();
         writeFileSync(join(out, `${step.screen}.full.png`), raw);
-        words.set(step.screen, proxy.where()?.word ?? null);
         Object.assign(entry, await compare(raw, join(references, `${step.screen}.png`), out, step.screen, step.tolerance));
         if (!landed) {
             entry.status = 'error';
@@ -810,7 +819,7 @@ try {
                 if (step.nativeBack) await device.native.back();
                 if (step.nativePull) await device.native.pull();
                 if (step.nativeSwipeDown) await device.native.swipeDown();
-                if (step.nativeEdgeSwipe) await device.native.edgeSwipe(step.nativeEdgeSwipe);
+                if (step.nativeEdgeSwipe) device.edgeSwipe(step.nativeEdgeSwipe);
             } catch (error) {
                 check(step.label ?? `Use ${step.nativeTap ?? step.nativeTapTwice ?? step.nativeScroll ?? step.nativeMenu ?? Object.keys(step.nativeFill ?? step).join(', ')} on the native screen`, false, 'the control to answer', error.message);
                 return;

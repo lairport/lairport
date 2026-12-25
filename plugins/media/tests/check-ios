@@ -2,9 +2,10 @@
 # The media check on the iOS simulator: builds the check app and runs the first launch of the page,
 # which plays, pauses, seeks, is refused, and then plays and records in both orders, since iOS has
 # one audio session for the two plugins. The simulator records from the Mac's audio input. Without
-# one, or with only a virtual one such as BlackHole on a CI Mac, it records silence, so the
-# recording then needs no sound. Writes server.log and a screenshot
-# to out/, and exits non-zero unless every check passes. Runs on macOS with Xcode and ffmpeg.
+# one, or with only a virtual one, such as BlackHole or the Apple Virtual Sound Device of a CI Mac
+# (which says it is built in), it records silence, so the recording then needs no sound. Writes
+# server.log and a screenshot to out/, and exits non-zero unless every check passes. Runs on macOS
+# with Xcode and ffmpeg.
 #
 #   plugins/media/tests/check-ios
 set -uo pipefail
@@ -32,7 +33,8 @@ xcrun simctl install "$device" "$app"
 
 sound=false
 system_profiler -json SPAudioDataType 2>/dev/null | jq -e '[.SPAudioDataType[]._items[]?
-    | select(.coreaudio_device_input and .coreaudio_device_transport != "coreaudio_device_type_virtual")] | length > 0' > /dev/null && sound=true
+    | select(.coreaudio_device_input and .coreaudio_device_transport != "coreaudio_device_type_virtual"
+        and (._name | test("virtual"; "i") | not))] | length > 0' > /dev/null && sound=true
 # Which inputs the Mac has, for a recording that is silent where it shouldn't be.
 system_profiler -json SPAudioDataType 2>/dev/null | jq -r '.SPAudioDataType[]._items[]?
     | select(.coreaudio_device_input) | "Audio input: \(._name), \(.coreaudio_device_transport // "no transport")"'
