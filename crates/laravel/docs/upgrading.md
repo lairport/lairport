@@ -177,7 +177,7 @@ Google Play then asks you to declare why your app reads every photo.
 
 ### Going Back After a Form
 
-With the new `@lairport/core`, Back in the app asks your server for a page again when a form was sent since that page came. This also happens in the apps your users already have, and not in a browser. A list made with `inertia::scroll` starts again from its first page, at the top, so a user who was far down it loses their place. If your own code reloads pages on Back, run it only where `native.isNative()` is `false`, or pages load twice in the app. To turn the new behavior off, call `native.navigation.refreshOnBack(false)`, as [Going Back After a Form](/navigation/#going-back-after-a-form) shows.
+With the new `@lairport/core`, Back in the app asks your server for a page again when a form was sent since that page came. This also happens in the apps your users already have, and not in a browser. A list made with `inertia::scroll` starts again from its first page, at the top, so a user who was far down it loses their place. If your own code reloads pages on Back, run it only where `native.isNative()` is `false`, or pages load twice in the app. To leave out a page, such as one with a long list, pass a function to `native.navigation.refreshOnBack`, and to turn the new behavior off, pass `false`, as [Going Back After a Form](/navigation/#going-back-after-a-form) shows.
 
 ### Layouts That Test `chrome.tabs`
 

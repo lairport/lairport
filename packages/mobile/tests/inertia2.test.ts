@@ -498,6 +498,44 @@ describe.each<[Version]>([[2], [3]])('with Inertia %i', (version) => {
             expect(shell.__lairportPage).toMatchObject(old);
         });
 
+        it('keeps the pages that a function leaves out, with the rows they had, and loads the others again', async () => {
+            const refresh = vi.fn(({ component }: { component: string; url: string; props: Record<string, unknown> }) => component !== '/notes');
+            native.navigation.refreshOnBack(refresh);
+            await answered(page('/notes/1/edit'), () => router.visit('/notes/1/edit'));
+            await answered(page('/notes/1/edit'), () => router.patch('/notes/1', {}));
+            expect(refresh).not.toHaveBeenCalled();
+
+            await goBack();
+            expect(requests).toHaveLength(4);
+            expect(requests.at(-1)).toMatchObject({ method: 'get', url: expect.stringMatching(/\/notes\/1$/) });
+            await requests.at(-1)!.answer(200, page('/notes/1'), inertia);
+
+            await goBack();
+            expect(requests).toHaveLength(4);
+            expect(shell.__lairportPage).toMatchObject(old);
+            expect(refresh.mock.calls.map(([{ component, url, props }]) => ({ component, url, props }))).toEqual([
+                { component: '/notes/1', url: '/notes/1', props: { errors: {} } },
+                { component: '/notes', url: '/notes', props: { errors: {}, notes: ['Milk', 'Bread'] } },
+            ]);
+        });
+
+        it('loads each page again when the function throws, and logs the error once', async () => {
+            const error = new Error('No such prop.');
+            native.navigation.refreshOnBack(() => {
+                throw error;
+            });
+            await answered(page('/notes/1/edit'), () => router.visit('/notes/1/edit'));
+            await answered(page('/notes/1/edit'), () => router.patch('/notes/1', {}));
+
+            for (const url of [/\/notes\/1$/, /\/notes$/]) {
+                await goBack();
+                expect(requests.at(-1)).toMatchObject({ method: 'get', url: expect.stringMatching(url) });
+            }
+
+            expect(requests).toHaveLength(5);
+            expect(vi.mocked(console.error).mock.calls).toEqual([[expect.stringContaining('`native.navigation.refreshOnBack` failed'), error]]);
+            expect(unhandled).not.toHaveBeenCalled();
+        });
     });
 
     describe('Back after a form, by where the page runs', () => {
@@ -522,7 +560,7 @@ describe.each<[Version]>([[2], [3]])('with Inertia %i', (version) => {
             expect(await backAfterForm(() => void Object.assign(globals.window as object, { __LAIRPORT__: details }))).toEqual(['get /notes']);
         });
 
-        it.each([undefined, true, false])('leaves Inertia as it is in a browser, with refreshOnBack(%s)', async (refresh) => {
+        it.each([undefined, true, false, () => true])('leaves Inertia as it is in a browser, with refreshOnBack(%s)', async (refresh) => {
             const remember = vi.spyOn((await (version === 3 ? import('@inertiajs/core') : import('inertia-core-2'))).router, 'remember');
             const listen = vi.fn(EventTarget.prototype.addEventListener);
             let heard: unknown[] = [];

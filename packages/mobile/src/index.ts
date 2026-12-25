@@ -1832,8 +1832,11 @@ const app = {
     },
 };
 
-/** Whether Back loads a page again after a form. */
-let refreshesOnBack = true;
+/** Whether Back loads a page again after a form, or a function that says so for each page. */
+let refreshesOnBack: boolean | ((page: BackPage) => boolean) = true;
+
+/** The page that Back goes to, as Inertia keeps it. */
+type BackPage = Pick<InertiaPage, 'component' | 'url' | 'props'>;
 
 /** The history that the app's tab bar and Back keep. */
 const navigation = {
@@ -1850,10 +1853,17 @@ const navigation = {
     /**
      * Whether Back in the app asks your server for a page again when a form was sent since that page
      * came, so a list doesn't show a note that the user just deleted. It does unless you pass `false`.
+     * To leave out single pages, such as one with a long list, pass a function that gets the page
+     * and returns whether to ask for it again:
+     *
+     * ```ts
+     * native.navigation.refreshOnBack((page) => page.component !== 'Notes/Index');
+     * ```
+     *
      * A page load turns it on again, so call it in `app.tsx` or `app.ts`. It works in every app, also
      * on the desktop. Does nothing in a browser, where Back stays as Inertia has it.
      */
-    refreshOnBack(refresh: boolean): void {
+    refreshOnBack(refresh: boolean | ((page: BackPage) => boolean)): void {
         refreshesOnBack = refresh;
     },
 };
@@ -6654,6 +6664,7 @@ interface InertiaRouter {
 
 /** The parts of an Inertia page object the app reads. */
 interface InertiaPage {
+    component: string;
     url: string;
     props: Record<string, unknown>;
     scrollProps?: Record<string, { pageName: string; nextPage: string | number | null }>;
@@ -7041,6 +7052,23 @@ function refreshAfterForms(router: InertiaRouter, screen: Pick<InertiaRouter, 'r
         }
     });
     router.on('success', keepLastForm);
+    let failed = false;
+    const refreshes = (page: InertiaPage): boolean => {
+        if (typeof refreshesOnBack !== 'function') {
+            return refreshesOnBack;
+        }
+
+        try {
+            return refreshesOnBack(page);
+        } catch (error) {
+            if (!failed) {
+                failed = true;
+                console.error('The function you passed to `native.navigation.refreshOnBack` failed, so Back loads the page again.', error);
+            }
+
+            return true;
+        }
+    };
     // Only the first page has no `success`.
     let first = true;
     router.on('navigate', (event) => {
@@ -7050,7 +7078,7 @@ function refreshAfterForms(router: InertiaRouter, screen: Pick<InertiaRouter, 'r
 
         if (type === 'initial') {
             keepLastForm();
-        } else if (type === 'history' && refreshesOnBack && router.restore(LAST_FORM) !== lastForm) {
+        } else if (type === 'history' && router.restore(LAST_FORM) !== lastForm && refreshes(page)) {
             // The user didn't ask for this visit. So when it fails, the page stays as it was, without
             // Inertia's error dialog or the offline page. Your app's own error page still shows.
             screen.reload({
