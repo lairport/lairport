@@ -135,6 +135,8 @@ native.navigation.refreshOnBack((page) => page.component !== 'Notes/Index');
 
 The function gets the page that Back goes to, with its `component`, `url`, and `props`, and returns whether to ask for it again. A page you leave out keeps its rows and its scroll position, so it can show an old row until the user refreshes it.
 
+To let a page's handler decide, send a prop with the page and read it in the function, such as `(page) => page.props.keep_on_back !== true`.
+
 You have nothing to turn on, but your layout must import from `@lairport/core/react` or `@lairport/core/vue`. It works on phones and in the desktop app, and once you deploy it, also in the apps you have already released. In a browser, Back stays as Inertia has it. A form is any Inertia visit that isn't a `GET`. If you send one with `fetch`, call `router.reload()` yourself.
 
 To keep every page as the user left it, pass `false`:
