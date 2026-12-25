@@ -1666,6 +1666,8 @@ fn the_native_header_comes_from_header_menu_and_rules() {
     assert!(android.contains("private val hasHeader = true"), "{android}");
     // A swipe that closes a page's own sheet, a modal <dialog>, reloaded the page beneath (Moto, Dec 2026).
     assert!(android.contains("dialogOnPage || webView.canScrollVertically(-1)"), "{android}");
+    // The WebView doesn't know of a list that scrolls inside the page, so a pull in one reloaded the page (Moto, Dec 2026).
+    assert!(android.contains("|| pageKeepsPull || waitsAboutPull() }"), "{android}");
     // The activity keeps running when dark mode changes, so the colors follow it there.
     assert!(
         android.contains("backdrop?.setImageDrawable(null)\n        webView?.post {\n            paint(newConfig)\n")

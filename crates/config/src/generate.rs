@@ -2830,6 +2830,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
 import android.view.Menu
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -3179,6 +3180,10 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
     // Whether the page shows a sheet of its own, a modal <dialog> or a popover, which the page's
     // script reports, so pull to refresh leaves its gestures to it.
     @Volatile private var dialogOnPage = false
+    // Whether the page keeps the pull under way, such as one in a list that can scroll up. Until
+    // the page has answered, `pullAskedAt` is the time it was asked, else null.
+    private var pageKeepsPull = false
+    private var pullAskedAt: Long? = null
     private var column: LinearLayout? = null
     // A page from a `presentation = "modal"` rule opens in a sheet, over a picture of the page
     // before it, taken as `@lairport/core` starts the visit.
@@ -3302,12 +3307,22 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
             val frame = FrameLayout(activity).apply {
                 addView(webView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
             }
-            val refresh = SwipeRefreshLayout(activity).apply {
+            val refresh = object : SwipeRefreshLayout(activity) {
+                override fun onInterceptTouchEvent(event: MotionEvent): Boolean {
+                    if (event.actionMasked != MotionEvent.ACTION_DOWN) return super.onInterceptTouchEvent(event)
+                    // The layout measures the pull from here, so it hears of the touch before the page does.
+                    pageKeepsPull = false
+                    pullAskedAt = null
+                    val taken = super.onInterceptTouchEvent(event)
+                    askAboutPull(webView, event)
+                    return taken
+                }
+            }.apply {
                 addView(frame, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
                 // The frame never scrolls, so ask the page whether it's scrolled down. A pull while
                 // the page shows a sheet of its own, such as a modal <dialog>, is the sheet's, such
                 // as a swipe that closes it, and never reloads the page beneath.
-                setOnChildScrollUpCallback { _, _ -> dialogOnPage || webView.canScrollVertically(-1) }
+                setOnChildScrollUpCallback { _, _ -> dialogOnPage || webView.canScrollVertically(-1) || pageKeepsPull || waitsAboutPull() }
                 setOnRefreshListener { webView.reload() }
             }
             val column = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
@@ -5048,6 +5063,29 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
             return true;
         })()"""
 
+        // Says whether the page keeps a pull that starts at this point of the screen: when a list there
+        // can scroll up, or when the page takes the touch itself with `touch-action`, as a canvas or a
+        // map does. As in a browser, `touch-action` counts up to the nearest element that scrolls.
+        const val KEEPS_PULL = """((x, y) => {
+            const view = window.visualViewport;
+            if (view) {
+                x = x / view.scale + view.offsetLeft;
+                y = y / view.scale + view.offsetTop;
+            }
+            let el = document.elementFromPoint(x, y);
+            for (let inner; (inner = el?.shadowRoot?.elementFromPoint(x, y)) && inner !== el;) el = inner;
+            let inScroller = false;
+            for (; el; el = el.assignedSlot ?? el.parentElement ?? el.getRootNode().host) {
+                const style = getComputedStyle(el);
+                if (!inScroller && !/auto|manipulation|pan-y|pan-up/.test(style.touchAction)) return true;
+                if (el === document.scrollingElement || !/auto|scroll/.test(style.overflowY)) continue;
+                inScroller = true;
+                const reversed = style.display.includes('flex') && style.flexDirection === 'column-reverse';
+                if (el.scrollTop + (reversed ? el.scrollHeight - el.clientHeight : 0) >= 1) return true;
+            }
+            return false;
+        })"""
+
         // Runs as Back goes through the history. TalkBack sends only the click.
         const val UNTOUCHED = """(() => {
             const kinds = ['pointerdown', 'keydown', 'click'];
@@ -5060,6 +5098,25 @@ class LairportPlugin(private var activity: Activity) : Plugin(activity) {
             for (const kind of kinds) addEventListener(kind, touched, true);
         })();"""
     }
+
+    // Asks the page whether it keeps a pull that starts at `event`, because `canScrollVertically`
+    // knows only the page itself, not a list that scrolls inside it.
+    private fun askAboutPull(webView: WebView, event: MotionEvent) {
+        if (refresh?.isEnabled != true) return
+        val asked = SystemClock.uptimeMillis()
+        pullAskedAt = asked
+        val density = activity.resources.displayMetrics.density
+        webView.evaluateJavascript("$KEEPS_PULL(${event.x / density}, ${event.y / density})") { keeps ->
+            // A later touch has its own answer.
+            if (pullAskedAt == asked) {
+                pageKeepsPull = keeps == "true"
+                pullAskedAt = null
+            }
+        }
+    }
+
+    // A page that hasn't answered in a second is stuck, and pulling down may reload it.
+    private fun waitsAboutPull(): Boolean = pullAskedAt?.let { SystemClock.uptimeMillis() - it < 1000 } ?: false
 
     // Whether the page shows a modal <dialog> or a popover, which each page sends as it changes.
     @Command
