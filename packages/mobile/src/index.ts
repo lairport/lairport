@@ -3614,9 +3614,19 @@ let vaultOpening: Promise<unknown> = Promise.resolve();
  */
 const vaultPasswords = new Map<string, string>();
 
-/** Unlocks the vault in the file at `snapshotPath`, or starts a new one. */
-async function unlockVault(snapshotPath: string, password: string): Promise<void> {
-    await call('plugin:stronghold|initialize', { snapshotPath, password });
+/** Unlocks the vault called `name`, in the file at `snapshotPath`, or starts a new one. */
+async function unlockVault(name: string, snapshotPath: string, password: string): Promise<void> {
+    try {
+        await call('plugin:stronghold|initialize', { snapshotPath, password });
+    } catch (error) {
+        // The plugin has no code for this. These are the names that the crate which decrypts the
+        // file gives its errors for a wrong password.
+        if (error instanceof NativeError && /\b(BadFileKey|BadHeaderMac)\b/.test(error.message)) {
+            throw new NativeError(`Wrong password for the vault \`${name}\`. Check the password and try again.`, 'wrongPassword', 'stronghold', error.cause);
+        }
+
+        throw error;
+    }
 
     try {
         await call('plugin:stronghold|load_client', { snapshotPath, client: VAULT_CLIENT });
@@ -3651,9 +3661,9 @@ async function unlockVault(snapshotPath: string, password: string): Promise<void
 const vault = {
     /**
      * Opens the vault called `name`, starting an empty one the first time. A name may have
-     * letters, digits, `-`, and `_`. Rejects when the password is wrong. Until the page reloads,
-     * opening a vault again with the same password gives the same vault, with the values that you
-     * didn't `save` yet. A reload drops those.
+     * letters, digits, `-`, and `_`. Rejects with a `NativeError` whose `code` is `wrongPassword`
+     * when the password is wrong. Until the page reloads, opening a vault again with the same
+     * password gives the same vault, with the values that you didn't `save` yet. A reload drops those.
      */
     async open(name: string, password: string): Promise<Vault> {
         refuseUnsafeName('vault', name);
@@ -3669,10 +3679,10 @@ const vault = {
         })) as string;
         const opened = vaultOpening.then(async () => {
             if (!vaultPasswords.has(snapshotPath)) {
-                await unlockVault(snapshotPath, password);
+                await unlockVault(name, snapshotPath, password);
                 vaultPasswords.set(snapshotPath, password);
             } else if (vaultPasswords.get(snapshotPath) !== password) {
-                throw new NativeError(`The vault \`${name}\` is already open on this page with another password.`, 'failed', 'stronghold');
+                throw new NativeError(`The vault \`${name}\` is already open on this page with another password.`, 'wrongPassword', 'stronghold');
             }
         });
         vaultOpening = opened.catch(() => {});
