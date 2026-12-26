@@ -1,0 +1,1887 @@
+{
+  "run": "51957729348",
+  "commit": "a9a6437148c3070cb86e606f82f65f72b4615c34",
+  "totals": {
+    "pass": 22,
+    "fail": 0,
+    "new": 14,
+    "error": 0,
+    "missing": 2
+  },
+  "problems": {
+    "missing": [
+      "Hybrid starter kit · iOS simulator did not run.",
+      "Native starter kit · iOS simulator did not run."
+    ],
+    "checks": [
+      "Native starter kit · Android emulator · The delete dialog deletes the account and opens the login screen: Failed."
+    ],
+    "screens": [],
+    "new": [
+      "Native starter kit · Android emulator · Log in, a native screen: New, no reference yet.",
+      "Native starter kit · Android emulator · Register, a native screen without the header: New, no reference yet.",
+      "Native starter kit · Android emulator · Verify email, a native screen: New, no reference yet.",
+      "Native starter kit · Android emulator · Forgot password, a native screen: New, no reference yet.",
+      "Native starter kit · Android emulator · Reset password, a native screen: New, no reference yet.",
+      "Native starter kit · Android emulator · Dashboard, a native screen with the user's name from its props: New, no reference yet.",
+      "Native starter kit · Android emulator · Notes, a native list: New, no reference yet.",
+      "Native starter kit · Android emulator · Profile settings, a native screen with the user's email: New, no reference yet.",
+      "Native starter kit · Android emulator · Password settings, a native screen: New, no reference yet.",
+      "Native starter kit · Android emulator · Appearance settings, a native screen: New, no reference yet.",
+      "Native starter kit · Android emulator · Dark on the native appearance screen: New, no reference yet.",
+      "Native starter kit · Android emulator · Dashboard in dark mode: New, no reference yet.",
+      "Native starter kit · Android emulator · Settings with a larger text size: New, no reference yet.",
+      "Native starter kit · Android emulator · Notes, right to left: New, no reference yet."
+    ]
+  },
+  "jobs": [
+    {
+      "kit": "hybrid",
+      "platform": "ios",
+      "missing": true,
+      "screens": [
+        {
+          "name": "run",
+          "label": "The check",
+          "status": "missing"
+        }
+      ],
+      "checks": []
+    },
+    {
+      "kit": "hybrid",
+      "platform": "android",
+      "commit": "a9a6437148c3070cb86e606f82f65f72b4615c34",
+      "screens": [
+        {
+          "name": "login",
+          "label": "Log in",
+          "path": "/login",
+          "expected": null,
+          "status": "pass",
+          "share": 0.0026490438695163103,
+          "images": {
+            "actual": "hybrid/android/login.png",
+            "reference": "hybrid/android/login.reference.png",
+            "diff": "hybrid/android/login.diff.png"
+          }
+        },
+        {
+          "name": "dashboard",
+          "label": "Dashboard, with the native header and tab bar",
+          "path": "/dashboard",
+          "expected": null,
+          "status": "pass",
+          "share": 0.0024746906636670418,
+          "images": {
+            "actual": "hybrid/android/dashboard.png",
+            "reference": "hybrid/android/dashboard.reference.png",
+            "diff": "hybrid/android/dashboard.diff.png"
+          }
+        },
+        {
+          "name": "settings",
+          "label": "Settings",
+          "path": "/settings/profile",
+          "expected": null,
+          "status": "pass",
+          "share": 0.0039960629921259845,
+          "images": {
+            "actual": "hybrid/android/settings.png",
+            "reference": "hybrid/android/settings.reference.png",
+            "diff": "hybrid/android/settings.diff.png"
+          }
+        },
+        {
+          "name": "dashboard-dark",
+          "label": "Dashboard in dark mode",
+          "path": "/dashboard",
+          "expected": null,
+          "status": "pass",
+          "share": 0.003000562429696288,
+          "images": {
+            "actual": "hybrid/android/dashboard-dark.png",
+            "reference": "hybrid/android/dashboard-dark.reference.png",
+            "diff": "hybrid/android/dashboard-dark.diff.png"
+          }
+        },
+        {
+          "name": "appearance-dark",
+          "label": "Appearance settings in dark mode",
+          "path": "/settings/appearance",
+          "expected": null,
+          "status": "pass",
+          "share": 0.0035686164229471315,
+          "images": {
+            "actual": "hybrid/android/appearance-dark.png",
+            "reference": "hybrid/android/appearance-dark.reference.png",
+            "diff": "hybrid/android/appearance-dark.diff.png"
+          }
+        },
+        {
+          "name": "insets",
+          "label": "Safe areas",
+          "path": "/__lairport/insets",
+          "expected": null,
+          "status": "pass",
+          "share": 0.0018728908886389201,
+          "images": {
+            "actual": "hybrid/android/insets.png",
+            "reference": "hybrid/android/insets.reference.png",
+            "diff": "hybrid/android/insets.diff.png"
+          }
+        },
+        {
+          "name": "insets-keyboard",
+          "label": "A focused field stays above the keyboard",
+          "path": "/__lairport/insets",
+          "expected": null,
+          "status": "pass",
+          "share": 0.0018728908886389201,
+          "images": {
+            "actual": "hybrid/android/insets-keyboard.png",
+            "reference": "hybrid/android/insets-keyboard.reference.png",
+            "diff": "hybrid/android/insets-keyboard.diff.png"
+          }
+        },
+        {
+          "name": "settings-large-text",
+          "label": "Settings with a larger text size",
+          "path": "/settings/profile",
+          "expected": null,
+          "status": "pass",
+          "share": 0.00468785151856018,
+          "images": {
+            "actual": "hybrid/android/settings-large-text.png",
+            "reference": "hybrid/android/settings-large-text.reference.png",
+            "diff": "hybrid/android/settings-large-text.diff.png"
+          }
+        },
+        {
+          "name": "dashboard-rtl",
+          "label": "Dashboard, right to left",
+          "path": "/dashboard",
+          "expected": null,
+          "status": "pass",
+          "share": 0.0017660292463442069,
+          "images": {
+            "actual": "hybrid/android/dashboard-rtl.png",
+            "reference": "hybrid/android/dashboard-rtl.reference.png",
+            "diff": "hybrid/android/dashboard-rtl.diff.png"
+          }
+        }
+      ],
+      "checks": [
+        {
+          "label": "Registering creates the user on the server",
+          "status": "pass",
+          "expected": "1",
+          "got": "1"
+        },
+        {
+          "label": "Saving the profile updates the user on the server",
+          "status": "pass",
+          "expected": "Ada King",
+          "got": "Ada King"
+        },
+        {
+          "label": "Settings' Log out signs the app out",
+          "status": "pass",
+          "expected": "/login",
+          "got": "/login"
+        },
+        {
+          "label": "The app stays signed in when it closes right after the login",
+          "status": "pass",
+          "expected": "/dashboard",
+          "got": "/dashboard"
+        },
+        {
+          "label": "The app stays signed in when an update is installed over it",
+          "status": "pass",
+          "expected": "/dashboard",
+          "got": "/dashboard"
+        },
+        {
+          "label": "A page whose script is gone is loaded in full, and shows the error screen",
+          "status": "pass",
+          "expected": "/settings/appearance, the text Something went wrong, full loads: 1",
+          "got": "/settings/appearance, the text Something went wrong, full loads: 1"
+        },
+        {
+          "label": "The Settings tab opens its own page from the error screen",
+          "status": "pass",
+          "expected": "/settings/profile, the text Update your name and email address, full loads: 1",
+          "got": "/settings/profile, the text Update your name and email address, full loads: 1"
+        },
+        {
+          "label": "A page that fails on the server shows the Error page",
+          "status": "pass",
+          "expected": "/settings/profile, the text Error 500, no frame, full loads: 0",
+          "got": "/settings/profile, the text Error 500, no frame, full loads: 0"
+        },
+        {
+          "label": "Home on the Error page opens the dashboard",
+          "status": "pass",
+          "expected": "/dashboard",
+          "got": "/dashboard"
+        },
+        {
+          "label": "The page fails again",
+          "status": "pass",
+          "expected": "/settings/profile, the text Error 500",
+          "got": "/settings/profile, the text Error 500"
+        },
+        {
+          "label": "Try again on the Error page opens the page once the server works",
+          "status": "pass",
+          "expected": "/settings/profile, the text Update your name and email address, full loads: 1",
+          "got": "/settings/profile, the text Update your name and email address, full loads: 1"
+        },
+        {
+          "label": "A form that gets a 500 keeps the page and its text",
+          "status": "pass",
+          "expected": "/settings/profile, name holding Ada Byron, no frame",
+          "got": "/settings/profile, name holding Ada Byron, no frame"
+        },
+        {
+          "label": "The form that got a 500 was sent once",
+          "status": "pass",
+          "expected": "1 of PATCH /settings/profile",
+          "got": "1"
+        },
+        {
+          "label": "A form that gets a 502 keeps the page and its text",
+          "status": "pass",
+          "expected": "/settings/profile, name holding Ada Byron, no frame",
+          "got": "/settings/profile, name holding Ada Byron, no frame"
+        },
+        {
+          "label": "The form that got a 502 was sent once",
+          "status": "pass",
+          "expected": "1 of PATCH /settings/profile",
+          "got": "1"
+        },
+        {
+          "label": "A page that gets a proxy's 502 opens the offline page",
+          "status": "pass",
+          "expected": "no page of the server's",
+          "got": "no page"
+        },
+        {
+          "label": "That page opens once the server answers",
+          "status": "pass",
+          "expected": "/settings/profile, the text Update your name and email address, no frame, full loads: 1",
+          "got": "/settings/profile, the text Update your name and email address, no frame, full loads: 1"
+        },
+        {
+          "label": "The app's own pages can call native code",
+          "status": "pass",
+          "expected": "the command answers",
+          "got": "answered: \"en-US\""
+        },
+        {
+          "label": "A page on another origin cannot call native code",
+          "status": "pass",
+          "expected": "the command is refused",
+          "got": "refused: os.locale not allowed on window \"main\", webview \"main\", URL: http://localhost:8000/__lairport/insets\n\nallowed on: [windows: \"main\", URL: local], [windows: \"main\", URL: http://127.0.0.1:8000/*]\n\nreferenced by: capability: mobile, permission: allow-locale || capability: mobile, permission: allow-locale"
+        },
+        {
+          "label": "100vh is the window height, not 0",
+          "status": "pass",
+          "expected": "100vh about the window height",
+          "got": "{\"vh\":775.238,\"innerHeight\":775,\"visualHeight\":775,\"top\":0,\"bottom\":0,\"focused\":\"BODY\",\"focusedBottom\":775}"
+        },
+        {
+          "label": "A focused field stays above the keyboard",
+          "status": "pass",
+          "expected": "the focused field above the keyboard",
+          "got": "{\"vh\":463.238,\"innerHeight\":463,\"visualHeight\":463,\"top\":0,\"bottom\":0,\"focused\":\"TEXTAREA\",\"focusedBottom\":463}"
+        },
+        {
+          "label": "A deep link opens its page with its query, once",
+          "status": "pass",
+          "expected": "/dashboard?tab=links, loaded once",
+          "got": "/dashboard?tab=links, loaded 1 times"
+        },
+        {
+          "label": "A deep link that starts the app opens its page with its query, once",
+          "status": "pass",
+          "expected": "/settings/profile?from=link, loaded once",
+          "got": "/settings/profile?from=link, loaded 1 times"
+        },
+        {
+          "label": "The page's text follows the phone's text size",
+          "status": "pass",
+          "expected": "a word at least 1.15 times as wide as 52.333335876464844",
+          "got": "68.02381134033203"
+        },
+        {
+          "label": "No session or CSRF cookie in the device log",
+          "status": "pass",
+          "expected": "none of 200 cookie values in 10523672 bytes of log",
+          "got": "none found"
+        },
+        {
+          "label": "Deleting the account removes the user on the server",
+          "status": "pass",
+          "expected": "0",
+          "got": "0"
+        }
+      ]
+    },
+    {
+      "kit": "hybrid",
+      "platform": "desktop-linux",
+      "commit": "a9a6437148c3070cb86e606f82f65f72b4615c34",
+      "screens": [
+        {
+          "name": "login",
+          "label": "Log in",
+          "path": "/login",
+          "expected": null,
+          "status": "pass",
+          "share": 0.00025280898876404496,
+          "images": {
+            "actual": "hybrid/desktop-linux/login.png",
+            "reference": "hybrid/desktop-linux/login.reference.png",
+            "diff": "hybrid/desktop-linux/login.diff.png"
+          }
+        },
+        {
+          "name": "dashboard",
+          "label": "Dashboard, with the native header and tab bar",
+          "path": "/dashboard",
+          "expected": null,
+          "status": "pass",
+          "share": 0,
+          "images": {
+            "actual": "hybrid/desktop-linux/dashboard.png",
+            "reference": "hybrid/desktop-linux/dashboard.reference.png",
+            "diff": "hybrid/desktop-linux/dashboard.diff.png"
+          }
+        },
+        {
+          "name": "settings",
+          "label": "Settings",
+          "path": "/settings/profile",
+          "expected": null,
+          "status": "pass",
+          "share": 0,
+          "images": {
+            "actual": "hybrid/desktop-linux/settings.png",
+            "reference": "hybrid/desktop-linux/settings.reference.png",
+            "diff": "hybrid/desktop-linux/settings.diff.png"
+          }
+        },
+        {
+          "name": "insets",
+          "label": "Safe areas",
+          "path": "/__lairport/insets",
+          "expected": null,
+          "status": "pass",
+          "share": 0,
+          "images": {
+            "actual": "hybrid/desktop-linux/insets.png",
+            "reference": "hybrid/desktop-linux/insets.reference.png",
+            "diff": "hybrid/desktop-linux/insets.diff.png"
+          }
+        },
+        {
+          "name": "settings-large-text",
+          "label": "Settings with a larger text size",
+          "path": "/settings/profile",
+          "expected": null,
+          "status": "pass",
+          "share": 0,
+          "images": {
+            "actual": "hybrid/desktop-linux/settings-large-text.png",
+            "reference": "hybrid/desktop-linux/settings-large-text.reference.png",
+            "diff": "hybrid/desktop-linux/settings-large-text.diff.png"
+          }
+        },
+        {
+          "name": "dashboard-rtl",
+          "label": "Dashboard, right to left",
+          "path": "/dashboard",
+          "expected": null,
+          "status": "pass",
+          "share": 0,
+          "images": {
+            "actual": "hybrid/desktop-linux/dashboard-rtl.png",
+            "reference": "hybrid/desktop-linux/dashboard-rtl.reference.png",
+            "diff": "hybrid/desktop-linux/dashboard-rtl.diff.png"
+          }
+        }
+      ],
+      "checks": [
+        {
+          "label": "Registering creates the user on the server",
+          "status": "pass",
+          "expected": "1",
+          "got": "1"
+        },
+        {
+          "label": "Saving the profile updates the user on the server",
+          "status": "pass",
+          "expected": "Ada King",
+          "got": "Ada King"
+        },
+        {
+          "label": "A page whose script is gone is loaded in full, and shows the error screen",
+          "status": "pass",
+          "expected": "/settings/appearance, the text Something went wrong, full loads: 1",
+          "got": "/settings/appearance, the text Something went wrong, full loads: 1"
+        },
+        {
+          "label": "Try again loads that page again",
+          "status": "pass",
+          "expected": "/settings/appearance, the text Something went wrong, full loads: 1",
+          "got": "/settings/appearance, the text Something went wrong, full loads: 1"
+        },
+        {
+          "label": "Try again opens the page once its script is back",
+          "status": "pass",
+          "expected": "/settings/appearance, the text Update the appearance settings for your account, full loads: 1",
+          "got": "/settings/appearance, the text Update the appearance settings for your account, full loads: 1"
+        },
+        {
+          "label": "A page that fails on the server shows the Error page",
+          "status": "pass",
+          "expected": "/settings/profile, the text Error 500, no frame, full loads: 0",
+          "got": "/settings/profile, the text Error 500, no frame, full loads: 0"
+        },
+        {
+          "label": "Home on the Error page opens the dashboard",
+          "status": "pass",
+          "expected": "/dashboard",
+          "got": "/dashboard"
+        },
+        {
+          "label": "The page fails again",
+          "status": "pass",
+          "expected": "/settings/profile, the text Error 500",
+          "got": "/settings/profile, the text Error 500"
+        },
+        {
+          "label": "Try again on the Error page opens the page once the server works",
+          "status": "pass",
+          "expected": "/settings/profile, the text Update your name and email address, full loads: 1",
+          "got": "/settings/profile, the text Update your name and email address, full loads: 1"
+        },
+        {
+          "label": "A form that gets a 500 keeps the page and its text",
+          "status": "pass",
+          "expected": "/settings/profile, name holding Ada Byron, no frame",
+          "got": "/settings/profile, name holding Ada Byron, no frame"
+        },
+        {
+          "label": "The form that got a 500 was sent once",
+          "status": "pass",
+          "expected": "1 of PATCH /settings/profile",
+          "got": "1"
+        },
+        {
+          "label": "A form that gets a 502 keeps the page and its text",
+          "status": "pass",
+          "expected": "/settings/profile, name holding Ada Byron, no frame",
+          "got": "/settings/profile, name holding Ada Byron, no frame"
+        },
+        {
+          "label": "The form that got a 502 was sent once",
+          "status": "pass",
+          "expected": "1 of PATCH /settings/profile",
+          "got": "1"
+        },
+        {
+          "label": "A page that gets a proxy's 502 opens the offline page",
+          "status": "pass",
+          "expected": "no page of the server's",
+          "got": "no page"
+        },
+        {
+          "label": "That page opens once the server answers",
+          "status": "pass",
+          "expected": "/settings/profile, the text Update your name and email address, no frame, full loads: 1",
+          "got": "/settings/profile, the text Update your name and email address, no frame, full loads: 1"
+        },
+        {
+          "label": "The app's own pages can call native code",
+          "status": "pass",
+          "expected": "the command answers",
+          "got": "answered: \"C\""
+        },
+        {
+          "label": "A page on another origin cannot call native code",
+          "status": "pass",
+          "expected": "the command is refused",
+          "got": "refused: os.locale not allowed on window \"main\", webview \"main\", URL: http://localhost:8000/\n\nallowed on: [windows: \"main\", URL: local], [windows: \"main\", URL: http://127.0.0.1:8000/*]\n\nreferenced by: capability: desktop, permission: allow-locale || capability: desktop, permission: allow-locale"
+        },
+        {
+          "label": "100vh is the window height, not 0",
+          "status": "pass",
+          "expected": "100vh about the window height",
+          "got": "{\"vh\":800,\"innerHeight\":800,\"visualHeight\":800,\"top\":0,\"bottom\":0,\"focused\":\"BODY\",\"focusedBottom\":800}"
+        },
+        {
+          "label": "No session or CSRF cookie in the device log",
+          "status": "pass",
+          "expected": "none of 124 cookie values in 346 bytes of log",
+          "got": "none found"
+        },
+        {
+          "label": "Deleting the account removes the user on the server",
+          "status": "pass",
+          "expected": "0",
+          "got": "0"
+        }
+      ]
+    },
+    {
+      "kit": "native",
+      "platform": "ios",
+      "missing": true,
+      "screens": [
+        {
+          "name": "run",
+          "label": "The check",
+          "status": "missing"
+        }
+      ],
+      "checks": []
+    },
+    {
+      "kit": "native",
+      "platform": "android",
+      "commit": "a9a6437148c3070cb86e606f82f65f72b4615c34",
+      "screens": [
+        {
+          "name": "login",
+          "label": "Log in, a native screen",
+          "path": "/login",
+          "expected": null,
+          "status": "new",
+          "images": {
+            "actual": "native/android/login.png"
+          }
+        },
+        {
+          "name": "register",
+          "label": "Register, a native screen without the header",
+          "path": "/register",
+          "expected": null,
+          "status": "new",
+          "images": {
+            "actual": "native/android/register.png"
+          }
+        },
+        {
+          "name": "verify-email",
+          "label": "Verify email, a native screen",
+          "path": "/verify-email",
+          "expected": null,
+          "status": "new",
+          "images": {
+            "actual": "native/android/verify-email.png"
+          }
+        },
+        {
+          "name": "forgot-password",
+          "label": "Forgot password, a native screen",
+          "path": "/forgot-password",
+          "expected": null,
+          "status": "new",
+          "images": {
+            "actual": "native/android/forgot-password.png"
+          }
+        },
+        {
+          "name": "reset-password",
+          "label": "Reset password, a native screen",
+          "path": "/reset-password/XD2TeANqKItftfcgk-24vdC2ICJmsyibXhYFURF0da4",
+          "expected": null,
+          "status": "new",
+          "images": {
+            "actual": "native/android/reset-password.png"
+          }
+        },
+        {
+          "name": "dashboard",
+          "label": "Dashboard, a native screen with the user's name from its props",
+          "path": "/dashboard",
+          "expected": null,
+          "status": "new",
+          "images": {
+            "actual": "native/android/dashboard.png"
+          }
+        },
+        {
+          "name": "notes",
+          "label": "Notes, a native list",
+          "path": "/notes",
+          "expected": null,
+          "status": "new",
+          "images": {
+            "actual": "native/android/notes.png"
+          }
+        },
+        {
+          "name": "settings",
+          "label": "Profile settings, a native screen with the user's email",
+          "path": "/settings/profile",
+          "expected": null,
+          "status": "new",
+          "images": {
+            "actual": "native/android/settings.png"
+          }
+        },
+        {
+          "name": "password",
+          "label": "Password settings, a native screen",
+          "path": "/settings/password",
+          "expected": null,
+          "status": "new",
+          "images": {
+            "actual": "native/android/password.png"
+          }
+        },
+        {
+          "name": "appearance",
+          "label": "Appearance settings, a native screen",
+          "path": "/settings/appearance",
+          "expected": null,
+          "status": "new",
+          "images": {
+            "actual": "native/android/appearance.png"
+          }
+        },
+        {
+          "name": "appearance-dark",
+          "label": "Dark on the native appearance screen",
+          "path": "/settings/appearance",
+          "expected": null,
+          "status": "new",
+          "images": {
+            "actual": "native/android/appearance-dark.png"
+          }
+        },
+        {
+          "name": "dashboard-dark",
+          "label": "Dashboard in dark mode",
+          "path": "/dashboard",
+          "expected": null,
+          "status": "new",
+          "images": {
+            "actual": "native/android/dashboard-dark.png"
+          }
+        },
+        {
+          "name": "settings-large-text",
+          "label": "Settings with a larger text size",
+          "path": "/settings/profile",
+          "expected": null,
+          "status": "new",
+          "images": {
+            "actual": "native/android/settings-large-text.png"
+          }
+        },
+        {
+          "name": "notes-rtl",
+          "label": "Notes, right to left",
+          "path": "/notes",
+          "expected": null,
+          "status": "new",
+          "images": {
+            "actual": "native/android/notes-rtl.png"
+          }
+        }
+      ],
+      "checks": [
+        {
+          "label": "Registering on the native screen asks for a verified email",
+          "status": "pass",
+          "expected": "/verify-email, drawn by the native screen",
+          "got": "/verify-email, drawn by the native screen"
+        },
+        {
+          "label": "Registering creates the user on the server",
+          "status": "pass",
+          "expected": "1",
+          "got": "1"
+        },
+        {
+          "label": "The native screen sends another verification link",
+          "status": "pass",
+          "expected": "We've sent you a new verification link. on the native screen",
+          "got": "Verify your email address | We've sent a verification link to ada@example.com. | We've sent you a new verification link. | I've verified my email | Resend verification email | Log out"
+        },
+        {
+          "label": "With a verified email, the native dashboard opens",
+          "status": "pass",
+          "expected": "Welcome back, Ada Lovelace. on the native screen",
+          "got": "Dashboard | Welcome back, Ada Lovelace. | Latest notes | You have no notes yet. | All notes | Home | Home | Notes | Notes | Settings | Settings"
+        },
+        {
+          "label": "With a verified email, the native dashboard opens",
+          "status": "pass",
+          "expected": "/dashboard, drawn by the native screen",
+          "got": "/dashboard, drawn by the native screen"
+        },
+        {
+          "label": "Log out on the native settings screen opens the login screen",
+          "status": "pass",
+          "expected": "/login, drawn by the native screen",
+          "got": "/login, drawn by the native screen"
+        },
+        {
+          "label": "Log out on the native settings screen signs the app out",
+          "status": "pass",
+          "expected": "/login",
+          "got": "/login"
+        },
+        {
+          "label": "After a log out, the phone keeps no page",
+          "status": "pass",
+          "expected": "none",
+          "got": "none"
+        },
+        {
+          "label": "The native screen sends a reset link",
+          "status": "pass",
+          "expected": "If that email has an account, we've sent it a reset link. on the native screen",
+          "got": "Forgot password | Enter your email to receive a password reset link | If that email has an account, we've sent it a reset link. | ada@example.com | Email address | Email password reset link | Or, return to | log in"
+        },
+        {
+          "label": "Reset password, a native screen",
+          "status": "pass",
+          "expected": "ada@example.com on the native screen",
+          "got": "Reset password | Please enter your new password below | ada@example.com | Email address | New password | Show password | Confirm password | Show password | Reset password"
+        },
+        {
+          "label": "The reset screen saves a new password and opens the login screen",
+          "status": "pass",
+          "expected": "Your password has been reset. on the native screen",
+          "got": "Log in to your account | Enter your email and password below to log in | Your password has been reset. | Email address | Password | Forgot your password? | Show password | Remember me | Log in | Don't have an account? | Sign up"
+        },
+        {
+          "label": "The reset screen saves a new password and opens the login screen",
+          "status": "pass",
+          "expected": "/login, drawn by the native screen",
+          "got": "/login, drawn by the native screen"
+        },
+        {
+          "label": "A wrong password on the native login screen shows the error",
+          "status": "pass",
+          "expected": "These credentials do not match our records. on the native screen",
+          "got": "Log in to your account | Enter your email and password below to log in | ada@example.com | Email address | These credentials do not match our records. | ••••••••••••••••••• | Password | Forgot your password? | Show password | Remember me | Log in | Don't have an account? | Sign up"
+        },
+        {
+          "label": "The right password on the native login screen opens the dashboard",
+          "status": "pass",
+          "expected": "Welcome back, Ada Lovelace. on the native screen",
+          "got": "Dashboard | Welcome back, Ada Lovelace. | Latest notes | You have no notes yet. | All notes | Home | Home | Notes | Notes | Settings | Settings"
+        },
+        {
+          "label": "The right password on the native login screen opens the dashboard",
+          "status": "pass",
+          "expected": "/dashboard, drawn by the native screen",
+          "got": "/dashboard, drawn by the native screen"
+        },
+        {
+          "label": "Of the native pages, the phone keeps only the dashboard",
+          "status": "pass",
+          "expected": "Dashboard",
+          "got": "Dashboard"
+        },
+        {
+          "label": "A deep link with odd characters opens its page",
+          "status": "pass",
+          "expected": "/dashboard?filter=a|b{c}^d, loaded once",
+          "got": "/dashboard?filter=a|b{c}^d, loaded 1 times"
+        },
+        {
+          "label": "That link's page is the native dashboard",
+          "status": "pass",
+          "expected": "Welcome back, Ada Lovelace. on the native screen",
+          "got": "Dashboard | Welcome back, Ada Lovelace. | Latest notes | You have no notes yet. | All notes | Home | Home | Notes | Notes | Settings | Settings"
+        },
+        {
+          "label": "That link's page is the native dashboard",
+          "status": "pass",
+          "expected": "/dashboard?filter=a|b{c}^d, drawn by the native screen",
+          "got": "/dashboard?filter=a|b{c}^d, drawn by the native screen"
+        },
+        {
+          "label": "The native list says that it is empty",
+          "status": "pass",
+          "expected": "You have no notes yet. on the native screen",
+          "got": "Notes | Notes | Search notes | New note | You have no notes yet. | Write your first one, and it shows here. | Home | Home | Notes | Notes | Settings | Settings"
+        },
+        {
+          "label": "New note opens the native form",
+          "status": "pass",
+          "expected": "/notes/create, drawn by the native screen",
+          "got": "/notes/create, drawn by the native screen"
+        },
+        {
+          "label": "The native form saves a note",
+          "status": "pass",
+          "expected": "Note saved. on the native screen",
+          "got": "Back | Buy milk | Buy milk | Note saved. | Two bottles. | Edit | Delete | Home | Home | Notes | Notes | Settings | Settings"
+        },
+        {
+          "label": "The note is on the server",
+          "status": "pass",
+          "expected": "1",
+          "got": "1"
+        },
+        {
+          "label": "Back from a new note opens the list, not the form",
+          "status": "pass",
+          "expected": "Buy milk on the native screen",
+          "got": "Notes | Notes | Search notes | New note | Buy milk | Two bottles. | Home | Home | Notes | Notes | Settings | Settings"
+        },
+        {
+          "label": "Back from a new note opens the list, not the form",
+          "status": "pass",
+          "expected": "/notes, drawn by the native screen",
+          "got": "/notes, drawn by the native screen"
+        },
+        {
+          "label": "A form on a slow server is saved",
+          "status": "pass",
+          "expected": "Note saved. on the native screen",
+          "got": "Back | Buy bread | Buy bread | Note saved. | One loaf. | Edit | Delete | Home | Home | Notes | Notes | Settings | Settings"
+        },
+        {
+          "label": "Two taps on its button sent it once",
+          "status": "pass",
+          "expected": "1 of POST /notes",
+          "got": "1"
+        },
+        {
+          "label": "A form without an answer says so and keeps its text",
+          "status": "pass",
+          "expected": "the message Couldn't reach the server. Your changes are still here, so try again.",
+          "got": "Back | New note | New note | Buy eggs | Title | A dozen. | Note | Save | Home | Home | Notes | Notes | Settings | Settings | Couldn't reach the server. Your changes are still here, so try again."
+        },
+        {
+          "label": "A form without an answer says so and keeps its text",
+          "status": "pass",
+          "expected": "Buy eggs on the native screen",
+          "got": "Back | New note | New note | Buy eggs | Title | A dozen. | Note | Save | Home | Home | Notes | Notes | Settings | Settings | Couldn't reach the server. Your changes are still here, so try again."
+        },
+        {
+          "label": "A form without an answer says so and keeps its text",
+          "status": "pass",
+          "expected": "/notes/create, drawn by the native screen",
+          "got": "/notes/create, drawn by the native screen"
+        },
+        {
+          "label": "The same form goes through once the server answers",
+          "status": "pass",
+          "expected": "Note saved. on the native screen",
+          "got": "Back | Buy eggs | Buy eggs | Note saved. | A dozen. | Edit | Delete | Home | Home | Notes | Notes | Settings | Settings"
+        },
+        {
+          "label": "It had the same idempotency key again",
+          "status": "pass",
+          "expected": "one key for more than one POST /notes",
+          "got": "2 with aa574794-fd9b-4fac-ae71-4da82f49342a"
+        },
+        {
+          "label": "Its note is on the server once",
+          "status": "pass",
+          "expected": "1",
+          "got": "1"
+        },
+        {
+          "label": "The search shows only the note it finds, with no step for Back",
+          "status": "pass",
+          "expected": "Buy milk on the native screen",
+          "got": "Notes | Notes | milk | Search notes | New note | Buy milk | Two bottles. | Home | Home | Notes | Notes | Settings | Settings"
+        },
+        {
+          "label": "The search shows only the note it finds, with no step for Back",
+          "status": "pass",
+          "expected": "no Buy bread on the native screen",
+          "got": "Notes | Notes | milk | Search notes | New note | Buy milk | Two bottles. | Home | Home | Notes | Notes | Settings | Settings"
+        },
+        {
+          "label": "The search shows only the note it finds, with no step for Back",
+          "status": "pass",
+          "expected": "/notes?search=milk, drawn by the native screen, a history of 17",
+          "got": "/notes?search=milk, drawn by the native screen, a history of 17"
+        },
+        {
+          "label": "A tap on the note opens it",
+          "status": "pass",
+          "expected": "Delete on the native screen",
+          "got": "Back | Buy milk | Buy milk | Two bottles. | Edit | Delete | Home | Home | Notes | Notes | Settings | Settings"
+        },
+        {
+          "label": "Edit opens the native form",
+          "status": "pass",
+          "expected": "Edit note on the native screen",
+          "got": "Back | Edit note | Edit note | Buy milk | Title | Two bottles. | Note | Save | Home | Home | Notes | Notes | Settings | Settings"
+        },
+        {
+          "label": "The native form changes a note",
+          "status": "pass",
+          "expected": "Note saved. on the native screen",
+          "got": "Back | Buy oat milk | Buy oat milk | Note saved. | Two bottles. | Edit | Delete | Home | Home | Notes | Notes | Settings | Settings"
+        },
+        {
+          "label": "The change is on the server",
+          "status": "pass",
+          "expected": "1",
+          "got": "1"
+        },
+        {
+          "label": "Deleting a note asks first",
+          "status": "pass",
+          "expected": "You cannot get it back. on the native screen",
+          "got": "Delete this note? | You cannot get it back. | Cancel | Delete note"
+        },
+        {
+          "label": "Cancel closes the question",
+          "status": "pass",
+          "expected": "no You cannot get it back. on the native screen",
+          "got": "Back | Buy oat milk | Buy oat milk | Note saved. | Two bottles. | Edit | Delete | Home | Home | Notes | Notes | Settings | Settings"
+        },
+        {
+          "label": "Cancel keeps the note",
+          "status": "pass",
+          "expected": "1",
+          "got": "1"
+        },
+        {
+          "label": "The question deletes the note and opens the list",
+          "status": "pass",
+          "expected": "Note deleted. on the native screen",
+          "got": "Notes | Notes | Note deleted. | Search notes | New note | Buy eggs | A dozen. | Buy bread | One loaf. | Home | Home | Notes | Notes | Settings | Settings"
+        },
+        {
+          "label": "The question deletes the note and opens the list",
+          "status": "pass",
+          "expected": "/notes, drawn by the native screen",
+          "got": "/notes, drawn by the native screen"
+        },
+        {
+          "label": "The note is gone from the server",
+          "status": "pass",
+          "expected": "0",
+          "got": "0"
+        },
+        {
+          "label": "Notes, a native list",
+          "status": "pass",
+          "expected": "Row 2 on the native screen",
+          "got": "Notes | Notes | Search notes | New note | Row 1 | The text of a note. | Row 2 | The text of a note. | Row 3 | The text of a note. | Row 4 | The text of a note. | Row 5 | The text of a note. | Row 6 | The text of a note. | Row 7 | The text of a note. | Home | Home | Notes | Notes | Settings | Settings"
+        },
+        {
+          "label": "Notes, a native list",
+          "status": "pass",
+          "expected": "no Row 15 on the native screen",
+          "got": "Notes | Notes | Search notes | New note | Row 1 | The text of a note. | Row 2 | The text of a note. | Row 3 | The text of a note. | Row 4 | The text of a note. | Row 5 | The text of a note. | Row 6 | The text of a note. | Row 7 | The text of a note. | Home | Home | Notes | Notes | Settings | Settings"
+        },
+        {
+          "label": "Scrolling loads the second page, with no step for Back",
+          "status": "pass",
+          "expected": "Row 30 on the native screen",
+          "got": "Notes | Row 24 | The text of a note. | Row 25 | The text of a note. | Row 26 | The text of a note. | Row 27 | The text of a note. | Row 28 | The text of a note. | Row 29 | The text of a note. | Row 30 | The text of a note. | Row 31 | The text of a note. | Row 32 | The text of a note. | Row 33 | The text of a note. | Home | Home | Notes | Notes | Settings | Settings"
+        },
+        {
+          "label": "Scrolling loads the second page, with no step for Back",
+          "status": "pass",
+          "expected": "/notes, drawn by the native screen, a history of 20",
+          "got": "/notes, drawn by the native screen, a history of 20"
+        },
+        {
+          "label": "Row 30 opens its note",
+          "status": "pass",
+          "expected": "Delete on the native screen",
+          "got": "Back | Row 30 | Row 30 | The text of a note. | Edit | Delete | Home | Home | Notes | Notes | Settings | Settings"
+        },
+        {
+          "label": "Row 30 opens its note",
+          "status": "pass",
+          "expected": "/notes/1015, drawn by the native screen",
+          "got": "/notes/1015, drawn by the native screen"
+        },
+        {
+          "label": "Back returns to row 30",
+          "status": "pass",
+          "expected": "Row 30 on the native screen",
+          "got": "Notes | Row 24 | The text of a note. | Row 25 | The text of a note. | Row 26 | The text of a note. | Row 27 | The text of a note. | Row 28 | The text of a note. | Row 29 | The text of a note. | Row 30 | The text of a note. | Row 31 | The text of a note. | Row 32 | The text of a note. | Row 33 | The text of a note. | Home | Home | Notes | Notes | Settings | Settings"
+        },
+        {
+          "label": "Back returns to row 30",
+          "status": "pass",
+          "expected": "/notes, drawn by the native screen",
+          "got": "/notes, drawn by the native screen"
+        },
+        {
+          "label": "Row 15 opens its note",
+          "status": "pass",
+          "expected": "Delete on the native screen",
+          "got": "Back | Row 15 | Row 15 | The text of a note. | Edit | Delete | Home | Home | Notes | Notes | Settings | Settings"
+        },
+        {
+          "label": "Row 15 opens its note",
+          "status": "pass",
+          "expected": "/notes/1030, drawn by the native screen",
+          "got": "/notes/1030, drawn by the native screen"
+        },
+        {
+          "label": "Another tab opens over the note",
+          "status": "pass",
+          "expected": "/dashboard, drawn by the native screen",
+          "got": "/dashboard, drawn by the native screen"
+        },
+        {
+          "label": "The tab returns to the note",
+          "status": "pass",
+          "expected": "/notes/1030, drawn by the native screen",
+          "got": "/notes/1030, drawn by the native screen"
+        },
+        {
+          "label": "Back returns to row 15 after a visit to another tab",
+          "status": "pass",
+          "expected": "Row 15 on the native screen",
+          "got": "Notes | Row 8 | The text of a note. | Row 9 | The text of a note. | Row 10 | The text of a note. | Row 11 | The text of a note. | Row 12 | The text of a note. | Row 13 | The text of a note. | Row 14 | The text of a note. | Row 15 | The text of a note. | Row 16 | The text of a note. | Row 17 | The text of a note. | Home | Home | Notes | Notes | Settings | Settings"
+        },
+        {
+          "label": "Back returns to row 15 after a visit to another tab",
+          "status": "pass",
+          "expected": "/notes, drawn by the native screen",
+          "got": "/notes, drawn by the native screen"
+        },
+        {
+          "label": "The app starts again with the new rules",
+          "status": "pass",
+          "expected": "/dashboard, drawn by the native screen, full loads: 1",
+          "got": "/dashboard, drawn by the native screen, full loads: 1"
+        },
+        {
+          "label": "Row 30 opens its note in a sheet",
+          "status": "pass",
+          "expected": "Close on the native screen",
+          "got": "Row 30 | Home | Home | Notes | Notes | Settings | Settings | Close | Row 30"
+        },
+        {
+          "label": "Row 30 opens its note in a sheet",
+          "status": "pass",
+          "expected": "/notes/1015, drawn by the web page",
+          "got": "/notes/1015, drawn by the web page"
+        },
+        {
+          "label": "Closing the sheet returns to row 30",
+          "status": "pass",
+          "expected": "Row 30 on the native screen",
+          "got": "Notes | The text of a note. | Row 21 | The text of a note. | Row 22 | The text of a note. | Row 23 | The text of a note. | Row 24 | The text of a note. | Row 25 | The text of a note. | Row 26 | The text of a note. | Row 27 | The text of a note. | Row 28 | The text of a note. | Row 29 | The text of a note. | Row 30 | Home | Home | Notes | Notes | Settings | Settings"
+        },
+        {
+          "label": "Closing the sheet returns to row 30",
+          "status": "pass",
+          "expected": "/notes, drawn by the native screen, without Close",
+          "got": "/notes, drawn by the native screen, without Close"
+        },
+        {
+          "label": "The app starts again with the kit's own rules",
+          "status": "pass",
+          "expected": "/dashboard, drawn by the native screen, full loads: 1",
+          "got": "/dashboard, drawn by the native screen, full loads: 1"
+        },
+        {
+          "label": "A native form sends a file of 2 MB to a PATCH route",
+          "status": "pass",
+          "expected": "File saved. on the native screen",
+          "got": "Back | Upload | Send 2 MB | Send 11 MB | File saved."
+        },
+        {
+          "label": "A native form sends a file of 2 MB to a PATCH route",
+          "status": "pass",
+          "expected": "/upload, drawn by the native screen",
+          "got": "/upload, drawn by the native screen"
+        },
+        {
+          "label": "The server got every byte of the file",
+          "status": "pass",
+          "expected": "check.bin 2097152 1e075c8d478ad21844e33e830a695ef03a4d2488b69ee275bd8947618bb1be1e",
+          "got": "check.bin 2097152 1e075c8d478ad21844e33e830a695ef03a4d2488b69ee275bd8947618bb1be1e"
+        },
+        {
+          "label": "A native form refuses a file of 11 MB and says why",
+          "status": "pass",
+          "expected": "the message That file is too large to send.",
+          "got": "Back | Upload | Send 2 MB | Send 11 MB | That file is too large to send."
+        },
+        {
+          "label": "A native form refuses a file of 11 MB and says why",
+          "status": "pass",
+          "expected": "/upload, drawn by the native screen",
+          "got": "/upload, drawn by the native screen"
+        },
+        {
+          "label": "The file of 11 MB never left the phone",
+          "status": "pass",
+          "expected": "1 of POST /upload",
+          "got": "1"
+        },
+        {
+          "label": "Profile settings, a native screen with the user's email",
+          "status": "pass",
+          "expected": "ada@example.com on the native screen",
+          "got": "Profile settings | Settings | Manage your profile and account settings | Profile | Security | Appearance | Log out | Profile | Update your name and email address | Ada Lovelace | Name | ada@example.com | Email address | Save | Home | Home | Notes | Notes | Settings | Settings"
+        },
+        {
+          "label": "The native profile screen saves",
+          "status": "pass",
+          "expected": "Profile saved. on the native screen",
+          "got": "Profile settings | Profile | Security | Appearance | Log out | Profile | Update your name and email address | Profile saved. | Ada King | Name | ada@example.com | Email address | Save | Delete account | Delete your account and all of its resources | Warning | Home | Home | Notes | Notes | Settings | Settings"
+        },
+        {
+          "label": "Saving the profile updates the user on the server",
+          "status": "pass",
+          "expected": "Ada King",
+          "got": "Ada King"
+        },
+        {
+          "label": "An error for a field that the screen doesn't draw shows on it",
+          "status": "pass",
+          "expected": "Add your phone number. on the native screen",
+          "got": "Profile settings | Appearance | Log out | Profile | Update your name and email address | Profile saved. | Ada King | Name | ada@example.com | Email address | Save | Add your phone number. | Continue on the web page | Delete account | Delete your account and all of its resources | Warning | Home | Home | Notes | Notes | Settings | Settings"
+        },
+        {
+          "label": "Its button opens the web page",
+          "status": "pass",
+          "expected": "/settings/profile, the text Update your name and email address, drawn by the web page",
+          "got": "/settings/profile, the text Update your name and email address, drawn by the web page"
+        },
+        {
+          "label": "A dashboard whose props don't fit the screen opens as the web page",
+          "status": "pass",
+          "expected": "/dashboard, the text Latest notes, drawn by the web page",
+          "got": "/dashboard, the text Latest notes, drawn by the web page"
+        },
+        {
+          "label": "A plain page at a native path shows within a second",
+          "status": "pass",
+          "expected": "#2563eb in the middle of the screen a second after the page came",
+          "got": "#2563eb"
+        },
+        {
+          "label": "The login page of another origin gets no native screen",
+          "status": "pass",
+          "expected": "/login, drawn by the web page",
+          "got": "/login, drawn by the web page"
+        },
+        {
+          "label": "The app's own server has its native screens again",
+          "status": "pass",
+          "expected": "Welcome back, Ada King. on the native screen",
+          "got": "Dashboard | Welcome back, Ada King. | Latest notes | Row 1 | Row 2 | Row 3 | Row 4 | Row 5 | All notes | Home | Home | Notes | Notes | Settings | Settings"
+        },
+        {
+          "label": "The native password screen changes the password",
+          "status": "pass",
+          "expected": "Password updated. on the native screen",
+          "got": "Back | Security settings | Profile | Security | Appearance | Log out | Update password | Ensure your account is using a long, random password to stay secure | Password updated. | Current password | Show password | New password | Show password | Confirm password | Show password | Save | Home | Home | Notes | Notes | Settings | Settings"
+        },
+        {
+          "label": "The app logs out to try the login form",
+          "status": "pass",
+          "expected": "/login, drawn by the native screen",
+          "got": "/login, drawn by the native screen"
+        },
+        {
+          "label": "A page without a server opens the offline page",
+          "status": "pass",
+          "expected": "no page of the server's",
+          "got": "no page"
+        },
+        {
+          "label": "That page opens once the server answers",
+          "status": "pass",
+          "expected": "/forgot-password, drawn by the native screen, full loads: 1",
+          "got": "/forgot-password, drawn by the native screen, full loads: 1"
+        },
+        {
+          "label": "A server error shows its message and keeps the typed email",
+          "status": "pass",
+          "expected": "the message Something went wrong on the server. Try again.",
+          "got": "Log in to your account | Enter your email and password below to log in | ada@example.com | Email address | ••••••••••••••••••• | Password | Forgot your password? | Show password | Remember me | Log in | Don't have an account? | Sign up | Something went wrong on the server. Try again."
+        },
+        {
+          "label": "A server error shows its message and keeps the typed email",
+          "status": "pass",
+          "expected": "ada@example.com on the native screen",
+          "got": "Log in to your account | Enter your email and password below to log in | ada@example.com | Email address | ••••••••••••••••••• | Password | Forgot your password? | Show password | Remember me | Log in | Don't have an account? | Sign up | Something went wrong on the server. Try again."
+        },
+        {
+          "label": "A server error shows its message and keeps the typed email",
+          "status": "pass",
+          "expected": "/login, drawn by the native screen",
+          "got": "/login, drawn by the native screen"
+        },
+        {
+          "label": "Too many logins shows its message and keeps the typed email",
+          "status": "pass",
+          "expected": "the message Too many attempts. Wait a moment, then try again.",
+          "got": "Log in to your account | Enter your email and password below to log in | ada@example.com | Email address | ••••••••••••••••••• | Password | Forgot your password? | Show password | Remember me | Log in | Don't have an account? | Sign up | Too many attempts. Wait a moment, then try again."
+        },
+        {
+          "label": "Too many logins shows its message and keeps the typed email",
+          "status": "pass",
+          "expected": "ada@example.com on the native screen",
+          "got": "Log in to your account | Enter your email and password below to log in | ada@example.com | Email address | ••••••••••••••••••• | Password | Forgot your password? | Show password | Remember me | Log in | Don't have an account? | Sign up | Too many attempts. Wait a moment, then try again."
+        },
+        {
+          "label": "Too many logins shows its message and keeps the typed email",
+          "status": "pass",
+          "expected": "/login, drawn by the native screen",
+          "got": "/login, drawn by the native screen"
+        },
+        {
+          "label": "A closed connection shows its message and keeps the typed email",
+          "status": "pass",
+          "expected": "the message Couldn't reach the server. Your changes are still here, so try again.",
+          "got": "Log in to your account | Enter your email and password below to log in | ada@example.com | Email address | ••••••••••••••••••• | Password | Forgot your password? | Show password | Remember me | Log in | Don't have an account? | Sign up | Couldn't reach the server. Your changes are still here, so try again."
+        },
+        {
+          "label": "A closed connection shows its message and keeps the typed email",
+          "status": "pass",
+          "expected": "ada@example.com on the native screen",
+          "got": "Log in to your account | Enter your email and password below to log in | ada@example.com | Email address | ••••••••••••••••••• | Password | Forgot your password? | Show password | Remember me | Log in | Don't have an account? | Sign up | Couldn't reach the server. Your changes are still here, so try again."
+        },
+        {
+          "label": "A closed connection shows its message and keeps the typed email",
+          "status": "pass",
+          "expected": "/login, drawn by the native screen",
+          "got": "/login, drawn by the native screen"
+        },
+        {
+          "label": "An expired page shows its message and keeps the typed email",
+          "status": "pass",
+          "expected": "the message This page had expired. Try again.",
+          "got": "Log in to your account | Enter your email and password below to log in | ada@example.com | Email address | ••••••••••••••••••• | Password | Forgot your password? | Show password | Remember me | Log in | Don't have an account? | Sign up | This page had expired. Try again."
+        },
+        {
+          "label": "An expired page shows its message and keeps the typed email",
+          "status": "pass",
+          "expected": "ada@example.com on the native screen",
+          "got": "Log in to your account | Enter your email and password below to log in | ada@example.com | Email address | ••••••••••••••••••• | Password | Forgot your password? | Show password | Remember me | Log in | Don't have an account? | Sign up | This page had expired. Try again."
+        },
+        {
+          "label": "An expired page shows its message and keeps the typed email",
+          "status": "pass",
+          "expected": "/login, drawn by the native screen",
+          "got": "/login, drawn by the native screen"
+        },
+        {
+          "label": "The same form logs in once the server takes it",
+          "status": "pass",
+          "expected": "Welcome back, Ada King. on the native screen",
+          "got": "Dashboard | Welcome back, Ada King. | Latest notes | Row 1 | Row 2 | Row 3 | Row 4 | Row 5 | All notes | Home | Home | Notes | Notes | Settings | Settings"
+        },
+        {
+          "label": "The same form logs in once the server takes it",
+          "status": "pass",
+          "expected": "/dashboard, drawn by the native screen",
+          "got": "/dashboard, drawn by the native screen"
+        },
+        {
+          "label": "Appearance settings, a native screen",
+          "status": "pass",
+          "expected": "System on the native screen",
+          "got": "Appearance settings | Settings | Manage your profile and account settings | Profile | Security | Appearance | Log out | Appearance settings | Update the appearance settings for your account | Light | Dark | System | Home | Home | Notes | Notes | Settings | Settings"
+        },
+        {
+          "label": "The native dashboard shows again after Android makes the activity again",
+          "status": "pass",
+          "expected": "Welcome back, Ada King. on the native screen",
+          "got": "Dashboard | Welcome back, Ada King. | Latest notes | Row 1 | Row 2 | Row 3 | Row 4 | Row 5 | All notes | Home | Home | Notes | Notes | Settings | Settings"
+        },
+        {
+          "label": "Deleting the account asks first",
+          "status": "pass",
+          "expected": "to delete your account on the native screen",
+          "got": "Are you sure you want to delete your account? | Once your account is deleted, all of its resources and data will also be permanently deleted. Please enter your password to confirm you would like to permanently delete your account. | Password | Show password | Cancel | Delete account"
+        },
+        {
+          "label": "Cancel closes the delete dialog",
+          "status": "pass",
+          "expected": "no to delete your account on the native screen",
+          "got": "Profile settings | Appearance | Log out | Profile | Update your name and email address | Ada King | Name | ada@example.com | Email address | Save | Delete account | Delete your account and all of its resources | Warning | Please proceed with caution, this cannot be undone. | Delete account | Home | Home | Notes | Notes | Settings | Settings"
+        },
+        {
+          "label": "Cancel keeps the account",
+          "status": "pass",
+          "expected": "1",
+          "got": "1"
+        },
+        {
+          "label": "A wrong password shows in the delete dialog",
+          "status": "pass",
+          "expected": "The password is incorrect. on the native screen",
+          "got": "Are you sure you want to delete your account? | Once your account is deleted, all of its resources and data will also be permanently deleted. Please enter your password to confirm you would like to permanently delete your account. | ••••••••••••••••••• | Password | Show password | The password is incorrect. | Cancel | Delete account"
+        },
+        {
+          "label": "The delete dialog deletes the account and opens the login screen",
+          "status": "fail",
+          "expected": "/login, drawn by the native screen",
+          "got": "/notes, drawn by the native screen"
+        },
+        {
+          "label": "Deleting the account removes the user on the server",
+          "status": "pass",
+          "expected": "0",
+          "got": "0"
+        },
+        {
+          "label": "After that, the phone keeps no page of the account",
+          "status": "pass",
+          "expected": "none",
+          "got": "none"
+        },
+        {
+          "label": "No session or CSRF cookie in the device log",
+          "status": "pass",
+          "expected": "none of 500 cookie values in 16807823 bytes of log",
+          "got": "none found"
+        }
+      ]
+    },
+    {
+      "kit": "huis",
+      "platform": "android",
+      "commit": "a9a6437148c3070cb86e606f82f65f72b4615c34",
+      "screens": [
+        {
+          "name": "login",
+          "label": "Log in",
+          "path": "/login",
+          "expected": null,
+          "status": "pass",
+          "share": 0,
+          "images": {
+            "actual": "huis/android/login.png",
+            "reference": "huis/android/login.reference.png",
+            "diff": "huis/android/login.diff.png"
+          }
+        },
+        {
+          "name": "shopping-list",
+          "label": "Shopping list",
+          "path": "/sunny-house/lists",
+          "expected": null,
+          "status": "pass",
+          "share": 0,
+          "images": {
+            "actual": "huis/android/shopping-list.png",
+            "reference": "huis/android/shopping-list.reference.png",
+            "diff": "huis/android/shopping-list.diff.png"
+          }
+        },
+        {
+          "name": "shopping-list-item",
+          "label": "Shopping list with an item",
+          "path": "/sunny-house/lists",
+          "expected": null,
+          "status": "pass",
+          "share": 0,
+          "images": {
+            "actual": "huis/android/shopping-list-item.png",
+            "reference": "huis/android/shopping-list-item.reference.png",
+            "diff": "huis/android/shopping-list-item.diff.png"
+          }
+        },
+        {
+          "name": "notes",
+          "label": "Notes",
+          "path": "/sunny-house/notes",
+          "expected": null,
+          "status": "pass",
+          "share": 0,
+          "images": {
+            "actual": "huis/android/notes.png",
+            "reference": "huis/android/notes.reference.png",
+            "diff": "huis/android/notes.diff.png"
+          }
+        },
+        {
+          "name": "expenses",
+          "label": "Expenses",
+          "path": "/sunny-house/expenses",
+          "expected": null,
+          "status": "pass",
+          "share": 0,
+          "images": {
+            "actual": "huis/android/expenses.png",
+            "reference": "huis/android/expenses.reference.png",
+            "diff": "huis/android/expenses.diff.png"
+          }
+        }
+      ],
+      "checks": [
+        {
+          "label": "Adding an item saves it on the server",
+          "status": "pass",
+          "expected": "1",
+          "got": "1"
+        },
+        {
+          "label": "No session or CSRF cookie in the device log",
+          "status": "pass",
+          "expected": "none of 48 cookie values in 6037468 bytes of log",
+          "got": "none found"
+        }
+      ]
+    },
+    {
+      "kit": "dont-text-them",
+      "platform": "android",
+      "commit": "a9a6437148c3070cb86e606f82f65f72b4615c34",
+      "screens": [
+        {
+          "name": "first-page",
+          "label": "Pick three red flags",
+          "path": "/",
+          "expected": null,
+          "status": "pass",
+          "share": 0,
+          "images": {
+            "actual": "dont-text-them/android/first-page.png",
+            "reference": "dont-text-them/android/first-page.reference.png",
+            "diff": "dont-text-them/android/first-page.diff.png"
+          }
+        },
+        {
+          "name": "three-flags",
+          "label": "Three red flags picked, and the monster they make",
+          "path": "/m/brings-up-2019.never-happened.youre-angry",
+          "expected": null,
+          "status": "pass",
+          "share": 0,
+          "images": {
+            "actual": "dont-text-them/android/three-flags.png",
+            "reference": "dont-text-them/android/three-flags.reference.png",
+            "diff": "dont-text-them/android/three-flags.diff.png"
+          }
+        }
+      ],
+      "checks": []
+    },
+    {
+      "kit": "chrome",
+      "platform": "android",
+      "commit": "a9a6437148c3070cb86e606f82f65f72b4615c34",
+      "screens": [],
+      "checks": [
+        {
+          "label": "The first tab opens, without a Back",
+          "status": "pass",
+          "expected": "/home, under Home, without Back",
+          "got": "/home, under Home, without Back"
+        },
+        {
+          "label": "A tab opens its page as an Inertia visit",
+          "status": "pass",
+          "expected": "/notes, under Notes, full loads: 0",
+          "got": "/notes, under Notes, full loads: 0"
+        },
+        {
+          "label": "A page below a tab's own keeps the tab selected",
+          "status": "pass",
+          "expected": "/notes/7, under Notes",
+          "got": "/notes/7, under Notes"
+        },
+        {
+          "label": "Another tab opens its own page",
+          "status": "pass",
+          "expected": "/home, under Home",
+          "got": "/home, under Home"
+        },
+        {
+          "label": "A tab returns to the page it last showed, for a guest too",
+          "status": "pass",
+          "expected": "/notes/7, under Notes",
+          "got": "/notes/7, under Notes"
+        },
+        {
+          "label": "The selected tab goes back to its own page",
+          "status": "pass",
+          "expected": "/notes, under Notes",
+          "got": "/notes, under Notes"
+        },
+        {
+          "label": "The selected tab reloads its own page",
+          "status": "pass",
+          "expected": "/notes, under Notes, full loads: 1",
+          "got": "/notes, under Notes, full loads: 1"
+        },
+        {
+          "label": "A second page opens in the tab",
+          "status": "pass",
+          "expected": "/notes/8, under Notes",
+          "got": "/notes/8, under Notes"
+        },
+        {
+          "label": "Another tab opens over two pages",
+          "status": "pass",
+          "expected": "/home, under Home",
+          "got": "/home, under Home"
+        },
+        {
+          "label": "The tab returns to its second page",
+          "status": "pass",
+          "expected": "/notes/8, under Notes",
+          "got": "/notes/8, under Notes"
+        },
+        {
+          "label": "Back stays in the tab after a tab switch",
+          "status": "pass",
+          "expected": "/notes/7, under Notes",
+          "got": "/notes/7, under Notes"
+        },
+        {
+          "label": "Back ends at the tab's own page, which has no Back",
+          "status": "pass",
+          "expected": "/notes, under Notes, without Back",
+          "got": "/notes, under Notes, without Back"
+        },
+        {
+          "label": "The header's Back returns to the list",
+          "status": "pass",
+          "expected": "/notes, under Notes, without Back",
+          "got": "/notes, under Notes, without Back"
+        },
+        {
+          "label": "Android's Back on another tab's own page opens the first tab",
+          "status": "pass",
+          "expected": "/home, under Home",
+          "got": "/home, under Home"
+        },
+        {
+          "label": "The last note of the list opens",
+          "status": "pass",
+          "expected": "/notes/40, under Notes",
+          "got": "/notes/40, under Notes"
+        },
+        {
+          "label": "Back returns to the list at its scroll position",
+          "status": "pass",
+          "expected": "/notes, scrolled down, under Notes",
+          "got": "/notes, scrolled down, under Notes"
+        },
+        {
+          "label": "Three filter values replace each other",
+          "status": "pass",
+          "expected": "/notes/7?show=all, under Notes",
+          "got": "/notes/7?show=all, under Notes"
+        },
+        {
+          "label": "One Back after three filter values returns to the list",
+          "status": "pass",
+          "expected": "/notes, under Notes",
+          "got": "/notes, under Notes"
+        },
+        {
+          "label": "An open sheet hides the header and tab bar from screen readers",
+          "status": "pass",
+          "expected": "/notes/create, without Home, Notes, Account, About, More options, All notes",
+          "got": "/notes/create, without Home, Notes, Account, About, More options, All notes"
+        },
+        {
+          "label": "A second page opens in the sheet",
+          "status": "pass",
+          "expected": "/notes/create/tags",
+          "got": "/notes/create/tags"
+        },
+        {
+          "label": "Close leaves a sheet of two pages for the page under it",
+          "status": "pass",
+          "expected": "/notes, under Notes, without Close",
+          "got": "/notes, under Notes, without Close"
+        },
+        {
+          "label": "Android's Back in a sheet goes one page back",
+          "status": "pass",
+          "expected": "/notes/create",
+          "got": "/notes/create"
+        },
+        {
+          "label": "Android's Back on a sheet's first page closes it",
+          "status": "pass",
+          "expected": "/notes, under Notes, without Close",
+          "got": "/notes, under Notes, without Close"
+        },
+        {
+          "label": "A form's redirect closes the sheet and opens under it",
+          "status": "pass",
+          "expected": "/notes/41, under Notes, without Close",
+          "got": "/notes/41, under Notes, without Close"
+        },
+        {
+          "label": "Back from there returns to the list, not to the sheet",
+          "status": "pass",
+          "expected": "/notes, under Notes, without Close",
+          "got": "/notes, under Notes, without Close"
+        },
+        {
+          "label": "The page's Save button in the sheet's bar sends the form, and goes with the sheet",
+          "status": "pass",
+          "expected": "/notes/41, under Notes, without Close, Save",
+          "got": "/notes/41, under Notes, without Close, Save"
+        },
+        {
+          "label": "Pulling down reloads the page",
+          "status": "pass",
+          "expected": "/home, under Home, full loads: 1",
+          "got": "/home, under Home, full loads: 1"
+        },
+        {
+          "label": "A page under no tab hides the tab bar",
+          "status": "pass",
+          "expected": "/about, no tab bar",
+          "got": "/about, no tab bar"
+        },
+        {
+          "label": "Pulling down does nothing where a rule turns it off",
+          "status": "pass",
+          "expected": "/about, full loads: 0",
+          "got": "/about, full loads: 0"
+        },
+        {
+          "label": "Back returns from it to the tab",
+          "status": "pass",
+          "expected": "/home, under Home",
+          "got": "/home, under Home"
+        },
+        {
+          "label": "The header's first button acts",
+          "status": "pass",
+          "expected": "/home/buttons?pressed=star, under Home",
+          "got": "/home/buttons?pressed=star, under Home"
+        },
+        {
+          "label": "The header's second button, with an icon, acts",
+          "status": "pass",
+          "expected": "/home/buttons?pressed=share, under Home",
+          "got": "/home/buttons?pressed=share, under Home"
+        },
+        {
+          "label": "The third button acts from the menu",
+          "status": "pass",
+          "expected": "/home/buttons?pressed=print, under Home",
+          "got": "/home/buttons?pressed=print, under Home"
+        },
+        {
+          "label": "The page's own menu item acts",
+          "status": "pass",
+          "expected": "/home/buttons?pressed=archive, under Home",
+          "got": "/home/buttons?pressed=archive, under Home"
+        },
+        {
+          "label": "The app's own menu item follows the page's, and the next page drops the buttons",
+          "status": "pass",
+          "expected": "/about, no tab bar, without Star, Share",
+          "got": "/about, no tab bar, without Star, Share"
+        },
+        {
+          "label": "A filter button in the header acts",
+          "status": "pass",
+          "expected": "/notes/7?show=open, under Notes",
+          "got": "/notes/7?show=open, under Notes"
+        },
+        {
+          "label": "The filter button stays after the query changes",
+          "status": "pass",
+          "expected": "/notes/7?show=done, under Notes",
+          "got": "/notes/7?show=done, under Notes"
+        },
+        {
+          "label": "The next page drops the filter button",
+          "status": "pass",
+          "expected": "/notes, under Notes, without Next filter",
+          "got": "/notes, under Notes, without Next filter"
+        },
+        {
+          "label": "Back asks a page with an onBack handler, and stays",
+          "status": "pass",
+          "expected": "/home/unsaved?asked=1, under Home",
+          "got": "/home/unsaved?asked=1, under Home"
+        },
+        {
+          "label": "The tab leaves that page",
+          "status": "pass",
+          "expected": "/home, under Home",
+          "got": "/home, under Home"
+        },
+        {
+          "label": "The login page is under no tab",
+          "status": "pass",
+          "expected": "/login, no tab bar",
+          "got": "/login, no tab bar"
+        },
+        {
+          "label": "Ada signs in",
+          "status": "pass",
+          "expected": "/home, under Home",
+          "got": "/home, under Home"
+        },
+        {
+          "label": "Ada opens her Account tab",
+          "status": "pass",
+          "expected": "/account, under Account",
+          "got": "/account, under Account"
+        },
+        {
+          "label": "Ada opens a page below the Account tab's own",
+          "status": "pass",
+          "expected": "/account/details, under Account",
+          "got": "/account/details, under Account"
+        },
+        {
+          "label": "Ada logs out",
+          "status": "pass",
+          "expected": "/login, no tab bar",
+          "got": "/login, no tab bar"
+        },
+        {
+          "label": "Grace signs in",
+          "status": "pass",
+          "expected": "/home, under Home",
+          "got": "/home, under Home"
+        },
+        {
+          "label": "A tab opens its own page for the next user, not the last user's",
+          "status": "pass",
+          "expected": "/account, under Account",
+          "got": "/account, under Account"
+        },
+        {
+          "label": "No session cookie in the device log",
+          "status": "pass",
+          "expected": "none of 2 cookie values in 10902752 bytes of log",
+          "got": "none found"
+        },
+        {
+          "label": "A page that throws shows the error screen",
+          "status": "pass",
+          "expected": "/home/broken, the text Something went wrong, under Home",
+          "got": "/home/broken, the text Something went wrong, under Home"
+        },
+        {
+          "label": "Try again loads the page again",
+          "status": "pass",
+          "expected": "/home/broken, the text Something went wrong, under Home, full loads: 1",
+          "got": "/home/broken, the text Something went wrong, under Home, full loads: 1"
+        },
+        {
+          "label": "The Home tab opens its page from the error screen",
+          "status": "pass",
+          "expected": "/home, the text Write a draft, under Home, full loads: 1",
+          "got": "/home, the text Write a draft, under Home, full loads: 1"
+        },
+        {
+          "label": "Without its server, the app opens on the offline page",
+          "status": "pass",
+          "expected": "no page of the server's",
+          "got": "no page"
+        },
+        {
+          "label": "A tab tapped on the offline page opens once the server answers",
+          "status": "pass",
+          "expected": "/notes, under Notes, full loads: 1",
+          "got": "/notes, under Notes, full loads: 1"
+        },
+        {
+          "label": "The list opens",
+          "status": "pass",
+          "expected": "/notes, under Notes",
+          "got": "/notes, under Notes"
+        },
+        {
+          "label": "A link without a server opens the offline page, and keeps the tab",
+          "status": "pass",
+          "expected": "no page of the server's, under Notes",
+          "got": "no page, under Notes"
+        },
+        {
+          "label": "The link's page opens once the server answers",
+          "status": "pass",
+          "expected": "/notes/7, under Notes, full loads: 1",
+          "got": "/notes/7, under Notes, full loads: 1"
+        },
+        {
+          "label": "The first tab opens its own page after that",
+          "status": "pass",
+          "expected": "/home, under Home",
+          "got": "/home, under Home"
+        },
+        {
+          "label": "A refresh without a server keeps the page and its text",
+          "status": "pass",
+          "expected": "/home/draft, title holding Buy milk, under Home",
+          "got": "/home/draft, title holding Buy milk, under Home"
+        },
+        {
+          "label": "A form without a server keeps the page and its text",
+          "status": "pass",
+          "expected": "/home/draft, title holding Buy milk, the text Not sent: 0.",
+          "got": "/home/draft, title holding Buy milk, the text Not sent: 0."
+        },
+        {
+          "label": "A form that gets no answer keeps the page and its text",
+          "status": "pass",
+          "expected": "/home/draft, title holding Buy bread, the text Not sent: .",
+          "got": "/home/draft, title holding Buy bread, the text Not sent: ."
+        },
+        {
+          "label": "The form fails when the server goes away",
+          "status": "pass",
+          "expected": "/home/draft, title holding Buy bread, the text Not sent: 0.",
+          "got": "/home/draft, title holding Buy bread, the text Not sent: 0."
+        },
+        {
+          "label": "A form that gets a 502 keeps the page and its text",
+          "status": "pass",
+          "expected": "/home/draft, title holding Buy bread, the text Not sent: 0, 502.",
+          "got": "/home/draft, title holding Buy bread, the text Not sent: 0, 502."
+        },
+        {
+          "label": "The form goes through once the server answers",
+          "status": "pass",
+          "expected": "/notes/41, under Notes",
+          "got": "/notes/41, under Notes"
+        },
+        {
+          "label": "A link that gets a 502 opens the offline page",
+          "status": "pass",
+          "expected": "no page of the server's, under Notes",
+          "got": "no page, under Notes"
+        },
+        {
+          "label": "That link's page opens once the server answers",
+          "status": "pass",
+          "expected": "/notes/8, under Notes, full loads: 1",
+          "got": "/notes/8, under Notes, full loads: 1"
+        },
+        {
+          "label": "A full load that gets a 502 opens the offline page",
+          "status": "pass",
+          "expected": "no page of the server's",
+          "got": "no page"
+        },
+        {
+          "label": "That page opens once the server answers",
+          "status": "pass",
+          "expected": "/about, no tab bar, full loads: 1",
+          "got": "/about, no tab bar, full loads: 1"
+        }
+      ]
+    }
+  ]
+}

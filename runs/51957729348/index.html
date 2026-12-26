@@ -1,0 +1,229 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lairport screenshots · 2 jobs did not run, 1 server check need a look</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono&family=Space+Grotesk:wght@700&display=swap">
+<style>
+:root { --midnight: #0b1020; --cabin: #121a30; --line: #232d4a; --paper: #eef1f8; --haze: #8f9ab3; --runway: #ffb547; --signal: #ff6b4a; --beta: #5fd3a0; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--midnight); color: var(--paper); font: 15px/1.5 Inter, system-ui, sans-serif; }
+a { color: var(--runway); }
+.top { padding: 40px max(24px, calc(50% - 640px)) 28px; border-bottom: 1px solid var(--line); background: linear-gradient(180deg, #10172d, var(--midnight)); }
+.brand { display: flex; align-items: center; gap: 12px; font: 700 22px/1 'Space Grotesk', sans-serif; letter-spacing: -0.025em; }
+.brand .mark { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 9px; background: var(--cabin); border: 1px solid var(--line); color: var(--runway); font: 700 16px 'JetBrains Mono', monospace; }
+h1 { margin: 24px 0 6px; font: 700 40px/1.1 'Space Grotesk', sans-serif; letter-spacing: -0.025em; }
+h1 em { font-style: normal; color: var(--signal); }
+.meta { color: var(--haze); font-family: 'JetBrains Mono', monospace; font-size: 13px; }
+.totals { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 20px; }
+.filters button { cursor: pointer; }
+.totals button { font: 500 14px Inter, sans-serif; color: var(--paper); background: var(--cabin); border: 1px solid var(--line); border-radius: 999px; padding: 6px 14px; }
+.totals button[aria-pressed="true"] { border-color: var(--runway); color: var(--runway); }
+main { padding: 8px max(24px, calc(50% - 640px)) 64px; }
+h2 { margin: 40px 0 0; font: 700 26px 'Space Grotesk', sans-serif; letter-spacing: -0.02em; }
+h3 { margin: 22px 0 12px; color: var(--haze); font: 500 13px 'JetBrains Mono', monospace; text-transform: uppercase; letter-spacing: 0.08em; }
+.screens { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 16px; align-items: start; }
+.screen { background: var(--cabin); border: 1px solid var(--line); border-radius: 14px; padding: 14px; }
+.screen.fail, .screen.error { grid-column: span 3; border-color: rgba(255, 107, 74, 0.5); }
+.screen header { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+h4 { margin: 0; font-size: 15px; font-weight: 600; flex: 1 1 100%; }
+.chip { font: 600 12px Inter, sans-serif; padding: 2px 10px; border-radius: 999px; color: var(--midnight); }
+.chip.pass { background: var(--beta); } .chip.fail, .chip.error, .chip.missing { background: var(--signal); } .chip.new { background: var(--runway); }
+.share { color: var(--haze); font: 12px 'JetBrains Mono', monospace; }
+.message { color: var(--signal); font-size: 13px; margin: 0 0 10px; }
+.trio { display: flex; gap: 12px; }
+figure { margin: 0; flex: 1 1 0; min-width: 0; }
+figure img { display: block; width: 100%; max-height: 460px; object-fit: contain; border-radius: 10px; border: 1px solid var(--line); background: #000; }
+figure.empty div { display: grid; place-items: center; aspect-ratio: 9 / 19; border: 1px dashed var(--line); border-radius: 10px; color: var(--haze); font-size: 13px; }
+figcaption { margin-top: 6px; color: var(--haze); font-size: 12px; text-align: center; }
+.checks { list-style: none; padding: 0; margin: 14px 0 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.checks li { background: var(--cabin); border: 1px solid var(--line); border-radius: 999px; padding: 4px 12px; font-size: 13px; }
+.checks li.pass { color: var(--beta); } .checks li.fail { color: var(--signal); border-color: rgba(255, 107, 74, 0.5); }
+footer { margin-top: 48px; color: var(--haze); font-size: 13px; }
+@media (max-width: 860px) { .screen.fail, .screen.error { grid-column: auto; } }
+</style>
+</head>
+<body>
+<div class="top">
+<div class="brand"><span class="mark">&gt;_</span>Lairport</div>
+<h1>Screenshots: <em>2 jobs did not run, 1 server check need a look</em></h1>
+<div class="meta"><a href="https://github.com/lairport/lairport/actions/runs/51957729348">Run 51957729348</a> · commit a9a6437 · 2026-12-26 14:34 UTC</div>
+<div class="totals filters">
+<button data-filter="all" aria-pressed="true">All 38</button>
+<button data-filter="pass">✅ 22 match</button>
+<button data-filter="fail">❌ 0 differ</button>
+<button data-filter="new">🆕 14 new</button>
+<button data-filter="error">⚠️ 0 errors</button>
+<button data-filter="missing">⛔ 2 did not run</button>
+</div>
+</div>
+<main>
+<section><h2>Hybrid starter kit</h2><h3>iOS simulator</h3><div class="screens"><article class="screen missing" data-status="missing">
+<header><h4>The check</h4><span class="chip missing">Did not run</span></header>
+
+<div class="trio"><figure class="empty"><div>No screenshot</div><figcaption>This run</figcaption></figure></div>
+</article></div><h3>Android emulator</h3><div class="screens"><article class="screen pass" data-status="pass">
+<header><h4>Log in</h4><span class="chip pass">Matches</span><span class="share">0.26% differs</span></header>
+
+<div class="trio"><figure><a href="hybrid/android/login.png"><img src="hybrid/android/login.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
+</article><article class="screen pass" data-status="pass">
+<header><h4>Dashboard, with the native header and tab bar</h4><span class="chip pass">Matches</span><span class="share">0.25% differs</span></header>
+
+<div class="trio"><figure><a href="hybrid/android/dashboard.png"><img src="hybrid/android/dashboard.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
+</article><article class="screen pass" data-status="pass">
+<header><h4>Settings</h4><span class="chip pass">Matches</span><span class="share">0.40% differs</span></header>
+
+<div class="trio"><figure><a href="hybrid/android/settings.png"><img src="hybrid/android/settings.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
+</article><article class="screen pass" data-status="pass">
+<header><h4>Dashboard in dark mode</h4><span class="chip pass">Matches</span><span class="share">0.30% differs</span></header>
+
+<div class="trio"><figure><a href="hybrid/android/dashboard-dark.png"><img src="hybrid/android/dashboard-dark.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
+</article><article class="screen pass" data-status="pass">
+<header><h4>Appearance settings in dark mode</h4><span class="chip pass">Matches</span><span class="share">0.36% differs</span></header>
+
+<div class="trio"><figure><a href="hybrid/android/appearance-dark.png"><img src="hybrid/android/appearance-dark.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
+</article><article class="screen pass" data-status="pass">
+<header><h4>Safe areas</h4><span class="chip pass">Matches</span><span class="share">0.19% differs</span></header>
+
+<div class="trio"><figure><a href="hybrid/android/insets.png"><img src="hybrid/android/insets.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
+</article><article class="screen pass" data-status="pass">
+<header><h4>A focused field stays above the keyboard</h4><span class="chip pass">Matches</span><span class="share">0.19% differs</span></header>
+
+<div class="trio"><figure><a href="hybrid/android/insets-keyboard.png"><img src="hybrid/android/insets-keyboard.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
+</article><article class="screen pass" data-status="pass">
+<header><h4>Settings with a larger text size</h4><span class="chip pass">Matches</span><span class="share">0.47% differs</span></header>
+
+<div class="trio"><figure><a href="hybrid/android/settings-large-text.png"><img src="hybrid/android/settings-large-text.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
+</article><article class="screen pass" data-status="pass">
+<header><h4>Dashboard, right to left</h4><span class="chip pass">Matches</span><span class="share">0.18% differs</span></header>
+
+<div class="trio"><figure><a href="hybrid/android/dashboard-rtl.png"><img src="hybrid/android/dashboard-rtl.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
+</article></div><ul class="checks"><li class="pass">✓ Registering creates the user on the server</li><li class="pass">✓ Saving the profile updates the user on the server</li><li class="pass">✓ Settings' Log out signs the app out</li><li class="pass">✓ The app stays signed in when it closes right after the login</li><li class="pass">✓ The app stays signed in when an update is installed over it</li><li class="pass">✓ A page whose script is gone is loaded in full, and shows the error screen</li><li class="pass">✓ The Settings tab opens its own page from the error screen</li><li class="pass">✓ A page that fails on the server shows the Error page</li><li class="pass">✓ Home on the Error page opens the dashboard</li><li class="pass">✓ The page fails again</li><li class="pass">✓ Try again on the Error page opens the page once the server works</li><li class="pass">✓ A form that gets a 500 keeps the page and its text</li><li class="pass">✓ The form that got a 500 was sent once</li><li class="pass">✓ A form that gets a 502 keeps the page and its text</li><li class="pass">✓ The form that got a 502 was sent once</li><li class="pass">✓ A page that gets a proxy's 502 opens the offline page</li><li class="pass">✓ That page opens once the server answers</li><li class="pass">✓ The app's own pages can call native code</li><li class="pass">✓ A page on another origin cannot call native code</li><li class="pass">✓ 100vh is the window height, not 0</li><li class="pass">✓ A focused field stays above the keyboard</li><li class="pass">✓ A deep link opens its page with its query, once</li><li class="pass">✓ A deep link that starts the app opens its page with its query, once</li><li class="pass">✓ The page's text follows the phone's text size</li><li class="pass">✓ No session or CSRF cookie in the device log</li><li class="pass">✓ Deleting the account removes the user on the server</li></ul><h3>Linux desktop</h3><div class="screens"><article class="screen pass" data-status="pass">
+<header><h4>Log in</h4><span class="chip pass">Matches</span><span class="share">0.03% differs</span></header>
+
+<div class="trio"><figure><a href="hybrid/desktop-linux/login.png"><img src="hybrid/desktop-linux/login.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
+</article><article class="screen pass" data-status="pass">
+<header><h4>Dashboard, with the native header and tab bar</h4><span class="chip pass">Matches</span><span class="share">0.00% differs</span></header>
+
+<div class="trio"><figure><a href="hybrid/desktop-linux/dashboard.png"><img src="hybrid/desktop-linux/dashboard.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
+</article><article class="screen pass" data-status="pass">
+<header><h4>Settings</h4><span class="chip pass">Matches</span><span class="share">0.00% differs</span></header>
+
+<div class="trio"><figure><a href="hybrid/desktop-linux/settings.png"><img src="hybrid/desktop-linux/settings.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
+</article><article class="screen pass" data-status="pass">
+<header><h4>Safe areas</h4><span class="chip pass">Matches</span><span class="share">0.00% differs</span></header>
+
+<div class="trio"><figure><a href="hybrid/desktop-linux/insets.png"><img src="hybrid/desktop-linux/insets.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
+</article><article class="screen pass" data-status="pass">
+<header><h4>Settings with a larger text size</h4><span class="chip pass">Matches</span><span class="share">0.00% differs</span></header>
+
+<div class="trio"><figure><a href="hybrid/desktop-linux/settings-large-text.png"><img src="hybrid/desktop-linux/settings-large-text.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
+</article><article class="screen pass" data-status="pass">
+<header><h4>Dashboard, right to left</h4><span class="chip pass">Matches</span><span class="share">0.00% differs</span></header>
+
+<div class="trio"><figure><a href="hybrid/desktop-linux/dashboard-rtl.png"><img src="hybrid/desktop-linux/dashboard-rtl.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
+</article></div><ul class="checks"><li class="pass">✓ Registering creates the user on the server</li><li class="pass">✓ Saving the profile updates the user on the server</li><li class="pass">✓ A page whose script is gone is loaded in full, and shows the error screen</li><li class="pass">✓ Try again loads that page again</li><li class="pass">✓ Try again opens the page once its script is back</li><li class="pass">✓ A page that fails on the server shows the Error page</li><li class="pass">✓ Home on the Error page opens the dashboard</li><li class="pass">✓ The page fails again</li><li class="pass">✓ Try again on the Error page opens the page once the server works</li><li class="pass">✓ A form that gets a 500 keeps the page and its text</li><li class="pass">✓ The form that got a 500 was sent once</li><li class="pass">✓ A form that gets a 502 keeps the page and its text</li><li class="pass">✓ The form that got a 502 was sent once</li><li class="pass">✓ A page that gets a proxy's 502 opens the offline page</li><li class="pass">✓ That page opens once the server answers</li><li class="pass">✓ The app's own pages can call native code</li><li class="pass">✓ A page on another origin cannot call native code</li><li class="pass">✓ 100vh is the window height, not 0</li><li class="pass">✓ No session or CSRF cookie in the device log</li><li class="pass">✓ Deleting the account removes the user on the server</li></ul></section><section><h2>Native starter kit</h2><h3>iOS simulator</h3><div class="screens"><article class="screen missing" data-status="missing">
+<header><h4>The check</h4><span class="chip missing">Did not run</span></header>
+
+<div class="trio"><figure class="empty"><div>No screenshot</div><figcaption>This run</figcaption></figure></div>
+</article></div><h3>Android emulator</h3><div class="screens"><article class="screen new" data-status="new">
+<header><h4>Log in, a native screen</h4><span class="chip new">New, no reference yet</span></header>
+
+<div class="trio"><figure><a href="native/android/login.png"><img src="native/android/login.png" alt="Saved as the reference once accepted" loading="lazy"></a><figcaption>Saved as the reference once accepted</figcaption></figure></div>
+</article><article class="screen new" data-status="new">
+<header><h4>Register, a native screen without the header</h4><span class="chip new">New, no reference yet</span></header>
+
+<div class="trio"><figure><a href="native/android/register.png"><img src="native/android/register.png" alt="Saved as the reference once accepted" loading="lazy"></a><figcaption>Saved as the reference once accepted</figcaption></figure></div>
+</article><article class="screen new" data-status="new">
+<header><h4>Verify email, a native screen</h4><span class="chip new">New, no reference yet</span></header>
+
+<div class="trio"><figure><a href="native/android/verify-email.png"><img src="native/android/verify-email.png" alt="Saved as the reference once accepted" loading="lazy"></a><figcaption>Saved as the reference once accepted</figcaption></figure></div>
+</article><article class="screen new" data-status="new">
+<header><h4>Forgot password, a native screen</h4><span class="chip new">New, no reference yet</span></header>
+
+<div class="trio"><figure><a href="native/android/forgot-password.png"><img src="native/android/forgot-password.png" alt="Saved as the reference once accepted" loading="lazy"></a><figcaption>Saved as the reference once accepted</figcaption></figure></div>
+</article><article class="screen new" data-status="new">
+<header><h4>Reset password, a native screen</h4><span class="chip new">New, no reference yet</span></header>
+
+<div class="trio"><figure><a href="native/android/reset-password.png"><img src="native/android/reset-password.png" alt="Saved as the reference once accepted" loading="lazy"></a><figcaption>Saved as the reference once accepted</figcaption></figure></div>
+</article><article class="screen new" data-status="new">
+<header><h4>Dashboard, a native screen with the user's name from its props</h4><span class="chip new">New, no reference yet</span></header>
+
+<div class="trio"><figure><a href="native/android/dashboard.png"><img src="native/android/dashboard.png" alt="Saved as the reference once accepted" loading="lazy"></a><figcaption>Saved as the reference once accepted</figcaption></figure></div>
+</article><article class="screen new" data-status="new">
+<header><h4>Notes, a native list</h4><span class="chip new">New, no reference yet</span></header>
+
+<div class="trio"><figure><a href="native/android/notes.png"><img src="native/android/notes.png" alt="Saved as the reference once accepted" loading="lazy"></a><figcaption>Saved as the reference once accepted</figcaption></figure></div>
+</article><article class="screen new" data-status="new">
+<header><h4>Profile settings, a native screen with the user's email</h4><span class="chip new">New, no reference yet</span></header>
+
+<div class="trio"><figure><a href="native/android/settings.png"><img src="native/android/settings.png" alt="Saved as the reference once accepted" loading="lazy"></a><figcaption>Saved as the reference once accepted</figcaption></figure></div>
+</article><article class="screen new" data-status="new">
+<header><h4>Password settings, a native screen</h4><span class="chip new">New, no reference yet</span></header>
+
+<div class="trio"><figure><a href="native/android/password.png"><img src="native/android/password.png" alt="Saved as the reference once accepted" loading="lazy"></a><figcaption>Saved as the reference once accepted</figcaption></figure></div>
+</article><article class="screen new" data-status="new">
+<header><h4>Appearance settings, a native screen</h4><span class="chip new">New, no reference yet</span></header>
+
+<div class="trio"><figure><a href="native/android/appearance.png"><img src="native/android/appearance.png" alt="Saved as the reference once accepted" loading="lazy"></a><figcaption>Saved as the reference once accepted</figcaption></figure></div>
+</article><article class="screen new" data-status="new">
+<header><h4>Dark on the native appearance screen</h4><span class="chip new">New, no reference yet</span></header>
+
+<div class="trio"><figure><a href="native/android/appearance-dark.png"><img src="native/android/appearance-dark.png" alt="Saved as the reference once accepted" loading="lazy"></a><figcaption>Saved as the reference once accepted</figcaption></figure></div>
+</article><article class="screen new" data-status="new">
+<header><h4>Dashboard in dark mode</h4><span class="chip new">New, no reference yet</span></header>
+
+<div class="trio"><figure><a href="native/android/dashboard-dark.png"><img src="native/android/dashboard-dark.png" alt="Saved as the reference once accepted" loading="lazy"></a><figcaption>Saved as the reference once accepted</figcaption></figure></div>
+</article><article class="screen new" data-status="new">
+<header><h4>Settings with a larger text size</h4><span class="chip new">New, no reference yet</span></header>
+
+<div class="trio"><figure><a href="native/android/settings-large-text.png"><img src="native/android/settings-large-text.png" alt="Saved as the reference once accepted" loading="lazy"></a><figcaption>Saved as the reference once accepted</figcaption></figure></div>
+</article><article class="screen new" data-status="new">
+<header><h4>Notes, right to left</h4><span class="chip new">New, no reference yet</span></header>
+
+<div class="trio"><figure><a href="native/android/notes-rtl.png"><img src="native/android/notes-rtl.png" alt="Saved as the reference once accepted" loading="lazy"></a><figcaption>Saved as the reference once accepted</figcaption></figure></div>
+</article></div><ul class="checks"><li class="pass">✓ Registering on the native screen asks for a verified email</li><li class="pass">✓ Registering creates the user on the server</li><li class="pass">✓ The native screen sends another verification link</li><li class="pass">✓ With a verified email, the native dashboard opens</li><li class="pass">✓ With a verified email, the native dashboard opens</li><li class="pass">✓ Log out on the native settings screen opens the login screen</li><li class="pass">✓ Log out on the native settings screen signs the app out</li><li class="pass">✓ After a log out, the phone keeps no page</li><li class="pass">✓ The native screen sends a reset link</li><li class="pass">✓ Reset password, a native screen</li><li class="pass">✓ The reset screen saves a new password and opens the login screen</li><li class="pass">✓ The reset screen saves a new password and opens the login screen</li><li class="pass">✓ A wrong password on the native login screen shows the error</li><li class="pass">✓ The right password on the native login screen opens the dashboard</li><li class="pass">✓ The right password on the native login screen opens the dashboard</li><li class="pass">✓ Of the native pages, the phone keeps only the dashboard</li><li class="pass">✓ A deep link with odd characters opens its page</li><li class="pass">✓ That link's page is the native dashboard</li><li class="pass">✓ That link's page is the native dashboard</li><li class="pass">✓ The native list says that it is empty</li><li class="pass">✓ New note opens the native form</li><li class="pass">✓ The native form saves a note</li><li class="pass">✓ The note is on the server</li><li class="pass">✓ Back from a new note opens the list, not the form</li><li class="pass">✓ Back from a new note opens the list, not the form</li><li class="pass">✓ A form on a slow server is saved</li><li class="pass">✓ Two taps on its button sent it once</li><li class="pass">✓ A form without an answer says so and keeps its text</li><li class="pass">✓ A form without an answer says so and keeps its text</li><li class="pass">✓ A form without an answer says so and keeps its text</li><li class="pass">✓ The same form goes through once the server answers</li><li class="pass">✓ It had the same idempotency key again</li><li class="pass">✓ Its note is on the server once</li><li class="pass">✓ The search shows only the note it finds, with no step for Back</li><li class="pass">✓ The search shows only the note it finds, with no step for Back</li><li class="pass">✓ The search shows only the note it finds, with no step for Back</li><li class="pass">✓ A tap on the note opens it</li><li class="pass">✓ Edit opens the native form</li><li class="pass">✓ The native form changes a note</li><li class="pass">✓ The change is on the server</li><li class="pass">✓ Deleting a note asks first</li><li class="pass">✓ Cancel closes the question</li><li class="pass">✓ Cancel keeps the note</li><li class="pass">✓ The question deletes the note and opens the list</li><li class="pass">✓ The question deletes the note and opens the list</li><li class="pass">✓ The note is gone from the server</li><li class="pass">✓ Notes, a native list</li><li class="pass">✓ Notes, a native list</li><li class="pass">✓ Scrolling loads the second page, with no step for Back</li><li class="pass">✓ Scrolling loads the second page, with no step for Back</li><li class="pass">✓ Row 30 opens its note</li><li class="pass">✓ Row 30 opens its note</li><li class="pass">✓ Back returns to row 30</li><li class="pass">✓ Back returns to row 30</li><li class="pass">✓ Row 15 opens its note</li><li class="pass">✓ Row 15 opens its note</li><li class="pass">✓ Another tab opens over the note</li><li class="pass">✓ The tab returns to the note</li><li class="pass">✓ Back returns to row 15 after a visit to another tab</li><li class="pass">✓ Back returns to row 15 after a visit to another tab</li><li class="pass">✓ The app starts again with the new rules</li><li class="pass">✓ Row 30 opens its note in a sheet</li><li class="pass">✓ Row 30 opens its note in a sheet</li><li class="pass">✓ Closing the sheet returns to row 30</li><li class="pass">✓ Closing the sheet returns to row 30</li><li class="pass">✓ The app starts again with the kit's own rules</li><li class="pass">✓ A native form sends a file of 2 MB to a PATCH route</li><li class="pass">✓ A native form sends a file of 2 MB to a PATCH route</li><li class="pass">✓ The server got every byte of the file</li><li class="pass">✓ A native form refuses a file of 11 MB and says why</li><li class="pass">✓ A native form refuses a file of 11 MB and says why</li><li class="pass">✓ The file of 11 MB never left the phone</li><li class="pass">✓ Profile settings, a native screen with the user's email</li><li class="pass">✓ The native profile screen saves</li><li class="pass">✓ Saving the profile updates the user on the server</li><li class="pass">✓ An error for a field that the screen doesn't draw shows on it</li><li class="pass">✓ Its button opens the web page</li><li class="pass">✓ A dashboard whose props don't fit the screen opens as the web page</li><li class="pass">✓ A plain page at a native path shows within a second</li><li class="pass">✓ The login page of another origin gets no native screen</li><li class="pass">✓ The app's own server has its native screens again</li><li class="pass">✓ The native password screen changes the password</li><li class="pass">✓ The app logs out to try the login form</li><li class="pass">✓ A page without a server opens the offline page</li><li class="pass">✓ That page opens once the server answers</li><li class="pass">✓ A server error shows its message and keeps the typed email</li><li class="pass">✓ A server error shows its message and keeps the typed email</li><li class="pass">✓ A server error shows its message and keeps the typed email</li><li class="pass">✓ Too many logins shows its message and keeps the typed email</li><li class="pass">✓ Too many logins shows its message and keeps the typed email</li><li class="pass">✓ Too many logins shows its message and keeps the typed email</li><li class="pass">✓ A closed connection shows its message and keeps the typed email</li><li class="pass">✓ A closed connection shows its message and keeps the typed email</li><li class="pass">✓ A closed connection shows its message and keeps the typed email</li><li class="pass">✓ An expired page shows its message and keeps the typed email</li><li class="pass">✓ An expired page shows its message and keeps the typed email</li><li class="pass">✓ An expired page shows its message and keeps the typed email</li><li class="pass">✓ The same form logs in once the server takes it</li><li class="pass">✓ The same form logs in once the server takes it</li><li class="pass">✓ Appearance settings, a native screen</li><li class="pass">✓ The native dashboard shows again after Android makes the activity again</li><li class="pass">✓ Deleting the account asks first</li><li class="pass">✓ Cancel closes the delete dialog</li><li class="pass">✓ Cancel keeps the account</li><li class="pass">✓ A wrong password shows in the delete dialog</li><li class="fail">✗ The delete dialog deletes the account and opens the login screen <code>expected /login, drawn by the native screen, got /notes, drawn by the native screen</code></li><li class="pass">✓ Deleting the account removes the user on the server</li><li class="pass">✓ After that, the phone keeps no page of the account</li><li class="pass">✓ No session or CSRF cookie in the device log</li></ul></section><section><h2>huis, an open source household app</h2><h3>Android emulator</h3><div class="screens"><article class="screen pass" data-status="pass">
+<header><h4>Log in</h4><span class="chip pass">Matches</span><span class="share">0.00% differs</span></header>
+
+<div class="trio"><figure><a href="huis/android/login.png"><img src="huis/android/login.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
+</article><article class="screen pass" data-status="pass">
+<header><h4>Shopping list</h4><span class="chip pass">Matches</span><span class="share">0.00% differs</span></header>
+
+<div class="trio"><figure><a href="huis/android/shopping-list.png"><img src="huis/android/shopping-list.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
+</article><article class="screen pass" data-status="pass">
+<header><h4>Shopping list with an item</h4><span class="chip pass">Matches</span><span class="share">0.00% differs</span></header>
+
+<div class="trio"><figure><a href="huis/android/shopping-list-item.png"><img src="huis/android/shopping-list-item.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
+</article><article class="screen pass" data-status="pass">
+<header><h4>Notes</h4><span class="chip pass">Matches</span><span class="share">0.00% differs</span></header>
+
+<div class="trio"><figure><a href="huis/android/notes.png"><img src="huis/android/notes.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
+</article><article class="screen pass" data-status="pass">
+<header><h4>Expenses</h4><span class="chip pass">Matches</span><span class="share">0.00% differs</span></header>
+
+<div class="trio"><figure><a href="huis/android/expenses.png"><img src="huis/android/expenses.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
+</article></div><ul class="checks"><li class="pass">✓ Adding an item saves it on the server</li><li class="pass">✓ No session or CSRF cookie in the device log</li></ul></section><section><h2>dont-text-them, an open source game</h2><h3>Android emulator</h3><div class="screens"><article class="screen pass" data-status="pass">
+<header><h4>Pick three red flags</h4><span class="chip pass">Matches</span><span class="share">0.00% differs</span></header>
+
+<div class="trio"><figure><a href="dont-text-them/android/first-page.png"><img src="dont-text-them/android/first-page.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
+</article><article class="screen pass" data-status="pass">
+<header><h4>Three red flags picked, and the monster they make</h4><span class="chip pass">Matches</span><span class="share">0.00% differs</span></header>
+
+<div class="trio"><figure><a href="dont-text-them/android/three-flags.png"><img src="dont-text-them/android/three-flags.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
+</article></div></section><section><h2>Tabs, sheets, Back and a lost server</h2><h3>Android emulator</h3><div class="screens"></div><ul class="checks"><li class="pass">✓ The first tab opens, without a Back</li><li class="pass">✓ A tab opens its page as an Inertia visit</li><li class="pass">✓ A page below a tab's own keeps the tab selected</li><li class="pass">✓ Another tab opens its own page</li><li class="pass">✓ A tab returns to the page it last showed, for a guest too</li><li class="pass">✓ The selected tab goes back to its own page</li><li class="pass">✓ The selected tab reloads its own page</li><li class="pass">✓ A second page opens in the tab</li><li class="pass">✓ Another tab opens over two pages</li><li class="pass">✓ The tab returns to its second page</li><li class="pass">✓ Back stays in the tab after a tab switch</li><li class="pass">✓ Back ends at the tab's own page, which has no Back</li><li class="pass">✓ The header's Back returns to the list</li><li class="pass">✓ Android's Back on another tab's own page opens the first tab</li><li class="pass">✓ The last note of the list opens</li><li class="pass">✓ Back returns to the list at its scroll position</li><li class="pass">✓ Three filter values replace each other</li><li class="pass">✓ One Back after three filter values returns to the list</li><li class="pass">✓ An open sheet hides the header and tab bar from screen readers</li><li class="pass">✓ A second page opens in the sheet</li><li class="pass">✓ Close leaves a sheet of two pages for the page under it</li><li class="pass">✓ Android's Back in a sheet goes one page back</li><li class="pass">✓ Android's Back on a sheet's first page closes it</li><li class="pass">✓ A form's redirect closes the sheet and opens under it</li><li class="pass">✓ Back from there returns to the list, not to the sheet</li><li class="pass">✓ The page's Save button in the sheet's bar sends the form, and goes with the sheet</li><li class="pass">✓ Pulling down reloads the page</li><li class="pass">✓ A page under no tab hides the tab bar</li><li class="pass">✓ Pulling down does nothing where a rule turns it off</li><li class="pass">✓ Back returns from it to the tab</li><li class="pass">✓ The header's first button acts</li><li class="pass">✓ The header's second button, with an icon, acts</li><li class="pass">✓ The third button acts from the menu</li><li class="pass">✓ The page's own menu item acts</li><li class="pass">✓ The app's own menu item follows the page's, and the next page drops the buttons</li><li class="pass">✓ A filter button in the header acts</li><li class="pass">✓ The filter button stays after the query changes</li><li class="pass">✓ The next page drops the filter button</li><li class="pass">✓ Back asks a page with an onBack handler, and stays</li><li class="pass">✓ The tab leaves that page</li><li class="pass">✓ The login page is under no tab</li><li class="pass">✓ Ada signs in</li><li class="pass">✓ Ada opens her Account tab</li><li class="pass">✓ Ada opens a page below the Account tab's own</li><li class="pass">✓ Ada logs out</li><li class="pass">✓ Grace signs in</li><li class="pass">✓ A tab opens its own page for the next user, not the last user's</li><li class="pass">✓ No session cookie in the device log</li><li class="pass">✓ A page that throws shows the error screen</li><li class="pass">✓ Try again loads the page again</li><li class="pass">✓ The Home tab opens its page from the error screen</li><li class="pass">✓ Without its server, the app opens on the offline page</li><li class="pass">✓ A tab tapped on the offline page opens once the server answers</li><li class="pass">✓ The list opens</li><li class="pass">✓ A link without a server opens the offline page, and keeps the tab</li><li class="pass">✓ The link's page opens once the server answers</li><li class="pass">✓ The first tab opens its own page after that</li><li class="pass">✓ A refresh without a server keeps the page and its text</li><li class="pass">✓ A form without a server keeps the page and its text</li><li class="pass">✓ A form that gets no answer keeps the page and its text</li><li class="pass">✓ The form fails when the server goes away</li><li class="pass">✓ A form that gets a 502 keeps the page and its text</li><li class="pass">✓ The form goes through once the server answers</li><li class="pass">✓ A link that gets a 502 opens the offline page</li><li class="pass">✓ That link's page opens once the server answers</li><li class="pass">✓ A full load that gets a 502 opens the offline page</li><li class="pass">✓ That page opens once the server answers</li></ul></section>
+<footer>Each screen is the app made from a starter kit with the lairport CLI, run on GitHub's iOS simulator, Android emulator, and desktop runners, and compared with its reference in <code>tests/visual/references</code>. A screen fails when more than 0.5% of its pixels differ; the difference shows changed pixels in red and green over a faded copy.</footer>
+</main>
+<script>
+for (const button of document.querySelectorAll('[data-filter]')) {
+    button.addEventListener('click', () => {
+        for (const other of document.querySelectorAll('[data-filter]')) other.setAttribute('aria-pressed', other === button);
+        for (const screen of document.querySelectorAll('.screen')) {
+            screen.hidden = button.dataset.filter !== 'all' && screen.dataset.status !== button.dataset.filter;
+        }
+    });
+}
+</script>
+</body>
+</html>
