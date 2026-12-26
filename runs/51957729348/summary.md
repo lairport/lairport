@@ -1,6 +1,6 @@
-## 🛫 Screenshots: 2 jobs did not run, 1 server check need a look
+## 🛫 Screenshots: 2 jobs did not run
 
-✅ 22 match · ❌ 0 differ · 🆕 14 new · ⚠️ 0 errors · ⛔ 2 did not run · 🗄️ 223 of 224 server checks pass · **[Open the gallery](https://lairport.github.io/lairport/runs/51957729348/)**
+✅ 22 match · ❌ 0 differ · 🆕 14 new · ⚠️ 0 errors · ⛔ 2 did not run · 🗄️ 224 of 224 server checks pass · **[Open the gallery](https://lairport.github.io/lairport/runs/51957729348/)**
 
 | Kit | iOS simulator | Android emulator | Linux desktop |
 | --- | --- | --- | --- |
@@ -229,7 +229,7 @@
 - ✅ Cancel closes the delete dialog
 - ✅ Cancel keeps the account
 - ✅ A wrong password shows in the delete dialog
-- ❌ The delete dialog deletes the account and opens the login screen (expected `/login, drawn by the native screen`, got `/notes, drawn by the native screen`)
+- ✅ The delete dialog deletes the account and opens the login screen
 - ✅ Deleting the account removes the user on the server
 - ✅ After that, the phone keeps no page of the account
 - ✅ No session or CSRF cookie in the device log

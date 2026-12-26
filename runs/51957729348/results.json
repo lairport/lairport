@@ -13,9 +13,7 @@
       "Hybrid starter kit · iOS simulator did not run.",
       "Native starter kit · iOS simulator did not run."
     ],
-    "checks": [
-      "Native starter kit · Android emulator · The delete dialog deletes the account and opens the login screen: Failed."
-    ],
+    "checks": [],
     "screens": [],
     "new": [
       "Native starter kit · Android emulator · Log in, a native screen: New, no reference yet.",
@@ -598,7 +596,7 @@
         {
           "name": "reset-password",
           "label": "Reset password, a native screen",
-          "path": "/reset-password/XD2TeANqKItftfcgk-24vdC2ICJmsyibXhYFURF0da4",
+          "path": "/reset-password/jSlvtQmAzfknS7xpztRwknkA_IZZkDhslJGD3PskQ1Y",
           "expected": null,
           "status": "new",
           "images": {
@@ -887,7 +885,7 @@
           "label": "It had the same idempotency key again",
           "status": "pass",
           "expected": "one key for more than one POST /notes",
-          "got": "2 with aa574794-fd9b-4fac-ae71-4da82f49342a"
+          "got": "2 with 149a5977-7749-4eb2-9993-2d64a191a9b2"
         },
         {
           "label": "Its note is on the server once",
@@ -989,7 +987,7 @@
           "label": "Scrolling loads the second page, with no step for Back",
           "status": "pass",
           "expected": "Row 30 on the native screen",
-          "got": "Notes | Row 24 | The text of a note. | Row 25 | The text of a note. | Row 26 | The text of a note. | Row 27 | The text of a note. | Row 28 | The text of a note. | Row 29 | The text of a note. | Row 30 | The text of a note. | Row 31 | The text of a note. | Row 32 | The text of a note. | Row 33 | The text of a note. | Home | Home | Notes | Notes | Settings | Settings"
+          "got": "Notes | Row 26 | The text of a note. | Row 27 | The text of a note. | Row 28 | The text of a note. | Row 29 | The text of a note. | Row 30 | The text of a note. | Row 31 | The text of a note. | Row 32 | The text of a note. | Row 33 | The text of a note. | Row 34 | The text of a note. | Row 35 | Home | Home | Notes | Notes | Settings | Settings"
         },
         {
           "label": "Scrolling loads the second page, with no step for Back",
@@ -1013,7 +1011,7 @@
           "label": "Back returns to row 30",
           "status": "pass",
           "expected": "Row 30 on the native screen",
-          "got": "Notes | Row 24 | The text of a note. | Row 25 | The text of a note. | Row 26 | The text of a note. | Row 27 | The text of a note. | Row 28 | The text of a note. | Row 29 | The text of a note. | Row 30 | The text of a note. | Row 31 | The text of a note. | Row 32 | The text of a note. | Row 33 | The text of a note. | Home | Home | Notes | Notes | Settings | Settings"
+          "got": "Notes | Row 26 | The text of a note. | Row 27 | The text of a note. | Row 28 | The text of a note. | Row 29 | The text of a note. | Row 30 | The text of a note. | Row 31 | The text of a note. | Row 32 | The text of a note. | Row 33 | The text of a note. | Row 34 | The text of a note. | Row 35 | Home | Home | Notes | Notes | Settings | Settings"
         },
         {
           "label": "Back returns to row 30",
@@ -1049,7 +1047,7 @@
           "label": "Back returns to row 15 after a visit to another tab",
           "status": "pass",
           "expected": "Row 15 on the native screen",
-          "got": "Notes | Row 8 | The text of a note. | Row 9 | The text of a note. | Row 10 | The text of a note. | Row 11 | The text of a note. | Row 12 | The text of a note. | Row 13 | The text of a note. | Row 14 | The text of a note. | Row 15 | The text of a note. | Row 16 | The text of a note. | Row 17 | The text of a note. | Home | Home | Notes | Notes | Settings | Settings"
+          "got": "Notes | The text of a note. | Row 7 | The text of a note. | Row 8 | The text of a note. | Row 9 | The text of a note. | Row 10 | The text of a note. | Row 11 | The text of a note. | Row 12 | The text of a note. | Row 13 | The text of a note. | Row 14 | The text of a note. | Row 15 | The text of a note. | Row 16 | Home | Home | Notes | Notes | Settings | Settings"
         },
         {
           "label": "Back returns to row 15 after a visit to another tab",
@@ -1079,7 +1077,7 @@
           "label": "Closing the sheet returns to row 30",
           "status": "pass",
           "expected": "Row 30 on the native screen",
-          "got": "Notes | The text of a note. | Row 21 | The text of a note. | Row 22 | The text of a note. | Row 23 | The text of a note. | Row 24 | The text of a note. | Row 25 | The text of a note. | Row 26 | The text of a note. | Row 27 | The text of a note. | Row 28 | The text of a note. | Row 29 | The text of a note. | Row 30 | Home | Home | Notes | Notes | Settings | Settings"
+          "got": "Notes | Row 24 | The text of a note. | Row 25 | The text of a note. | Row 26 | The text of a note. | Row 27 | The text of a note. | Row 28 | The text of a note. | Row 29 | The text of a note. | Row 30 | The text of a note. | Row 31 | The text of a note. | Row 32 | The text of a note. | Row 33 | Home | Home | Notes | Notes | Settings | Settings"
         },
         {
           "label": "Closing the sheet returns to row 30",
@@ -1329,9 +1327,9 @@
         },
         {
           "label": "The delete dialog deletes the account and opens the login screen",
-          "status": "fail",
+          "status": "pass",
           "expected": "/login, drawn by the native screen",
-          "got": "/notes, drawn by the native screen"
+          "got": "/login, drawn by the native screen"
         },
         {
           "label": "Deleting the account removes the user on the server",
@@ -1348,7 +1346,7 @@
         {
           "label": "No session or CSRF cookie in the device log",
           "status": "pass",
-          "expected": "none of 500 cookie values in 16807823 bytes of log",
+          "expected": "none of 492 cookie values in 16214704 bytes of log",
           "got": "none found"
         }
       ]
