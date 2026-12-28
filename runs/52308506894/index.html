@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Lairport screenshots · 3 jobs did not run, 2 of 107 screens and 35 server checks need a look</title>
+<title>Lairport screenshots · 2 jobs did not run, 2 of 115 screens and 35 server checks need a look</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono&family=Space+Grotesk:wght@700&display=swap">
 <style>
@@ -48,15 +48,15 @@ footer { margin-top: 48px; color: var(--haze); font-size: 13px; }
 <body>
 <div class="top">
 <div class="brand"><span class="mark">&gt;_</span>Lairport</div>
-<h1>Screenshots: <em>3 jobs did not run, 2 of 107 screens and 35 server checks need a look</em></h1>
-<div class="meta"><a href="https://github.com/lairport/lairport/actions/runs/52308506894">Run 52308506894</a> · commit a9a6437 · 2026-12-28 15:21 UTC</div>
+<h1>Screenshots: <em>2 jobs did not run, 2 of 115 screens and 35 server checks need a look</em></h1>
+<div class="meta"><a href="https://github.com/lairport/lairport/actions/runs/52308506894">Run 52308506894</a> · commit a9a6437 · 2026-12-28 17:00 UTC</div>
 <div class="totals filters">
-<button data-filter="all" aria-pressed="true">All 110</button>
+<button data-filter="all" aria-pressed="true">All 117</button>
 <button data-filter="pass">✅ 78 match</button>
 <button data-filter="fail">❌ 0 differ</button>
-<button data-filter="new">🆕 27 new</button>
+<button data-filter="new">🆕 35 new</button>
 <button data-filter="error">⚠️ 2 errors</button>
-<button data-filter="missing">⛔ 3 did not run</button>
+<button data-filter="missing">⛔ 2 did not run</button>
 </div>
 </div>
 <main>
@@ -92,11 +92,39 @@ footer { margin-top: 48px; color: var(--haze); font-size: 13px; }
 <header><h4>Dashboard, right to left</h4><span class="chip pass">Matches</span><span class="share">0.11% differs</span></header>
 
 <div class="trio"><figure><a href="hybrid/ios/dashboard-rtl.png"><img src="hybrid/ios/dashboard-rtl.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>
-</article></div><ul class="checks"><li class="pass">✓ A cold start asks for the first page once</li><li class="pass">✓ Registering creates the user on the server</li><li class="pass">✓ Saving the profile updates the user on the server</li><li class="pass">✓ Settings' Log out signs the app out</li><li class="pass">✓ The app stays signed in when it closes right after the login</li><li class="pass">✓ The app stays signed in when an update is installed over it</li><li class="pass">✓ A page whose script is gone is loaded in full, and shows the error screen</li><li class="pass">✓ The Settings tab opens its own page from the error screen</li><li class="pass">✓ A page that fails on the server shows the Error page</li><li class="pass">✓ Home on the Error page opens the dashboard</li><li class="pass">✓ The page fails again</li><li class="pass">✓ Try again on the Error page opens the page once the server works</li><li class="pass">✓ A form that gets a 500 keeps the page and its text</li><li class="pass">✓ The form that got a 500 was sent once</li><li class="pass">✓ A form that gets a 502 keeps the page and its text</li><li class="pass">✓ The form that got a 502 was sent once</li><li class="pass">✓ A page that gets a proxy's 502 opens the offline page</li><li class="pass">✓ That page opens once the server answers</li><li class="pass">✓ The app's own pages can call native code</li><li class="pass">✓ A page on another origin cannot call native code</li><li class="pass">✓ 100vh is the window height, not 0</li><li class="pass">✓ A deep link opens its page with its query, once</li><li class="pass">✓ A deep link that starts the app opens its page with its query, once</li><li class="pass">✓ The page's text follows the phone's text size</li><li class="pass">✓ No session or CSRF cookie in the device log</li><li class="pass">✓ Deleting the account removes the user on the server</li></ul><h3>iOS simulator, iPad</h3><div class="screens"><article class="screen missing" data-status="missing">
-<header><h4>The check</h4><span class="chip missing">Did not run</span></header>
+</article></div><ul class="checks"><li class="pass">✓ A cold start asks for the first page once</li><li class="pass">✓ Registering creates the user on the server</li><li class="pass">✓ Saving the profile updates the user on the server</li><li class="pass">✓ Settings' Log out signs the app out</li><li class="pass">✓ The app stays signed in when it closes right after the login</li><li class="pass">✓ The app stays signed in when an update is installed over it</li><li class="pass">✓ A page whose script is gone is loaded in full, and shows the error screen</li><li class="pass">✓ The Settings tab opens its own page from the error screen</li><li class="pass">✓ A page that fails on the server shows the Error page</li><li class="pass">✓ Home on the Error page opens the dashboard</li><li class="pass">✓ The page fails again</li><li class="pass">✓ Try again on the Error page opens the page once the server works</li><li class="pass">✓ A form that gets a 500 keeps the page and its text</li><li class="pass">✓ The form that got a 500 was sent once</li><li class="pass">✓ A form that gets a 502 keeps the page and its text</li><li class="pass">✓ The form that got a 502 was sent once</li><li class="pass">✓ A page that gets a proxy's 502 opens the offline page</li><li class="pass">✓ That page opens once the server answers</li><li class="pass">✓ The app's own pages can call native code</li><li class="pass">✓ A page on another origin cannot call native code</li><li class="pass">✓ 100vh is the window height, not 0</li><li class="pass">✓ A deep link opens its page with its query, once</li><li class="pass">✓ A deep link that starts the app opens its page with its query, once</li><li class="pass">✓ The page's text follows the phone's text size</li><li class="pass">✓ No session or CSRF cookie in the device log</li><li class="pass">✓ Deleting the account removes the user on the server</li></ul><h3>iOS simulator, iPad</h3><div class="screens"><article class="screen new" data-status="new">
+<header><h4>Log in</h4><span class="chip new">New, no reference yet</span></header>
 
-<div class="trio"><figure class="empty"><div>No screenshot</div><figcaption>This run</figcaption></figure></div>
-</article></div><h3>Android emulator</h3><div class="screens"><article class="screen pass" data-status="pass">
+<div class="trio"><figure><a href="hybrid/ios-ipad/login.png"><img src="hybrid/ios-ipad/login.png" alt="Saved as the reference once accepted" loading="lazy"></a><figcaption>Saved as the reference once accepted</figcaption></figure></div>
+</article><article class="screen new" data-status="new">
+<header><h4>Dashboard, with the native header and tab bar</h4><span class="chip new">New, no reference yet</span></header>
+
+<div class="trio"><figure><a href="hybrid/ios-ipad/dashboard.png"><img src="hybrid/ios-ipad/dashboard.png" alt="Saved as the reference once accepted" loading="lazy"></a><figcaption>Saved as the reference once accepted</figcaption></figure></div>
+</article><article class="screen new" data-status="new">
+<header><h4>Settings</h4><span class="chip new">New, no reference yet</span></header>
+
+<div class="trio"><figure><a href="hybrid/ios-ipad/settings.png"><img src="hybrid/ios-ipad/settings.png" alt="Saved as the reference once accepted" loading="lazy"></a><figcaption>Saved as the reference once accepted</figcaption></figure></div>
+</article><article class="screen new" data-status="new">
+<header><h4>Dashboard in dark mode</h4><span class="chip new">New, no reference yet</span></header>
+
+<div class="trio"><figure><a href="hybrid/ios-ipad/dashboard-dark.png"><img src="hybrid/ios-ipad/dashboard-dark.png" alt="Saved as the reference once accepted" loading="lazy"></a><figcaption>Saved as the reference once accepted</figcaption></figure></div>
+</article><article class="screen new" data-status="new">
+<header><h4>Appearance settings in dark mode</h4><span class="chip new">New, no reference yet</span></header>
+
+<div class="trio"><figure><a href="hybrid/ios-ipad/appearance-dark.png"><img src="hybrid/ios-ipad/appearance-dark.png" alt="Saved as the reference once accepted" loading="lazy"></a><figcaption>Saved as the reference once accepted</figcaption></figure></div>
+</article><article class="screen new" data-status="new">
+<header><h4>Safe areas</h4><span class="chip new">New, no reference yet</span></header>
+
+<div class="trio"><figure><a href="hybrid/ios-ipad/insets.png"><img src="hybrid/ios-ipad/insets.png" alt="Saved as the reference once accepted" loading="lazy"></a><figcaption>Saved as the reference once accepted</figcaption></figure></div>
+</article><article class="screen new" data-status="new">
+<header><h4>Settings with a larger text size</h4><span class="chip new">New, no reference yet</span></header>
+
+<div class="trio"><figure><a href="hybrid/ios-ipad/settings-large-text.png"><img src="hybrid/ios-ipad/settings-large-text.png" alt="Saved as the reference once accepted" loading="lazy"></a><figcaption>Saved as the reference once accepted</figcaption></figure></div>
+</article><article class="screen new" data-status="new">
+<header><h4>Dashboard, right to left</h4><span class="chip new">New, no reference yet</span></header>
+
+<div class="trio"><figure><a href="hybrid/ios-ipad/dashboard-rtl.png"><img src="hybrid/ios-ipad/dashboard-rtl.png" alt="Saved as the reference once accepted" loading="lazy"></a><figcaption>Saved as the reference once accepted</figcaption></figure></div>
+</article></div><ul class="checks"><li class="pass">✓ A cold start asks for the first page once</li><li class="pass">✓ Registering creates the user on the server</li><li class="pass">✓ Saving the profile updates the user on the server</li><li class="pass">✓ Settings' Log out signs the app out</li><li class="pass">✓ The app stays signed in when it closes right after the login</li><li class="pass">✓ The app stays signed in when an update is installed over it</li><li class="pass">✓ A page whose script is gone is loaded in full, and shows the error screen</li><li class="pass">✓ The Settings tab opens its own page from the error screen</li><li class="pass">✓ A page that fails on the server shows the Error page</li><li class="pass">✓ Home on the Error page opens the dashboard</li><li class="pass">✓ The page fails again</li><li class="pass">✓ Try again on the Error page opens the page once the server works</li><li class="pass">✓ A form that gets a 500 keeps the page and its text</li><li class="pass">✓ The form that got a 500 was sent once</li><li class="pass">✓ A form that gets a 502 keeps the page and its text</li><li class="pass">✓ The form that got a 502 was sent once</li><li class="pass">✓ A page that gets a proxy's 502 opens the offline page</li><li class="pass">✓ That page opens once the server answers</li><li class="pass">✓ The app's own pages can call native code</li><li class="pass">✓ A page on another origin cannot call native code</li><li class="pass">✓ 100vh is the window height, not 0</li><li class="pass">✓ A deep link opens its page with its query, once</li><li class="pass">✓ A deep link that starts the app opens its page with its query, once</li><li class="pass">✓ No session or CSRF cookie in the device log</li><li class="pass">✓ Deleting the account removes the user on the server</li></ul><h3>Android emulator</h3><div class="screens"><article class="screen pass" data-status="pass">
 <header><h4>Log in</h4><span class="chip pass">Matches</span><span class="share">0.24% differs</span></header>
 
 <div class="trio"><figure><a href="hybrid/android/login.png"><img src="hybrid/android/login.png" alt="Matches the reference" loading="lazy"></a><figcaption>Matches the reference</figcaption></figure></div>

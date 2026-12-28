@@ -1,10 +1,10 @@
-## 🛫 Screenshots: 3 jobs did not run, 2 of 107 screens and 35 server checks need a look
+## 🛫 Screenshots: 2 jobs did not run, 2 of 115 screens and 35 server checks need a look
 
-✅ 78 match · ❌ 0 differ · 🆕 27 new · ⚠️ 2 errors · ⛔ 3 did not run · 🗄️ 454 of 489 server checks pass · **[Open the gallery](https://lairport.github.io/lairport/runs/52308506894/)**
+✅ 78 match · ❌ 0 differ · 🆕 35 new · ⚠️ 2 errors · ⛔ 2 did not run · 🗄️ 479 of 514 server checks pass · **[Open the gallery](https://lairport.github.io/lairport/runs/52308506894/)**
 
 | Kit | iOS simulator | iOS simulator, iPad | Android emulator | Android · cloud build | Android · deployed server | Android · new pages, last release's app | Android · app upgraded from the last release | macOS desktop | Windows desktop | Linux desktop |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Hybrid starter kit | ✅ ✅ ✅ ✅ ✅ ✅ ✅ ✅ | ⛔ | ✅ ✅ ✅ ✅ ✅ ✅ ✅ ✅ ✅ | ✅ ✅ ✅ ✅ ✅ ✅ ✅ ✅ ✅ | ✅ ✅ ✅ ✅ ✅ ✅ ✅ ✅ ✅ | ✅ ✅ ✅ ✅ ✅ ✅ ✅ ✅ ✅ | ✅ ✅ ✅ ✅ ✅ ✅ ✅ ✅ ✅ | ✅ ✅ ✅ ✅ ✅ ✅ | ✅ ✅ ✅ ✅ ✅ ✅ | ✅ ✅ ✅ ✅ ✅ ✅ |
+| Hybrid starter kit | ✅ ✅ ✅ ✅ ✅ ✅ ✅ ✅ | 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 | ✅ ✅ ✅ ✅ ✅ ✅ ✅ ✅ ✅ | ✅ ✅ ✅ ✅ ✅ ✅ ✅ ✅ ✅ | ✅ ✅ ✅ ✅ ✅ ✅ ✅ ✅ ✅ | ✅ ✅ ✅ ✅ ✅ ✅ ✅ ✅ ✅ | ✅ ✅ ✅ ✅ ✅ ✅ ✅ ✅ ✅ | ✅ ✅ ✅ ✅ ✅ ✅ | ✅ ✅ ✅ ✅ ✅ ✅ | ✅ ✅ ✅ ✅ ✅ ✅ |
 | Native starter kit | 🆕 🆕 🆕 ⚠️ ⚠️ 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 | — | 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 | — | — | — | — | — | — | — |
 | huis, an open source household app | — | — | ✅ ✅ ✅ ✅ ✅ | — | — | — | — | — | — | — |
 | dont-text-them, an open source game | — | — | ✅ ✅ | — | — | — | — | — | — | — |
@@ -52,12 +52,44 @@
 
 </details>
 
-<details open><summary><b>Hybrid starter kit · iOS simulator, iPad</b> ⛔</summary>
+<details open><summary><b>Hybrid starter kit · iOS simulator, iPad</b> 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕</summary>
 
 <table><tr><th>Screen</th><th>Reference</th><th>This run</th><th>Difference</th></tr>
-<tr><td><b>The check</b><br>⛔ Did not run</td><td>—</td><td>—</td><td>—</td></tr>
+<tr><td><b>Log in</b><br>🆕 New, no reference yet</td><td>—</td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/52308506894/hybrid/ios-ipad/login.png" width="150" alt="This run"></td><td>—</td></tr>
+<tr><td><b>Dashboard, with the native header and tab bar</b><br>🆕 New, no reference yet</td><td>—</td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/52308506894/hybrid/ios-ipad/dashboard.png" width="150" alt="This run"></td><td>—</td></tr>
+<tr><td><b>Settings</b><br>🆕 New, no reference yet</td><td>—</td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/52308506894/hybrid/ios-ipad/settings.png" width="150" alt="This run"></td><td>—</td></tr>
+<tr><td><b>Dashboard in dark mode</b><br>🆕 New, no reference yet</td><td>—</td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/52308506894/hybrid/ios-ipad/dashboard-dark.png" width="150" alt="This run"></td><td>—</td></tr>
+<tr><td><b>Appearance settings in dark mode</b><br>🆕 New, no reference yet</td><td>—</td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/52308506894/hybrid/ios-ipad/appearance-dark.png" width="150" alt="This run"></td><td>—</td></tr>
+<tr><td><b>Safe areas</b><br>🆕 New, no reference yet</td><td>—</td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/52308506894/hybrid/ios-ipad/insets.png" width="150" alt="This run"></td><td>—</td></tr>
+<tr><td><b>Settings with a larger text size</b><br>🆕 New, no reference yet</td><td>—</td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/52308506894/hybrid/ios-ipad/settings-large-text.png" width="150" alt="This run"></td><td>—</td></tr>
+<tr><td><b>Dashboard, right to left</b><br>🆕 New, no reference yet</td><td>—</td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/52308506894/hybrid/ios-ipad/dashboard-rtl.png" width="150" alt="This run"></td><td>—</td></tr>
 </table>
 
+- ✅ A cold start asks for the first page once
+- ✅ Registering creates the user on the server
+- ✅ Saving the profile updates the user on the server
+- ✅ Settings' Log out signs the app out
+- ✅ The app stays signed in when it closes right after the login
+- ✅ The app stays signed in when an update is installed over it
+- ✅ A page whose script is gone is loaded in full, and shows the error screen
+- ✅ The Settings tab opens its own page from the error screen
+- ✅ A page that fails on the server shows the Error page
+- ✅ Home on the Error page opens the dashboard
+- ✅ The page fails again
+- ✅ Try again on the Error page opens the page once the server works
+- ✅ A form that gets a 500 keeps the page and its text
+- ✅ The form that got a 500 was sent once
+- ✅ A form that gets a 502 keeps the page and its text
+- ✅ The form that got a 502 was sent once
+- ✅ A page that gets a proxy's 502 opens the offline page
+- ✅ That page opens once the server answers
+- ✅ The app's own pages can call native code
+- ✅ A page on another origin cannot call native code
+- ✅ 100vh is the window height, not 0
+- ✅ A deep link opens its page with its query, once
+- ✅ A deep link that starts the app opens its page with its query, once
+- ✅ No session or CSRF cookie in the device log
+- ✅ Deleting the account removes the user on the server
 
 </details>
 
