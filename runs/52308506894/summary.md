@@ -1,6 +1,6 @@
-## 🛫 Screenshots: 1 job did not run, 2 of 115 screens and 41 server checks need a look
+## 🛫 Screenshots: 2 of 115 screens and 42 server checks need a look
 
-✅ 78 match · ❌ 0 differ · 🆕 35 new · ⚠️ 2 errors · ⛔ 1 did not run · 🗄️ 551 of 592 server checks pass · **[Open the gallery](https://lairport.github.io/lairport/runs/52308506894/)**
+✅ 78 match · ❌ 0 differ · 🆕 35 new · ⚠️ 2 errors · ⛔ 0 did not run · 🗄️ 623 of 665 server checks pass · **[Open the gallery](https://lairport.github.io/lairport/runs/52308506894/)**
 
 | Kit | iOS simulator | iOS simulator, iPad | Android emulator | Android · cloud build | Android · deployed server | Android · new pages, last release's app | Android · app upgraded from the last release | macOS desktop | Windows desktop | Linux desktop |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -8,7 +8,7 @@
 | Native starter kit | 🆕 🆕 🆕 ⚠️ ⚠️ 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 | — | 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 | — | — | — | — | — | — | — |
 | huis, an open source household app | — | — | ✅ ✅ ✅ ✅ ✅ | — | — | — | — | — | — | — |
 | dont-text-them, an open source game | — | — | ✅ ✅ | — | — | — | — | — | — | — |
-| Tabs, sheets, Back and a lost server | ⛔ | ❌ | ✅ | — | — | — | — | — | — | ✅ |
+| Tabs, sheets, Back and a lost server | ❌ | ❌ | ✅ | — | — | — | — | — | — | ✅ |
 
 <details><summary><b>Hybrid starter kit · iOS simulator</b> ✅ ✅ ✅ ✅ ✅ ✅ ✅ ✅</summary>
 
@@ -666,12 +666,84 @@
 
 </details>
 
-<details open><summary><b>Tabs, sheets, Back and a lost server · iOS simulator</b> ⛔</summary>
+<details><summary><b>Tabs, sheets, Back and a lost server · iOS simulator</b> ❌</summary>
 
 <table><tr><th>Screen</th><th>Reference</th><th>This run</th><th>Difference</th></tr>
-<tr><td><b>The check</b><br>⛔ Did not run</td><td>—</td><td>—</td><td>—</td></tr>
 </table>
 
+- ✅ A cold start asks for the first page once
+- ✅ The first tab opens, without a Back
+- ✅ A tab opens its page as an Inertia visit
+- ✅ A page below a tab's own keeps the tab selected
+- ✅ Another tab opens its own page
+- ✅ A tab returns to the page it last showed, for a guest too
+- ✅ The selected tab goes back to its own page
+- ✅ The selected tab reloads its own page
+- ✅ A second page opens in the tab
+- ✅ Another tab opens over two pages
+- ✅ The tab returns to its second page
+- ✅ Back stays in the tab after a tab switch
+- ✅ Back ends at the tab's own page, which has no Back
+- ✅ The last note of the list opens
+- ✅ Back returns to the list at its scroll position
+- ✅ Three filter values replace each other
+- ✅ One Back after three filter values returns to the list
+- ✅ A second page opens in the sheet
+- ✅ Close leaves a sheet of two pages for the page under it
+- ✅ A swipe down closes a sheet of two pages
+- ✅ A form's redirect closes the sheet and opens under it
+- ✅ Back from there returns to the list, not to the sheet
+- ✅ The page's Save button in the sheet's bar sends the form, and goes with the sheet
+- ✅ Pulling down reloads the page
+- ✅ A page under no tab hides the tab bar
+- ✅ Pulling down does nothing where a rule turns it off
+- ✅ Back returns from it to the tab
+- ✅ The header's first button acts
+- ✅ The header's second button, with an icon, acts
+- ✅ The third button acts from the menu
+- ✅ The page's own menu item acts
+- ✅ The app's own menu item follows the page's, and the next page drops the buttons
+- ✅ A filter button in the header acts
+- ✅ The filter button stays after the query changes
+- ✅ The next page drops the filter button
+- ✅ Back asks a page with an onBack handler, and stays
+- ❌ A swipe back asks it too, and stays (expected `/home/unsaved?asked=2, under Home`, got `/home/unsaved?asked=1, under Home`)
+- ✅ The tab leaves that page
+- ✅ The list opens for the swipe
+- ✅ A swipe back returns to the list at its scroll position
+- ✅ A swipe on a tab's own page does nothing
+- ✅ A swipe in a sheet does nothing
+- ✅ Close leaves the sheet after the swipe
+- ✅ Right to left, a swipe from the left edge does nothing
+- ✅ Right to left, a swipe from the right edge goes back
+- ✅ The action sheet answers with the action
+- ✅ The login page is under no tab
+- ✅ Ada signs in
+- ✅ Ada opens her Account tab
+- ✅ Ada opens a page below the Account tab's own
+- ✅ Ada logs out
+- ✅ Grace signs in
+- ✅ A tab opens its own page for the next user, not the last user's
+- ✅ No session cookie in the device log
+- ✅ A page that throws shows the error screen
+- ✅ Try again loads the page again
+- ✅ The Home tab opens its page from the error screen
+- ✅ Without its server, the app opens on the offline page
+- ✅ A tab tapped on the offline page opens once the server answers
+- ✅ The list opens
+- ✅ A link without a server opens the offline page, and keeps the tab
+- ✅ The link's page opens once the server answers
+- ✅ The first tab opens its own page after that
+- ✅ A refresh without a server keeps the page and its text
+- ✅ A form without a server keeps the page and its text
+- ✅ A form that gets no answer keeps the page and its text
+- ✅ The form fails when the server goes away
+- ✅ A form that gets a 502 keeps the page and its text
+- ✅ The form goes through once the server answers
+- ✅ A link that gets a 502 opens the offline page
+- ✅ That link's page opens once the server answers
+- ✅ A full load that gets a 502 opens the offline page
+- ✅ That page opens once the server answers
 
 </details>
 
