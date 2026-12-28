@@ -1,11 +1,11 @@
-## 🛫 Screenshots: 2 jobs did not run, 1 server check need a look
+## 🛫 Screenshots: 1 job did not run, 10 of 50 screens and 78 server checks need a look
 
-✅ 22 match · ❌ 0 differ · 🆕 14 new · ⚠️ 0 errors · ⛔ 2 did not run · 🗄️ 223 of 224 server checks pass · **[Open the gallery](https://lairport.github.io/lairport/runs/52348209522/)**
+✅ 22 match · ❌ 0 differ · 🆕 18 new · ⚠️ 10 errors · ⛔ 1 did not run · 🗄️ 248 of 326 server checks pass · **[Open the gallery](https://lairport.github.io/lairport/runs/52348209522/)**
 
 | Kit | iOS simulator | Android emulator | Linux desktop |
 | --- | --- | --- | --- |
 | Hybrid starter kit | ⛔ | ✅ ✅ ✅ ✅ ✅ ✅ ✅ ✅ ✅ | ✅ ✅ ✅ ✅ ✅ ✅ |
-| Native starter kit | ⛔ | 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 | — |
+| Native starter kit | 🆕 🆕 ⚠️ 🆕 ⚠️ ⚠️ ⚠️ ⚠️ 🆕 ⚠️ ⚠️ ⚠️ ⚠️ ⚠️ | 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 | — |
 | huis, an open source household app | — | ✅ ✅ ✅ ✅ ✅ | — |
 | dont-text-them, an open source game | — | ✅ ✅ | — |
 | Tabs, sheets, Back and a lost server | — | ✅ | — |
@@ -96,12 +96,127 @@
 
 </details>
 
-<details open><summary><b>Native starter kit · iOS simulator</b> ⛔</summary>
+<details open><summary><b>Native starter kit · iOS simulator</b> 🆕 🆕 ⚠️ 🆕 ⚠️ ⚠️ ⚠️ ⚠️ 🆕 ⚠️ ⚠️ ⚠️ ⚠️ ⚠️</summary>
 
 <table><tr><th>Screen</th><th>Reference</th><th>This run</th><th>Difference</th></tr>
-<tr><td><b>The check</b><br>⛔ Did not run</td><td>—</td><td>—</td><td>—</td></tr>
+<tr><td><b>Log in, a native screen</b><br>🆕 New, no reference yet</td><td>—</td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/52348209522/native/ios/login.png" width="150" alt="This run"></td><td>—</td></tr>
+<tr><td><b>Register, a native screen without the header</b><br>🆕 New, no reference yet</td><td>—</td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/52348209522/native/ios/register.png" width="150" alt="This run"></td><td>—</td></tr>
+<tr><td><b>Verify email, a native screen</b><br>⚠️ Error<br><sub>Expected ^/verify-email$, but the app showed /login.</sub></td><td>—</td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/52348209522/native/ios/verify-email.png" width="150" alt="This run"></td><td>—</td></tr>
+<tr><td><b>Forgot password, a native screen</b><br>🆕 New, no reference yet</td><td>—</td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/52348209522/native/ios/forgot-password.png" width="150" alt="This run"></td><td>—</td></tr>
+<tr><td><b>Reset password, a native screen</b><br>⚠️ Error<br><sub>Expected ^/reset-password/, but the app showed /reset-password.</sub></td><td>—</td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/52348209522/native/ios/reset-password.png" width="150" alt="This run"></td><td>—</td></tr>
+<tr><td><b>Dashboard, a native screen with the user's name from its props</b><br>⚠️ Error<br><sub>Expected ^/dashboard$, but the app showed /login.</sub></td><td>—</td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/52348209522/native/ios/dashboard.png" width="150" alt="This run"></td><td>—</td></tr>
+<tr><td><b>Notes, a native list</b><br>⚠️ Error<br><sub>Expected ^/notes$, but the app showed /login.</sub></td><td>—</td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/52348209522/native/ios/notes.png" width="150" alt="This run"></td><td>—</td></tr>
+<tr><td><b>Profile settings, a native screen with the user's email</b><br>⚠️ Error<br><sub>Expected ^/settings/profile$, but the app showed /login.</sub></td><td>—</td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/52348209522/native/ios/settings.png" width="150" alt="This run"></td><td>—</td></tr>
+<tr><td><b>The last field with the keyboard, on its side</b><br>🆕 New, no reference yet</td><td>—</td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/52348209522/native/ios/settings-landscape.png" width="150" alt="This run"></td><td>—</td></tr>
+<tr><td><b>Password settings, a native screen</b><br>⚠️ Error<br><sub>Expected ^/settings/password$, but the app showed /login.</sub></td><td>—</td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/52348209522/native/ios/password.png" width="150" alt="This run"></td><td>—</td></tr>
+<tr><td><b>Appearance settings, a native screen</b><br>⚠️ Error<br><sub>Expected ^/settings/appearance$, but the app showed /login.</sub></td><td>—</td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/52348209522/native/ios/appearance.png" width="150" alt="This run"></td><td>—</td></tr>
+<tr><td><b>Dashboard in dark mode</b><br>⚠️ Error<br><sub>Expected ^/dashboard$, but the app showed /login.</sub></td><td>—</td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/52348209522/native/ios/dashboard-dark.png" width="150" alt="This run"></td><td>—</td></tr>
+<tr><td><b>Settings with a larger text size</b><br>⚠️ Error<br><sub>Expected ^/settings/profile$, but the app showed /login.</sub></td><td>—</td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/52348209522/native/ios/settings-large-text.png" width="150" alt="This run"></td><td>—</td></tr>
+<tr><td><b>Notes, right to left</b><br>⚠️ Error<br><sub>Expected ^/notes$, but the app showed /login.</sub></td><td>—</td><td><img src="https://raw.githubusercontent.com/lairport/lairport/visual-checks/runs/52348209522/native/ios/notes-rtl.png" width="150" alt="This run"></td><td>—</td></tr>
 </table>
 
+- ✅ A cold start asks for the first page once
+- ❌ Registering on the native screen asks for a verified email (expected `the control to answer`, got `The name field held "" after typing.`)
+- ❌ Registering creates the user on the server (expected `1`, got `0`)
+- ❌ The native screen sends another verification link (expected `the control to answer`, got `No submit to tap on the native screen: Error: No accessibility element matched --label 'submit'. Make sure the app is on the expected screen, then run `axe describe-ui --udid <SIMULATOR_UDID>` and prefer --id when available.`)
+- ❌ With a verified email, the native dashboard opens (expected `the control to answer`, got `No I've verified my email to tap on the native screen: Error: No accessibility element matched --label 'I've verified my email'. Make sure the app is on the expected screen, then run `axe describe-ui --udid <SIMULATOR_UDID>` and prefer --id when available.`)
+- ❌ Log out on the native settings screen opens the login screen (expected `the control to answer`, got `No Log out on the native screen after scrolling down.`)
+- ✅ Log out on the native settings screen signs the app out
+- ✅ After a log out, the phone keeps no page
+- ❌ The native screen sends a reset link (expected `the control to answer`, got `No email to tap on the native screen: Error: No accessibility element matched --label 'email'. Make sure the app is on the expected screen, then run `axe describe-ui --udid <SIMULATOR_UDID>` and prefer --id when available.`)
+- ❌ Reset password, a native screen (expected `ada@example.com on the native screen`, got `App | Vertical scroll bar, 1 page | 0% | Horizontal scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Horizontal scroll bar, 1 page | 0%`)
+- ❌ The reset screen saves a new password and opens the login screen (expected `the control to answer`, got `No password on the native screen after scrolling down.`)
+- ❌ A wrong password on the native login screen shows the error (expected `the control to answer`, got `No email to tap on the native screen: Error: No accessibility element matched --label 'email'. Make sure the app is on the expected screen, then run `axe describe-ui --udid <SIMULATOR_UDID>` and prefer --id when available.`)
+- ❌ The right password on the native login screen opens the dashboard (expected `the control to answer`, got `No email to tap on the native screen: Error: No accessibility element matched --label 'email'. Make sure the app is on the expected screen, then run `axe describe-ui --udid <SIMULATOR_UDID>` and prefer --id when available.`)
+- ❌ Of the native pages, the phone keeps only the dashboard (expected `Dashboard`, got `none`)
+- ❌ A deep link with odd characters opens its page (expected `/dashboard?filter=a|b{c}^d, loaded once`, got `/login, loaded 0 times`)
+- ❌ That link's page is the native dashboard (expected `Welcome back, Ada Lovelace. on the native screen`, got `App | Create an account | Name | Name | Email address | Email address | Password | Password | Confirm password | Confirm password | Create account | Already have an account? Log in | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Forgot password | Enter your email to receive a password reset link. | Email address | Email address | Email password reset link | Return to log in | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Log in to your account | Email address | Email address | Password | Password | Remember me | 1 | Remember me | 1 | Log in | Forgot your password? | Create an account | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0%`)
+- ❌ That link's page is the native dashboard (expected `/dashboard?filter=a|b{c}^d, drawn by the native screen`, got `/login, drawn by the native screen`)
+- ❌ The native list says that it is empty (expected `You have no notes yet. on the native screen`, got `App | Create an account | Name | Name | Email address | Email address | Password | Password | Confirm password | Confirm password | Create account | Already have an account? Log in | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Forgot password | Enter your email to receive a password reset link. | Email address | Email address | Email password reset link | Return to log in | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Log in to your account | Email address | Email address | Password | Password | Remember me | 1 | Remember me | 1 | Log in | Forgot your password? | Create an account | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0%`)
+- ❌ New note opens the native form (expected `the control to answer`, got `No New note to tap on the native screen: Error: No accessibility element matched --label 'New note'. Make sure the app is on the expected screen, then run `axe describe-ui --udid <SIMULATOR_UDID>` and prefer --id when available.`)
+- ❌ The native form saves a note (expected `the control to answer`, got `No title on the native screen after scrolling down.`)
+- ❌ The note is on the server (expected `1`, got `0`)
+- ❌ Back from a new note opens the list, not the form (expected `the control to answer`, got `No Back to tap on the native screen: Error: No accessibility element matched --label 'Back'. Make sure the app is on the expected screen, then run `axe describe-ui --udid <SIMULATOR_UDID>` and prefer --id when available.`)
+- ❌ A form on a slow server is saved (expected `the control to answer`, got `No title on the native screen after scrolling down.`)
+- ❌ Two taps on its button sent it once (expected `1 of POST /notes`, got `0`)
+- ❌ A form without an answer says so and keeps its text (expected `the control to answer`, got `No title on the native screen after scrolling down.`)
+- ❌ The same form goes through once the server answers (expected `the control to answer`, got `No submit to tap on the native screen: Error: No accessibility element matched --label 'submit'. Make sure the app is on the expected screen, then run `axe describe-ui --udid <SIMULATOR_UDID>` and prefer --id when available.`)
+- ❌ It had the same idempotency key again (expected `one key for more than one POST /notes`, got `0 with `)
+- ❌ Its note is on the server once (expected `1`, got `0`)
+- ❌ The search shows only the note it finds, with no step for Back (expected `the control to answer`, got `No search on the native screen after scrolling down.`)
+- ❌ A tap on the note opens it (expected `the control to answer`, got `No Buy milk to tap on the native screen: Error: No accessibility element matched --label 'Buy milk'. Make sure the app is on the expected screen, then run `axe describe-ui --udid <SIMULATOR_UDID>` and prefer --id when available.`)
+- ❌ Edit opens the native form (expected `the control to answer`, got `No Edit to tap on the native screen: Error: No accessibility element matched --label 'Edit'. Make sure the app is on the expected screen, then run `axe describe-ui --udid <SIMULATOR_UDID>` and prefer --id when available.`)
+- ❌ The native form changes a note (expected `the control to answer`, got `No title on the native screen after scrolling down.`)
+- ❌ The change is on the server (expected `1`, got `0`)
+- ❌ Deleting a note asks first (expected `the control to answer`, got `No Delete to tap on the native screen: Error: No accessibility element matched --label 'Delete'. Make sure the app is on the expected screen, then run `axe describe-ui --udid <SIMULATOR_UDID>` and prefer --id when available.`)
+- ❌ Cancel closes the question (expected `the control to answer`, got `No Cancel to tap on the native screen: Error: No accessibility element matched --label 'Cancel'. Make sure the app is on the expected screen, then run `axe describe-ui --udid <SIMULATOR_UDID>` and prefer --id when available.`)
+- ❌ Cancel keeps the note (expected `1`, got `0`)
+- ❌ Use Delete on the native screen (expected `the control to answer`, got `No Delete to tap on the native screen: Error: No accessibility element matched --label 'Delete'. Make sure the app is on the expected screen, then run `axe describe-ui --udid <SIMULATOR_UDID>` and prefer --id when available.`)
+- ❌ The question deletes the note and opens the list (expected `the control to answer`, got `No submit to tap on the native screen: Error: No accessibility element matched --label 'submit'. Make sure the app is on the expected screen, then run `axe describe-ui --udid <SIMULATOR_UDID>` and prefer --id when available.`)
+- ✅ The note is gone from the server
+- ❌ Notes, a native list (expected `Row 2 on the native screen`, got `App | Create an account | Name | Name | Email address | Email address | Password | Password | Confirm password | Confirm password | Create account | Already have an account? Log in | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Forgot password | Enter your email to receive a password reset link. | Email address | Email address | Email password reset link | Return to log in | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Log in to your account | Email address | Email address | Password | Password | Remember me | 1 | Remember me | 1 | Log in | Forgot your password? | Create an account | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0%`)
+- ✅ Notes, a native list
+- ❌ Scrolling loads the second page, with no step for Back (expected `the control to answer`, got `No Row 30 on the native screen after scrolling down.`)
+- ❌ Row 30 opens its note (expected `the control to answer`, got `No Row 30 to tap on the native screen: Error: No accessibility element matched --label 'Row 30'. Make sure the app is on the expected screen, then run `axe describe-ui --udid <SIMULATOR_UDID>` and prefer --id when available.`)
+- ❌ Back returns to row 30 (expected `the control to answer`, got `No Back to tap on the native screen: Error: No accessibility element matched --label 'Back'. Make sure the app is on the expected screen, then run `axe describe-ui --udid <SIMULATOR_UDID>` and prefer --id when available.`)
+- ❌ Row 30 opens its note for the swipe (expected `the control to answer`, got `No Row 30 to tap on the native screen: Error: No accessibility element matched --label 'Row 30'. Make sure the app is on the expected screen, then run `axe describe-ui --udid <SIMULATOR_UDID>` and prefer --id when available.`)
+- ❌ A swipe back over a native screen returns to row 30 (expected `Row 30 on the native screen`, got `App | Create an account | Name | Name | Email address | Email address | Password | Password | Confirm password | Confirm password | Create account | Already have an account? Log in | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Forgot password | Enter your email to receive a password reset link. | Email address | Email address | Email password reset link | Return to log in | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Log in to your account | Email address | Email address | Password | Password | Remember me | 1 | Remember me | 1 | Log in | Forgot your password? | Create an account | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0%`)
+- ❌ A swipe back over a native screen returns to row 30 (expected `/notes, drawn by the native screen`, got `/login, drawn by the native screen`)
+- ❌ Row 15 opens its note (expected `the control to answer`, got `No Row 15 on the native screen after scrolling down.`)
+- ❌ Another tab opens over the note (expected `the control to answer`, got `No Home to tap on the native screen: Error: No accessibility element matched --label 'Home'. Make sure the app is on the expected screen, then run `axe describe-ui --udid <SIMULATOR_UDID>` and prefer --id when available.`)
+- ❌ The tab returns to the note (expected `the control to answer`, got `No Notes to tap on the native screen: Error: No accessibility element matched --label 'Notes'. Make sure the app is on the expected screen, then run `axe describe-ui --udid <SIMULATOR_UDID>` and prefer --id when available.`)
+- ❌ Back returns to row 15 after a visit to another tab (expected `the control to answer`, got `No Back to tap on the native screen: Error: No accessibility element matched --label 'Back'. Make sure the app is on the expected screen, then run `axe describe-ui --udid <SIMULATOR_UDID>` and prefer --id when available.`)
+- ❌ The app starts again with the new rules (expected `/dashboard, drawn by the native screen, full loads: 1`, got `/login, drawn by the native screen, full loads: 1`)
+- ❌ Row 30 opens its note in a sheet (expected `the control to answer`, got `No Row 30 on the native screen after scrolling down.`)
+- ❌ Closing the sheet returns to row 30 (expected `the control to answer`, got `No Close to tap on the native screen: Error: No accessibility element matched --label 'Close'. Make sure the app is on the expected screen, then run `axe describe-ui --udid <SIMULATOR_UDID>` and prefer --id when available.`)
+- ❌ The app starts again with the kit's own rules (expected `/dashboard, drawn by the native screen, full loads: 1`, got `/login, drawn by the native screen, full loads: 1`)
+- ❌ A native form sends a file of 2 MB to a PATCH route (expected `the control to answer`, got `No Send 2 MB to tap on the native screen: Error: No accessibility element matched --label 'Send 2 MB'. Make sure the app is on the expected screen, then run `axe describe-ui --udid <SIMULATOR_UDID>` and prefer --id when available.`)
+- ❌ The server got every byte of the file (expected `check.bin 2097152 1e075c8d478ad21844e33e830a695ef03a4d2488b69ee275bd8947618bb1be1e`, got ``)
+- ❌ A native form refuses a file of 11 MB and says why (expected `the control to answer`, got `No Send 11 MB to tap on the native screen: Error: No accessibility element matched --label 'Send 11 MB'. Make sure the app is on the expected screen, then run `axe describe-ui --udid <SIMULATOR_UDID>` and prefer --id when available.`)
+- ❌ The file of 11 MB never left the phone (expected `1 of POST /upload`, got `0`)
+- ❌ Profile settings, a native screen with the user's email (expected `ada@example.com on the native screen`, got `App | Log in to your account | Email address | Email address | Password | Password | Remember me | 1 | Remember me | 1 | Log in | Forgot your password? | Create an account | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0%`)
+- ❌ The native profile screen saves (expected `the control to answer`, got `No name on the native screen after scrolling down.`)
+- ❌ Saving the profile updates the user on the server (expected `Ada King`, got ``)
+- ❌ An error for a field that the screen doesn't draw shows on it (expected `the control to answer`, got `No Add your phone number. on the native screen after scrolling down.`)
+- ❌ Its button opens the web page (expected `the control to answer`, got `No Continue on the web page on the native screen after scrolling down.`)
+- ❌ A dashboard whose props don't fit the screen opens as the web page (expected `the control to answer`, got `No Home to tap on the native screen: Error: No accessibility element matched --label 'Home'. Make sure the app is on the expected screen, then run `axe describe-ui --udid <SIMULATOR_UDID>` and prefer --id when available.`)
+- ❌ A plain page at a native path shows within a second (expected `#2563eb in the middle of the screen a second after the page came`, got `#f2f2f7`)
+- ✅ The login page of another origin gets no native screen
+- ❌ The app's own server has its native screens again (expected `Welcome back, Ada King. on the native screen`, got `App | Log in to your account | Email address | Email address | Password | Password | Remember me | 1 | Remember me | 1 | Log in | Forgot your password? | Create an account | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0%`)
+- ❌ The native screen stays as the phone turns (expected `ada@example.com on the native screen`, got `App | Log in to your account | Email address | Email address | Password | Password | Remember me | 1 | Remember me | 1 | Log in | Forgot your password? | Create an account | Vertical scroll bar, 2 pages | 0% | Vertical scroll bar, 2 pages | 0% | Padding-Left | q | w | e | r | t | y | u | i | o | p | Padding-Right | Padding-Left | a | s | d | f | g | h | j | k | l | Padding-Right | shift | Padding-Left | z | x | c | v | b | n | m | Padding-Right | delete | numbers |   | @ | . | next`)
+- ❌ The native screen stays as the phone turns (expected `/settings/profile, drawn by the native screen`, got `/login, drawn by the native screen`)
+- ❌ The delete dialog opens on its side (expected `the control to answer`, got `No Delete account on the native screen after scrolling down.`)
+- ❌ The delete dialog closes on its side (expected `the control to answer`, got `No Cancel on the native screen after scrolling down.`)
+- ❌ The native password screen changes the password (expected `the control to answer`, got `No current_password on the native screen after scrolling down.`)
+- ❌ The app logs out to try the login form (expected `the control to answer`, got `No Log out on the native screen after scrolling down.`)
+- ✅ A page without a server opens the offline page
+- ✅ That page opens once the server answers
+- ✅ A server error shows its message and keeps the typed email
+- ✅ A server error shows its message and keeps the typed email
+- ✅ A server error shows its message and keeps the typed email
+- ✅ Too many logins shows its message and keeps the typed email
+- ✅ Too many logins shows its message and keeps the typed email
+- ✅ Too many logins shows its message and keeps the typed email
+- ✅ A closed connection shows its message and keeps the typed email
+- ✅ A closed connection shows its message and keeps the typed email
+- ✅ A closed connection shows its message and keeps the typed email
+- ✅ An expired page shows its message and keeps the typed email
+- ✅ An expired page shows its message and keeps the typed email
+- ✅ An expired page shows its message and keeps the typed email
+- ❌ The same form logs in once the server takes it (expected `Welcome back, Ada King. on the native screen`, got `App | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Log in to your account | Email address | Email address, These credentials do not match our records. | ada@example.com | These credentials do not match our records. | Password | Password | ••••••••••••••••••• | Remember me | 1 | Remember me | 1 | Log in | Forgot your password? | Create an account | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Padding-Left | Padding-Right | Padding-Left | Padding-Right | Padding-Left | Padding-Right | q | w | e | r | t | y | u | i | o | p | a | s | d | f | g | h | j | k | l | shift | z | x | c | v | b | n | m | delete | numbers |   | done`)
+- ❌ The same form logs in once the server takes it (expected `/dashboard, drawn by the native screen`, got `/login, drawn by the native screen`)
+- ❌ Appearance settings, a native screen (expected `System on the native screen`, got `App | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Log in to your account | Email address | Email address | ada@example.com | Password | Password | ••••••••••••••••••• | Remember me | 1 | Remember me | 1 | Log in | Forgot your password? | Create an account | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Padding-Left | Padding-Right | Padding-Left | Padding-Right | Padding-Left | Padding-Right | q | w | e | r | t | y | u | i | o | p | a | s | d | f | g | h | j | k | l | shift | z | x | c | v | b | n | m | delete | numbers |   | done`)
+- ❌ Dark on the native appearance screen (expected `the control to answer`, got `No Dark to tap on the native screen: Error: No accessibility element matched --label 'Dark'. Make sure the app is on the expected screen, then run `axe describe-ui --udid <SIMULATOR_UDID>` and prefer --id when available.`)
+- ❌ Use System on the native screen (expected `the control to answer`, got `No System to tap on the native screen: Error: No accessibility element matched --label 'System'. Make sure the app is on the expected screen, then run `axe describe-ui --udid <SIMULATOR_UDID>` and prefer --id when available.`)
+- ❌ Deleting the account asks first (expected `the control to answer`, got `No Delete account on the native screen after scrolling down.`)
+- ❌ Cancel closes the delete dialog (expected `the control to answer`, got `No Cancel to tap on the native screen: Error: No accessibility element matched --label 'Cancel'. Make sure the app is on the expected screen, then run `axe describe-ui --udid <SIMULATOR_UDID>` and prefer --id when available.`)
+- ❌ Cancel keeps the account (expected `1`, got `0`)
+- ❌ Use Delete account on the native screen (expected `the control to answer`, got `No Delete account on the native screen after scrolling down.`)
+- ❌ A wrong password shows in the delete dialog (expected `The password is incorrect. on the native screen`, got `App | Log in to your account | Email address | Email address | Password | Password | ••••••••••••••••••• | Remember me | 1 | Remember me | 1 | Log in | Forgot your password? | Create an account | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Padding-Left | q | w | e | r | t | y | u | i | o | p | Padding-Right | Padding-Left | a | s | d | f | g | h | j | k | l | Padding-Right | shift | Padding-Left | z | x | c | v | b | n | m | Padding-Right | delete | numbers |   | done`)
+- ✅ The delete dialog deletes the account and opens the login screen
+- ✅ Deleting the account removes the user on the server
+- ✅ After that, the phone keeps no page of the account
+- ✅ No session or CSRF cookie in the device log
 
 </details>
 
@@ -229,7 +344,7 @@
 - ✅ Cancel closes the delete dialog
 - ✅ Cancel keeps the account
 - ✅ A wrong password shows in the delete dialog
-- ❌ The delete dialog deletes the account and opens the login screen (expected `/login, drawn by the native screen`, got `/notes, drawn by the native screen`)
+- ✅ The delete dialog deletes the account and opens the login screen
 - ✅ Deleting the account removes the user on the server
 - ✅ After that, the phone keeps no page of the account
 - ✅ No session or CSRF cookie in the device log
