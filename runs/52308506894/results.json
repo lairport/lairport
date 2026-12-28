@@ -6,12 +6,11 @@
     "fail": 0,
     "new": 35,
     "error": 2,
-    "missing": 2
+    "missing": 1
   },
   "problems": {
     "missing": [
-      "Tabs, sheets, Back and a lost server · iOS simulator did not run.",
-      "Tabs, sheets, Back and a lost server · iOS simulator, iPad did not run."
+      "Tabs, sheets, Back and a lost server · iOS simulator did not run."
     ],
     "checks": [
       "Native starter kit · iOS simulator · The native screen sends another verification link: Failed.",
@@ -48,7 +47,13 @@
       "Native starter kit · iOS simulator · A wrong password shows in the delete dialog: Failed.",
       "Native starter kit · iOS simulator · The delete dialog deletes the account and opens the login screen: Failed.",
       "Native starter kit · iOS simulator · Deleting the account removes the user on the server: Failed.",
-      "Native starter kit · iOS simulator · After that, the phone keeps no page of the account: Failed."
+      "Native starter kit · iOS simulator · After that, the phone keeps no page of the account: Failed.",
+      "Tabs, sheets, Back and a lost server · iOS simulator, iPad · A swipe back asks it too, and stays: Failed.",
+      "Tabs, sheets, Back and a lost server · iOS simulator, iPad · A swipe back returns to the list at its scroll position: Failed.",
+      "Tabs, sheets, Back and a lost server · iOS simulator, iPad · A swipe on a tab's own page does nothing: Failed.",
+      "Tabs, sheets, Back and a lost server · iOS simulator, iPad · A swipe in a sheet does nothing: Failed.",
+      "Tabs, sheets, Back and a lost server · iOS simulator, iPad · Close leaves the sheet after the swipe: Failed.",
+      "Tabs, sheets, Back and a lost server · iOS simulator, iPad · Right to left, a swipe from the right edge goes back: Failed."
     ],
     "screens": [
       "Native starter kit · iOS simulator · Forgot password, a native screen: Error.",
@@ -4194,15 +4199,478 @@
     {
       "kit": "chrome",
       "platform": "ios-ipad",
-      "missing": true,
-      "screens": [
+      "commit": "a9a6437148c3070cb86e606f82f65f72b4615c34",
+      "screens": [],
+      "checks": [
         {
-          "name": "run",
-          "label": "The check",
-          "status": "missing"
+          "label": "A cold start asks for the first page once",
+          "status": "pass",
+          "expected": "1 of GET /home",
+          "got": "1"
+        },
+        {
+          "label": "The first tab opens, without a Back",
+          "status": "pass",
+          "expected": "/home, under Home, without Back",
+          "got": "/home, under Home, without Back"
+        },
+        {
+          "label": "A tab opens its page as an Inertia visit",
+          "status": "pass",
+          "expected": "/notes, under Notes, full loads: 0",
+          "got": "/notes, under Notes, full loads: 0"
+        },
+        {
+          "label": "A page below a tab's own keeps the tab selected",
+          "status": "pass",
+          "expected": "/notes/7, under Notes",
+          "got": "/notes/7, under Notes"
+        },
+        {
+          "label": "Another tab opens its own page",
+          "status": "pass",
+          "expected": "/home, under Home",
+          "got": "/home, under Home"
+        },
+        {
+          "label": "A tab returns to the page it last showed, for a guest too",
+          "status": "pass",
+          "expected": "/notes/7, under Notes",
+          "got": "/notes/7, under Notes"
+        },
+        {
+          "label": "The selected tab goes back to its own page",
+          "status": "pass",
+          "expected": "/notes, under Notes",
+          "got": "/notes, under Notes"
+        },
+        {
+          "label": "The selected tab reloads its own page",
+          "status": "pass",
+          "expected": "/notes, under Notes, full loads: 1",
+          "got": "/notes, under Notes, full loads: 1"
+        },
+        {
+          "label": "A second page opens in the tab",
+          "status": "pass",
+          "expected": "/notes/8, under Notes",
+          "got": "/notes/8, under Notes"
+        },
+        {
+          "label": "Another tab opens over two pages",
+          "status": "pass",
+          "expected": "/home, under Home",
+          "got": "/home, under Home"
+        },
+        {
+          "label": "The tab returns to its second page",
+          "status": "pass",
+          "expected": "/notes/8, under Notes",
+          "got": "/notes/8, under Notes"
+        },
+        {
+          "label": "Back stays in the tab after a tab switch",
+          "status": "pass",
+          "expected": "/notes/7, under Notes",
+          "got": "/notes/7, under Notes"
+        },
+        {
+          "label": "Back ends at the tab's own page, which has no Back",
+          "status": "pass",
+          "expected": "/notes, under Notes, without Back",
+          "got": "/notes, under Notes, without Back"
+        },
+        {
+          "label": "The last note of the list opens",
+          "status": "pass",
+          "expected": "/notes/40, under Notes",
+          "got": "/notes/40, under Notes"
+        },
+        {
+          "label": "Back returns to the list at its scroll position",
+          "status": "pass",
+          "expected": "/notes, scrolled down, under Notes",
+          "got": "/notes, scrolled down, under Notes"
+        },
+        {
+          "label": "Three filter values replace each other",
+          "status": "pass",
+          "expected": "/notes/7?show=all, under Notes",
+          "got": "/notes/7?show=all, under Notes"
+        },
+        {
+          "label": "One Back after three filter values returns to the list",
+          "status": "pass",
+          "expected": "/notes, under Notes",
+          "got": "/notes, under Notes"
+        },
+        {
+          "label": "A second page opens in the sheet",
+          "status": "pass",
+          "expected": "/notes/create/tags",
+          "got": "/notes/create/tags"
+        },
+        {
+          "label": "Close leaves a sheet of two pages for the page under it",
+          "status": "pass",
+          "expected": "/notes, under Notes, without Close",
+          "got": "/notes, under Notes, without Close"
+        },
+        {
+          "label": "A swipe down closes a sheet of two pages",
+          "status": "pass",
+          "expected": "/notes, under Notes, without Close",
+          "got": "/notes, under Notes, without Close"
+        },
+        {
+          "label": "A form's redirect closes the sheet and opens under it",
+          "status": "pass",
+          "expected": "/notes/41, under Notes, without Close",
+          "got": "/notes/41, under Notes, without Close"
+        },
+        {
+          "label": "Back from there returns to the list, not to the sheet",
+          "status": "pass",
+          "expected": "/notes, under Notes, without Close",
+          "got": "/notes, under Notes, without Close"
+        },
+        {
+          "label": "The page's Save button in the sheet's bar sends the form, and goes with the sheet",
+          "status": "pass",
+          "expected": "/notes/41, under Notes, without Close, Save",
+          "got": "/notes/41, under Notes, without Close, Save"
+        },
+        {
+          "label": "Pulling down reloads the page",
+          "status": "pass",
+          "expected": "/home, under Home, full loads: 1",
+          "got": "/home, under Home, full loads: 1"
+        },
+        {
+          "label": "A page under no tab hides the tab bar",
+          "status": "pass",
+          "expected": "/about, no tab bar",
+          "got": "/about, no tab bar"
+        },
+        {
+          "label": "Pulling down does nothing where a rule turns it off",
+          "status": "pass",
+          "expected": "/about, full loads: 0",
+          "got": "/about, full loads: 0"
+        },
+        {
+          "label": "Back returns from it to the tab",
+          "status": "pass",
+          "expected": "/home, under Home",
+          "got": "/home, under Home"
+        },
+        {
+          "label": "The header's first button acts",
+          "status": "pass",
+          "expected": "/home/buttons?pressed=star, under Home",
+          "got": "/home/buttons?pressed=star, under Home"
+        },
+        {
+          "label": "The header's second button, with an icon, acts",
+          "status": "pass",
+          "expected": "/home/buttons?pressed=share, under Home",
+          "got": "/home/buttons?pressed=share, under Home"
+        },
+        {
+          "label": "The third button acts from the menu",
+          "status": "pass",
+          "expected": "/home/buttons?pressed=print, under Home",
+          "got": "/home/buttons?pressed=print, under Home"
+        },
+        {
+          "label": "The page's own menu item acts",
+          "status": "pass",
+          "expected": "/home/buttons?pressed=archive, under Home",
+          "got": "/home/buttons?pressed=archive, under Home"
+        },
+        {
+          "label": "The app's own menu item follows the page's, and the next page drops the buttons",
+          "status": "pass",
+          "expected": "/about, no tab bar, without Star, Share",
+          "got": "/about, no tab bar, without Star, Share"
+        },
+        {
+          "label": "A filter button in the header acts",
+          "status": "pass",
+          "expected": "/notes/7?show=open, under Notes",
+          "got": "/notes/7?show=open, under Notes"
+        },
+        {
+          "label": "The filter button stays after the query changes",
+          "status": "pass",
+          "expected": "/notes/7?show=done, under Notes",
+          "got": "/notes/7?show=done, under Notes"
+        },
+        {
+          "label": "The next page drops the filter button",
+          "status": "pass",
+          "expected": "/notes, under Notes, without Next filter",
+          "got": "/notes, under Notes, without Next filter"
+        },
+        {
+          "label": "Back asks a page with an onBack handler, and stays",
+          "status": "pass",
+          "expected": "/home/unsaved?asked=1, under Home",
+          "got": "/home/unsaved?asked=1, under Home"
+        },
+        {
+          "label": "A swipe back asks it too, and stays",
+          "status": "fail",
+          "expected": "/home/unsaved?asked=2, under Home",
+          "got": "/home/unsaved?asked=1, under Home"
+        },
+        {
+          "label": "The tab leaves that page",
+          "status": "pass",
+          "expected": "/home, under Home",
+          "got": "/home, under Home"
+        },
+        {
+          "label": "The list opens for the swipe",
+          "status": "pass",
+          "expected": "/notes, under Notes",
+          "got": "/notes, under Notes"
+        },
+        {
+          "label": "A swipe back returns to the list at its scroll position",
+          "status": "fail",
+          "expected": "/notes, scrolled down, under Notes",
+          "got": "/notes/40, at the top, under Notes"
+        },
+        {
+          "label": "A swipe on a tab's own page does nothing",
+          "status": "fail",
+          "expected": "/notes, under Notes",
+          "got": "/notes/40, under Notes"
+        },
+        {
+          "label": "A swipe in a sheet does nothing",
+          "status": "fail",
+          "expected": "/notes/create",
+          "got": "/notes/40"
+        },
+        {
+          "label": "Close leaves the sheet after the swipe",
+          "status": "fail",
+          "expected": "the control to answer",
+          "got": "No Close to tap on the native screen: Error: No accessibility element matched --label 'Close'. Make sure the app is on the expected screen, then run `axe describe-ui --udid <SIMULATOR_UDID>` and prefer --id when available."
+        },
+        {
+          "label": "Right to left, a swipe from the left edge does nothing",
+          "status": "pass",
+          "expected": "/notes/7, under Notes",
+          "got": "/notes/7, under Notes"
+        },
+        {
+          "label": "Right to left, a swipe from the right edge goes back",
+          "status": "fail",
+          "expected": "/notes, under Notes",
+          "got": "/notes/7, under Notes"
+        },
+        {
+          "label": "The action sheet answers with the action",
+          "status": "pass",
+          "expected": "/home/choices?chosen=Duplicate, under Home, without Duplicate",
+          "got": "/home/choices?chosen=Duplicate, under Home, without Duplicate"
+        },
+        {
+          "label": "The page and its tab stay as the iPad turns",
+          "status": "pass",
+          "expected": "/home, wider than tall, under Home",
+          "got": "/home, wider than tall, under Home"
+        },
+        {
+          "label": "A tab opens its page on an iPad on its side",
+          "status": "pass",
+          "expected": "/notes, wider than tall, under Notes",
+          "got": "/notes, wider than tall, under Notes"
+        },
+        {
+          "label": "A sheet closes on an iPad on its side",
+          "status": "pass",
+          "expected": "/notes, wider than tall, under Notes, without Close",
+          "got": "/notes, wider than tall, under Notes, without Close"
+        },
+        {
+          "label": "The action sheet answers on an iPad on its side",
+          "status": "pass",
+          "expected": "/home/choices?chosen=Share, wider than tall, under Home, without Duplicate",
+          "got": "/home/choices?chosen=Share, wider than tall, under Home, without Duplicate"
+        },
+        {
+          "label": "The page stays as the iPad turns back",
+          "status": "pass",
+          "expected": "/home/choices?chosen=Share, taller than wide, under Home",
+          "got": "/home/choices?chosen=Share, taller than wide, under Home"
+        },
+        {
+          "label": "The login page is under no tab",
+          "status": "pass",
+          "expected": "/login, no tab bar",
+          "got": "/login, no tab bar"
+        },
+        {
+          "label": "Ada signs in",
+          "status": "pass",
+          "expected": "/home, under Home",
+          "got": "/home, under Home"
+        },
+        {
+          "label": "Ada opens her Account tab",
+          "status": "pass",
+          "expected": "/account, under Account",
+          "got": "/account, under Account"
+        },
+        {
+          "label": "Ada opens a page below the Account tab's own",
+          "status": "pass",
+          "expected": "/account/details, under Account",
+          "got": "/account/details, under Account"
+        },
+        {
+          "label": "Ada logs out",
+          "status": "pass",
+          "expected": "/login, no tab bar",
+          "got": "/login, no tab bar"
+        },
+        {
+          "label": "Grace signs in",
+          "status": "pass",
+          "expected": "/home, under Home",
+          "got": "/home, under Home"
+        },
+        {
+          "label": "A tab opens its own page for the next user, not the last user's",
+          "status": "pass",
+          "expected": "/account, under Account",
+          "got": "/account, under Account"
+        },
+        {
+          "label": "No session cookie in the device log",
+          "status": "pass",
+          "expected": "none of 2 cookie values in 4245805 bytes of log",
+          "got": "none found"
+        },
+        {
+          "label": "A page that throws shows the error screen",
+          "status": "pass",
+          "expected": "/home/broken, the text Something went wrong, under Home",
+          "got": "/home/broken, the text Something went wrong, under Home"
+        },
+        {
+          "label": "Try again loads the page again",
+          "status": "pass",
+          "expected": "/home/broken, the text Something went wrong, under Home, full loads: 1",
+          "got": "/home/broken, the text Something went wrong, under Home, full loads: 1"
+        },
+        {
+          "label": "The Home tab opens its page from the error screen",
+          "status": "pass",
+          "expected": "/home, the text Write a draft, under Home, full loads: 1",
+          "got": "/home, the text Write a draft, under Home, full loads: 1"
+        },
+        {
+          "label": "Without its server, the app opens on the offline page",
+          "status": "pass",
+          "expected": "no page of the server's",
+          "got": "no page"
+        },
+        {
+          "label": "A tab tapped on the offline page opens once the server answers",
+          "status": "pass",
+          "expected": "/notes, under Notes, full loads: 1",
+          "got": "/notes, under Notes, full loads: 1"
+        },
+        {
+          "label": "The list opens",
+          "status": "pass",
+          "expected": "/notes, under Notes",
+          "got": "/notes, under Notes"
+        },
+        {
+          "label": "A link without a server opens the offline page, and keeps the tab",
+          "status": "pass",
+          "expected": "no page of the server's, under Notes",
+          "got": "no page, under Notes"
+        },
+        {
+          "label": "The link's page opens once the server answers",
+          "status": "pass",
+          "expected": "/notes/7, under Notes, full loads: 1",
+          "got": "/notes/7, under Notes, full loads: 1"
+        },
+        {
+          "label": "The first tab opens its own page after that",
+          "status": "pass",
+          "expected": "/home, under Home",
+          "got": "/home, under Home"
+        },
+        {
+          "label": "A refresh without a server keeps the page and its text",
+          "status": "pass",
+          "expected": "/home/draft, title holding Buy milk, under Home",
+          "got": "/home/draft, title holding Buy milk, under Home"
+        },
+        {
+          "label": "A form without a server keeps the page and its text",
+          "status": "pass",
+          "expected": "/home/draft, title holding Buy milk, the text Not sent: 0.",
+          "got": "/home/draft, title holding Buy milk, the text Not sent: 0."
+        },
+        {
+          "label": "A form that gets no answer keeps the page and its text",
+          "status": "pass",
+          "expected": "/home/draft, title holding Buy bread, the text Not sent: .",
+          "got": "/home/draft, title holding Buy bread, the text Not sent: ."
+        },
+        {
+          "label": "The form fails when the server goes away",
+          "status": "pass",
+          "expected": "/home/draft, title holding Buy bread, the text Not sent: 0.",
+          "got": "/home/draft, title holding Buy bread, the text Not sent: 0."
+        },
+        {
+          "label": "A form that gets a 502 keeps the page and its text",
+          "status": "pass",
+          "expected": "/home/draft, title holding Buy bread, the text Not sent: 0, 502.",
+          "got": "/home/draft, title holding Buy bread, the text Not sent: 0, 502."
+        },
+        {
+          "label": "The form goes through once the server answers",
+          "status": "pass",
+          "expected": "/notes/41, under Notes",
+          "got": "/notes/41, under Notes"
+        },
+        {
+          "label": "A link that gets a 502 opens the offline page",
+          "status": "pass",
+          "expected": "no page of the server's, under Notes",
+          "got": "no page, under Notes"
+        },
+        {
+          "label": "That link's page opens once the server answers",
+          "status": "pass",
+          "expected": "/notes/8, under Notes, full loads: 1",
+          "got": "/notes/8, under Notes, full loads: 1"
+        },
+        {
+          "label": "A full load that gets a 502 opens the offline page",
+          "status": "pass",
+          "expected": "no page of the server's",
+          "got": "no page"
+        },
+        {
+          "label": "That page opens once the server answers",
+          "status": "pass",
+          "expected": "/about, no tab bar, full loads: 1",
+          "got": "/about, no tab bar, full loads: 1"
         }
-      ],
-      "checks": []
+      ]
     },
     {
       "kit": "chrome",
