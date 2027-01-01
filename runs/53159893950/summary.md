@@ -1,6 +1,6 @@
-## 🛫 Screenshots: 1 job did not run, 2 of 51 screens and 36 server checks need a look
+## 🛫 Screenshots: 1 job did not run, 2 of 51 screens and 35 server checks need a look
 
-✅ 22 match · ❌ 0 differ · 🆕 27 new · ⚠️ 2 errors · ⛔ 1 did not run · 🗄️ 295 of 331 server checks pass · **[Open the gallery](https://lairport.github.io/lairport/runs/53159893950/)**
+✅ 22 match · ❌ 0 differ · 🆕 27 new · ⚠️ 2 errors · ⛔ 1 did not run · 🗄️ 296 of 331 server checks pass · **[Open the gallery](https://lairport.github.io/lairport/runs/53159893950/)**
 
 | Kit | iOS simulator | Android emulator | Linux desktop |
 | --- | --- | --- | --- |
@@ -8,7 +8,7 @@
 | Native starter kit | 🆕 🆕 🆕 ⚠️ ⚠️ 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 | 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 🆕 | — |
 | huis, an open source household app | — | ✅ ✅ ✅ ✅ ✅ | — |
 | dont-text-them, an open source game | — | ✅ ✅ | — |
-| Tabs, sheets, Back and a lost server | — | ❌ | — |
+| Tabs, sheets, Back and a lost server | — | ✅ | — |
 
 <details open><summary><b>Hybrid starter kit · iOS simulator</b> ⛔</summary>
 
@@ -382,7 +382,7 @@
 
 </details>
 
-<details><summary><b>Tabs, sheets, Back and a lost server · Android emulator</b> ❌</summary>
+<details><summary><b>Tabs, sheets, Back and a lost server · Android emulator</b> ✅</summary>
 
 <table><tr><th>Screen</th><th>Reference</th><th>This run</th><th>Difference</th></tr>
 </table>
@@ -412,7 +412,7 @@
 - ✅ Android's Back on a sheet's first page closes it
 - ✅ A form's redirect closes the sheet and opens under it
 - ✅ Back from there returns to the list, not to the sheet
-- ❌ The page's Save button in the sheet's bar sends the form, and goes with the sheet (expected `/notes/41, under Notes, without Close, Save`, got `/notes/create, under Notes, with Close, Save`)
+- ✅ The page's Save button in the sheet's bar sends the form, and goes with the sheet
 - ✅ Pulling down reloads the page
 - ✅ A page under no tab hides the tab bar
 - ✅ Pulling down does nothing where a rule turns it off

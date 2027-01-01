@@ -47,8 +47,7 @@
       "Native starter kit · iOS simulator · A wrong password shows in the delete dialog: Failed.",
       "Native starter kit · iOS simulator · The delete dialog deletes the account and opens the login screen: Failed.",
       "Native starter kit · iOS simulator · Deleting the account removes the user on the server: Failed.",
-      "Native starter kit · iOS simulator · After that, the phone keeps no page of the account: Failed.",
-      "Tabs, sheets, Back and a lost server · Android emulator · The page's Save button in the sheet's bar sends the form, and goes with the sheet: Failed."
+      "Native starter kit · iOS simulator · After that, the phone keeps no page of the account: Failed."
     ],
     "screens": [
       "Native starter kit · iOS simulator · Forgot password, a native screen: Error.",
@@ -2471,9 +2470,9 @@
         },
         {
           "label": "The page's Save button in the sheet's bar sends the form, and goes with the sheet",
-          "status": "fail",
+          "status": "pass",
           "expected": "/notes/41, under Notes, without Close, Save",
-          "got": "/notes/create, under Notes, with Close, Save"
+          "got": "/notes/41, under Notes, without Close, Save"
         },
         {
           "label": "Pulling down reloads the page",
@@ -2604,7 +2603,7 @@
         {
           "label": "No session cookie in the device log",
           "status": "pass",
-          "expected": "none of 2 cookie values in 11544795 bytes of log",
+          "expected": "none of 2 cookie values in 10983985 bytes of log",
           "got": "none found"
         },
         {
