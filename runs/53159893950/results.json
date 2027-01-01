@@ -2,16 +2,14 @@
   "run": "53159893950",
   "commit": "a9a6437148c3070cb86e606f82f65f72b4615c34",
   "totals": {
-    "pass": 22,
+    "pass": 30,
     "fail": 0,
     "new": 27,
     "error": 2,
-    "missing": 1
+    "missing": 0
   },
   "problems": {
-    "missing": [
-      "Hybrid starter kit · iOS simulator did not run."
-    ],
+    "missing": [],
     "checks": [
       "Native starter kit · iOS simulator · The native screen sends another verification link: Failed.",
       "Native starter kit · iOS simulator · Log out on the native settings screen opens the login screen: Failed.",
@@ -22,8 +20,13 @@
       "Native starter kit · iOS simulator · The reset screen saves a new password and opens the login screen: Failed.",
       "Native starter kit · iOS simulator · A wrong password on the native login screen shows the error: Failed.",
       "Native starter kit · iOS simulator · The right password on the native login screen opens the dashboard: Failed.",
+      "Native starter kit · iOS simulator · The native form saves a note: Failed.",
+      "Native starter kit · iOS simulator · The note is on the server: Failed.",
+      "Native starter kit · iOS simulator · Back from a new note opens the list, not the form: Failed.",
       "Native starter kit · iOS simulator · The search shows only the note it finds, with no step for Back: Failed.",
       "Native starter kit · iOS simulator · The search shows only the note it finds, with no step for Back: Failed.",
+      "Native starter kit · iOS simulator · The search shows only the note it finds, with no step for Back: Failed.",
+      "Native starter kit · iOS simulator · A tap on the note opens it: Failed.",
       "Native starter kit · iOS simulator · Edit opens the native form: Failed.",
       "Native starter kit · iOS simulator · The native form changes a note: Failed.",
       "Native starter kit · iOS simulator · The change is on the server: Failed.",
@@ -87,15 +90,271 @@
     {
       "kit": "hybrid",
       "platform": "ios",
-      "missing": true,
+      "commit": "a9a6437148c3070cb86e606f82f65f72b4615c34",
       "screens": [
         {
-          "name": "run",
-          "label": "The check",
-          "status": "missing"
+          "name": "login",
+          "label": "Log in",
+          "path": "/login",
+          "expected": null,
+          "status": "pass",
+          "share": 0.0006982758620689655,
+          "images": {
+            "actual": "hybrid/ios/login.png",
+            "reference": "hybrid/ios/login.reference.png",
+            "diff": "hybrid/ios/login.diff.png"
+          }
+        },
+        {
+          "name": "dashboard",
+          "label": "Dashboard, with the native header and tab bar",
+          "path": "/dashboard",
+          "expected": null,
+          "status": "pass",
+          "share": 0.001043103448275862,
+          "images": {
+            "actual": "hybrid/ios/dashboard.png",
+            "reference": "hybrid/ios/dashboard.reference.png",
+            "diff": "hybrid/ios/dashboard.diff.png"
+          }
+        },
+        {
+          "name": "settings",
+          "label": "Settings",
+          "path": "/settings/profile",
+          "expected": null,
+          "status": "pass",
+          "share": 0.0014051724137931034,
+          "images": {
+            "actual": "hybrid/ios/settings.png",
+            "reference": "hybrid/ios/settings.reference.png",
+            "diff": "hybrid/ios/settings.diff.png"
+          }
+        },
+        {
+          "name": "dashboard-dark",
+          "label": "Dashboard in dark mode",
+          "path": "/dashboard",
+          "expected": null,
+          "status": "pass",
+          "share": 0.0010804597701149425,
+          "images": {
+            "actual": "hybrid/ios/dashboard-dark.png",
+            "reference": "hybrid/ios/dashboard-dark.reference.png",
+            "diff": "hybrid/ios/dashboard-dark.diff.png"
+          }
+        },
+        {
+          "name": "appearance-dark",
+          "label": "Appearance settings in dark mode",
+          "path": "/settings/appearance",
+          "expected": null,
+          "status": "pass",
+          "share": 0.0018821839080459771,
+          "images": {
+            "actual": "hybrid/ios/appearance-dark.png",
+            "reference": "hybrid/ios/appearance-dark.reference.png",
+            "diff": "hybrid/ios/appearance-dark.diff.png"
+          }
+        },
+        {
+          "name": "insets",
+          "label": "Safe areas",
+          "path": "/__lairport/insets",
+          "expected": null,
+          "status": "pass",
+          "share": 0,
+          "images": {
+            "actual": "hybrid/ios/insets.png",
+            "reference": "hybrid/ios/insets.reference.png",
+            "diff": "hybrid/ios/insets.diff.png"
+          }
+        },
+        {
+          "name": "settings-large-text",
+          "label": "Settings with a larger text size",
+          "path": "/settings/profile",
+          "expected": null,
+          "status": "pass",
+          "share": 0,
+          "images": {
+            "actual": "hybrid/ios/settings-large-text.png",
+            "reference": "hybrid/ios/settings-large-text.reference.png",
+            "diff": "hybrid/ios/settings-large-text.diff.png"
+          }
+        },
+        {
+          "name": "dashboard-rtl",
+          "label": "Dashboard, right to left",
+          "path": "/dashboard",
+          "expected": null,
+          "status": "pass",
+          "share": 0.0010689655172413793,
+          "images": {
+            "actual": "hybrid/ios/dashboard-rtl.png",
+            "reference": "hybrid/ios/dashboard-rtl.reference.png",
+            "diff": "hybrid/ios/dashboard-rtl.diff.png"
+          }
         }
       ],
-      "checks": []
+      "checks": [
+        {
+          "label": "A cold start asks for the first page once",
+          "status": "pass",
+          "expected": "1 of GET /dashboard",
+          "got": "1"
+        },
+        {
+          "label": "Registering creates the user on the server",
+          "status": "pass",
+          "expected": "1",
+          "got": "1"
+        },
+        {
+          "label": "Saving the profile updates the user on the server",
+          "status": "pass",
+          "expected": "Ada King",
+          "got": "Ada King"
+        },
+        {
+          "label": "Settings' Log out signs the app out",
+          "status": "pass",
+          "expected": "/login",
+          "got": "/login"
+        },
+        {
+          "label": "The app stays signed in when it closes right after the login",
+          "status": "pass",
+          "expected": "/dashboard",
+          "got": "/dashboard"
+        },
+        {
+          "label": "The app stays signed in when an update is installed over it",
+          "status": "pass",
+          "expected": "/dashboard",
+          "got": "/dashboard"
+        },
+        {
+          "label": "A page whose script is gone is loaded in full, and shows the error screen",
+          "status": "pass",
+          "expected": "/settings/appearance, the text Something went wrong, full loads: 1",
+          "got": "/settings/appearance, the text Something went wrong, full loads: 1"
+        },
+        {
+          "label": "The Settings tab opens its own page from the error screen",
+          "status": "pass",
+          "expected": "/settings/profile, the text Update your name and email address, full loads: 1",
+          "got": "/settings/profile, the text Update your name and email address, full loads: 1"
+        },
+        {
+          "label": "A page that fails on the server shows the Error page",
+          "status": "pass",
+          "expected": "/settings/profile, the text Error 500, no frame, full loads: 0",
+          "got": "/settings/profile, the text Error 500, no frame, full loads: 0"
+        },
+        {
+          "label": "Home on the Error page opens the dashboard",
+          "status": "pass",
+          "expected": "/dashboard",
+          "got": "/dashboard"
+        },
+        {
+          "label": "The page fails again",
+          "status": "pass",
+          "expected": "/settings/profile, the text Error 500",
+          "got": "/settings/profile, the text Error 500"
+        },
+        {
+          "label": "Try again on the Error page opens the page once the server works",
+          "status": "pass",
+          "expected": "/settings/profile, the text Update your name and email address, full loads: 1",
+          "got": "/settings/profile, the text Update your name and email address, full loads: 1"
+        },
+        {
+          "label": "A form that gets a 500 keeps the page and its text",
+          "status": "pass",
+          "expected": "/settings/profile, name holding Ada Byron, no frame",
+          "got": "/settings/profile, name holding Ada Byron, no frame"
+        },
+        {
+          "label": "The form that got a 500 was sent once",
+          "status": "pass",
+          "expected": "1 of PATCH /settings/profile",
+          "got": "1"
+        },
+        {
+          "label": "A form that gets a 502 keeps the page and its text",
+          "status": "pass",
+          "expected": "/settings/profile, name holding Ada Byron, no frame",
+          "got": "/settings/profile, name holding Ada Byron, no frame"
+        },
+        {
+          "label": "The form that got a 502 was sent once",
+          "status": "pass",
+          "expected": "1 of PATCH /settings/profile",
+          "got": "1"
+        },
+        {
+          "label": "A page that gets a proxy's 502 opens the offline page",
+          "status": "pass",
+          "expected": "no page of the server's",
+          "got": "no page"
+        },
+        {
+          "label": "That page opens once the server answers",
+          "status": "pass",
+          "expected": "/settings/profile, the text Update your name and email address, no frame, full loads: 1",
+          "got": "/settings/profile, the text Update your name and email address, no frame, full loads: 1"
+        },
+        {
+          "label": "The app's own pages can call native code",
+          "status": "pass",
+          "expected": "the command answers",
+          "got": "answered: \"en-US\""
+        },
+        {
+          "label": "A page on another origin cannot call native code",
+          "status": "pass",
+          "expected": "the command is refused",
+          "got": "refused: os.locale not allowed on window \"main\", webview \"main\", URL: http://localhost:8000/\n\nallowed on: [windows: \"main\", URL: local], [windows: \"main\", URL: http://127.0.0.1:8000/*]\n\nreferenced by: capability: mobile, permission: allow-locale || capability: mobile, permission: allow-locale"
+        },
+        {
+          "label": "100vh is the window height, not 0",
+          "status": "pass",
+          "expected": "100vh about the window height",
+          "got": "{\"vh\":758,\"innerHeight\":758,\"visualHeight\":758,\"top\":0,\"bottom\":34,\"focused\":\"BODY\",\"focusedBottom\":758}"
+        },
+        {
+          "label": "A deep link opens its page with its query, once",
+          "status": "pass",
+          "expected": "/dashboard?tab=links, loaded once",
+          "got": "/dashboard?tab=links, loaded 1 times"
+        },
+        {
+          "label": "A deep link that starts the app opens its page with its query, once",
+          "status": "pass",
+          "expected": "/settings/profile?from=link, loaded once",
+          "got": "/settings/profile?from=link, loaded 1 times"
+        },
+        {
+          "label": "The page's text follows the phone's text size",
+          "status": "pass",
+          "expected": "a word at least 1.15 times as wide as 53",
+          "got": "63"
+        },
+        {
+          "label": "No session or CSRF cookie in the device log",
+          "status": "pass",
+          "expected": "none of 196 cookie values in 2767381 bytes of log",
+          "got": "none found"
+        },
+        {
+          "label": "Deleting the account removes the user on the server",
+          "status": "pass",
+          "expected": "0",
+          "got": "0"
+        }
+      ]
     },
     {
       "kit": "hybrid",
@@ -867,21 +1126,21 @@
         },
         {
           "label": "The native form saves a note",
-          "status": "pass",
-          "expected": "Note saved. on the native screen",
-          "got": "App | Back | Buy milk | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Welcome back, Ada Lovelace. | Latest notes | You have no notes yet. | All notes | Settings | Log out | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Notes | Search | Search notes | New note | You have no notes yet., Write your first one, and it shows here. | You have no notes yet. | Write your first one, and it shows here. | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | New note | Title | Title | Buy milk | Note | Note | Two bottles. | Vertical scroll bar, 1 page | 0% | Save | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Buy milk | Note saved. | Two bottles. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Tab Bar | Home | home | Notes | inbox | Settings | gearshape"
+          "status": "fail",
+          "expected": "the control to answer",
+          "got": "The body field held \"Two bottles\" after typing."
         },
         {
           "label": "The note is on the server",
-          "status": "pass",
+          "status": "fail",
           "expected": "1",
-          "got": "1"
+          "got": "0"
         },
         {
           "label": "Back from a new note opens the list, not the form",
-          "status": "pass",
+          "status": "fail",
           "expected": "Buy milk on the native screen",
-          "got": "App | Notes | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Welcome back, Ada Lovelace. | Latest notes | You have no notes yet. | All notes | Settings | Log out | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Notes | Search | Search notes | New note | Buy milk, Two bottles. | Buy milk | Two bottles. | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Tab Bar | Home | home | Notes | inbox | Settings | gearshape"
+          "got": "App | Notes | Welcome back, Ada Lovelace. | Latest notes | You have no notes yet. | All notes | Settings | Log out | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Welcome back, Ada Lovelace. | Latest notes | You have no notes yet. | All notes | Settings | Log out | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Notes | Search | Search notes | New note | You have no notes yet., Write your first one, and it shows here. | You have no notes yet. | Write your first one, and it shows here. | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Tab Bar | Home | home | Notes | inbox | Settings | gearshape"
         },
         {
           "label": "Back from a new note opens the list, not the form",
@@ -893,7 +1152,7 @@
           "label": "A form on a slow server is saved",
           "status": "pass",
           "expected": "Note saved. on the native screen",
-          "got": "App | Back | Buy bread | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Welcome back, Ada Lovelace. | Latest notes | You have no notes yet. | All notes | Settings | Log out | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Notes | Search | Search notes | New note | Buy milk, Two bottles. | Buy milk | Two bottles. | You have no notes yet., Write your first one, and it shows here. | You have no notes yet. | Write your first one, and it shows here. | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | New note | Title | Title | Buy bread | Note | Note | One loaf. | Vertical scroll bar, 1 page | 0% | Save | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Buy bread | Note saved. | One loaf. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Tab Bar | Home | home | Notes | inbox | Settings | gearshape"
+          "got": "App | Back | Buy bread | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Welcome back, Ada Lovelace. | Latest notes | You have no notes yet. | All notes | Settings | Log out | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Notes | Search | Search notes | New note | You have no notes yet., Write your first one, and it shows here. | You have no notes yet. | Write your first one, and it shows here. | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | New note | Title | Title | Buy bread | Note | Note | One loaf. | Vertical scroll bar, 1 page | 0% | Save | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Buy bread | Note saved. | One loaf. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Tab Bar | Home | home | Notes | inbox | Settings | gearshape"
         },
         {
           "label": "Two taps on its button sent it once",
@@ -905,13 +1164,13 @@
           "label": "A form without an answer says so and keeps its text",
           "status": "pass",
           "expected": "the message Couldn't reach the server. Your changes are still here, so try again.",
-          "got": "App | Back | New note | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Welcome back, Ada Lovelace. | Latest notes | You have no notes yet. | All notes | Settings | Log out | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Notes | Search | Search notes | New note | Buy milk, Two bottles. | Buy milk | Two bottles. | You have no notes yet., Write your first one, and it shows here. | You have no notes yet. | Write your first one, and it shows here. | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Buy bread | Note saved. | One loaf. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | New note | Title | Title | Buy eggs | Note | Note | A dozen. | Vertical scroll bar, 1 page | 0% | Save | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Couldn't reach the server. Your changes are still here, so try again. | Couldn't reach the server. Your changes are still here, so try again. | Typing Predictions | I | But | The | Padding-Left | Padding-Right | Padding-Left | Padding-Right | Padding-Left | Padding-Right | q | w | e | r | t | y | u | i | o | p | a | s | d | f | g | h | j | k | l | shift | z | x | c | v | b | n | m | delete | numbers |   | return"
+          "got": "App | Back | New note | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Welcome back, Ada Lovelace. | Latest notes | You have no notes yet. | All notes | Settings | Log out | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Notes | Search | Search notes | New note | You have no notes yet., Write your first one, and it shows here. | You have no notes yet. | Write your first one, and it shows here. | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Buy bread | Note saved. | One loaf. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | New note | Title | Title | Buy eggs | Note | Note | A dozen. | Vertical scroll bar, 1 page | 0% | Save | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Couldn't reach the server. Your changes are still here, so try again. | Couldn't reach the server. Your changes are still here, so try again. | Typing Predictions | I | But | The | Padding-Left | Padding-Right | Padding-Left | Padding-Right | Padding-Left | Padding-Right | q | w | e | r | t | y | u | i | o | p | a | s | d | f | g | h | j | k | l | shift | z | x | c | v | b | n | m | delete | numbers |   | return"
         },
         {
           "label": "A form without an answer says so and keeps its text",
           "status": "pass",
           "expected": "Buy eggs on the native screen",
-          "got": "App | Back | New note | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Welcome back, Ada Lovelace. | Latest notes | You have no notes yet. | All notes | Settings | Log out | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Notes | Search | Search notes | New note | Buy milk, Two bottles. | Buy milk | Two bottles. | You have no notes yet., Write your first one, and it shows here. | You have no notes yet. | Write your first one, and it shows here. | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Buy bread | Note saved. | One loaf. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | New note | Title | Title | Buy eggs | Note | Note | A dozen. | Vertical scroll bar, 1 page | 0% | Save | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Typing Predictions | I | But | The | Padding-Left | Padding-Right | Padding-Left | Padding-Right | Padding-Left | Padding-Right | q | w | e | r | t | y | u | i | o | p | a | s | d | f | g | h | j | k | l | shift | z | x | c | v | b | n | m | delete | numbers |   | return"
+          "got": "App | Back | New note | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Welcome back, Ada Lovelace. | Latest notes | You have no notes yet. | All notes | Settings | Log out | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Notes | Search | Search notes | New note | You have no notes yet., Write your first one, and it shows here. | You have no notes yet. | Write your first one, and it shows here. | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Buy bread | Note saved. | One loaf. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | New note | Title | Title | Buy eggs | Note | Note | A dozen. | Vertical scroll bar, 1 page | 0% | Save | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Typing Predictions | I | But | The | Padding-Left | Padding-Right | Padding-Left | Padding-Right | Padding-Left | Padding-Right | q | w | e | r | t | y | u | i | o | p | a | s | d | f | g | h | j | k | l | shift | z | x | c | v | b | n | m | delete | numbers |   | return"
         },
         {
           "label": "A form without an answer says so and keeps its text",
@@ -923,13 +1182,13 @@
           "label": "The same form goes through once the server answers",
           "status": "pass",
           "expected": "Note saved. on the native screen",
-          "got": "App | Back | Buy eggs | Welcome back, Ada Lovelace. | Latest notes | You have no notes yet. | All notes | Settings | Log out | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Notes | Search | Search notes | New note | Buy milk, Two bottles. | Buy milk | Two bottles. | You have no notes yet., Write your first one, and it shows here. | You have no notes yet. | Write your first one, and it shows here. | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Buy bread | Note saved. | One loaf. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | New note | Title | Title | Buy eggs | Note | Note | A dozen. | Vertical scroll bar, 1 page | 0% | Save | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Buy eggs | Note saved. | A dozen. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Tab Bar | Home | home | Notes | inbox | Settings | gearshape"
+          "got": "App | Back | Buy eggs | Welcome back, Ada Lovelace. | Latest notes | You have no notes yet. | All notes | Settings | Log out | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Notes | Search | Search notes | New note | You have no notes yet., Write your first one, and it shows here. | You have no notes yet. | Write your first one, and it shows here. | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Buy bread | Note saved. | One loaf. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | New note | Title | Title | Buy eggs | Note | Note | A dozen. | Vertical scroll bar, 1 page | 0% | Save | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Buy eggs | Note saved. | A dozen. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Tab Bar | Home | home | Notes | inbox | Settings | gearshape"
         },
         {
           "label": "It had the same idempotency key again",
           "status": "pass",
           "expected": "one key for more than one POST /notes",
-          "got": "2 with 875e7c22-ecb3-4d75-add6-f01e978051f1"
+          "got": "2 with bf7eef87-97b5-45e6-9f64-6175f0ce24c8"
         },
         {
           "label": "Its note is on the server once",
@@ -939,15 +1198,15 @@
         },
         {
           "label": "The search shows only the note it finds, with no step for Back",
-          "status": "pass",
+          "status": "fail",
           "expected": "Buy milk on the native screen",
-          "got": "App | Notes | Welcome back, Ada Lovelace. | Latest notes | You have no notes yet. | All notes | Settings | Log out | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Buy bread | Note saved. | One loaf. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | New note | Title | Title | Buy eggs | Note | Note | A dozen. | Vertical scroll bar, 1 page | 0% | Save | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Buy eggs | Note saved. | A dozen. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Notes | Search | Milk | New note | Buy milk, Two bottles. | Buy milk | Two bottles. | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Tab Bar | Home | home | Notes | inbox | Settings | gearshape | Typing Predictions | “Milk” | Milkshake | Milky | Padding-Left | Padding-Right | Padding-Left | Padding-Right | Padding-Left | Padding-Right | q | w | e | r | t | y | u | i | o | p | a | s | d | f | g | h | j | k | l | shift | z | x | c | v | b | n | m | delete | numbers |   | search"
+          "got": "App | Notes | Welcome back, Ada Lovelace. | Latest notes | You have no notes yet. | All notes | Settings | Log out | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Buy bread | Note saved. | One loaf. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | New note | Title | Title | Buy eggs | Note | Note | A dozen. | Vertical scroll bar, 1 page | 0% | Save | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Buy eggs | Note saved. | A dozen. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Notes | Search | Milk | New note | No notes match “Milk”., Try another word. | No notes match “Milk”. | Try another word. | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Tab Bar | Home | home | Notes | inbox | Settings | gearshape | Typing Predictions | “Milk” | Milkshake | Milky | Padding-Left | Padding-Right | Padding-Left | Padding-Right | Padding-Left | Padding-Right | q | w | e | r | t | y | u | i | o | p | a | s | d | f | g | h | j | k | l | shift | z | x | c | v | b | n | m | delete | numbers |   | search"
         },
         {
           "label": "The search shows only the note it finds, with no step for Back",
           "status": "fail",
           "expected": "no Buy bread on the native screen",
-          "got": "App | Notes | Welcome back, Ada Lovelace. | Latest notes | You have no notes yet. | All notes | Settings | Log out | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Buy bread | Note saved. | One loaf. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | New note | Title | Title | Buy eggs | Note | Note | A dozen. | Vertical scroll bar, 1 page | 0% | Save | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Buy eggs | Note saved. | A dozen. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Notes | Search | Milk | New note | Buy milk, Two bottles. | Buy milk | Two bottles. | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Tab Bar | Home | home | Notes | inbox | Settings | gearshape | Typing Predictions | “Milk” | Milkshake | Milky | Padding-Left | Padding-Right | Padding-Left | Padding-Right | Padding-Left | Padding-Right | q | w | e | r | t | y | u | i | o | p | a | s | d | f | g | h | j | k | l | shift | z | x | c | v | b | n | m | delete | numbers |   | search"
+          "got": "App | Notes | Welcome back, Ada Lovelace. | Latest notes | You have no notes yet. | All notes | Settings | Log out | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Buy bread | Note saved. | One loaf. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | New note | Title | Title | Buy eggs | Note | Note | A dozen. | Vertical scroll bar, 1 page | 0% | Save | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Buy eggs | Note saved. | A dozen. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Notes | Search | Milk | New note | No notes match “Milk”., Try another word. | No notes match “Milk”. | Try another word. | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Tab Bar | Home | home | Notes | inbox | Settings | gearshape | Typing Predictions | “Milk” | Milkshake | Milky | Padding-Left | Padding-Right | Padding-Left | Padding-Right | Padding-Left | Padding-Right | q | w | e | r | t | y | u | i | o | p | a | s | d | f | g | h | j | k | l | shift | z | x | c | v | b | n | m | delete | numbers |   | search"
         },
         {
           "label": "The search shows only the note it finds, with no step for Back",
@@ -957,15 +1216,15 @@
         },
         {
           "label": "A tap on the note opens it",
-          "status": "pass",
-          "expected": "Delete on the native screen",
-          "got": "App | Notes | Progress | 90% | Welcome back, Ada Lovelace. | Latest notes | You have no notes yet. | All notes | Settings | Log out | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Buy bread | Note saved. | One loaf. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | New note | Title | Title | Buy eggs | Note | Note | A dozen. | Vertical scroll bar, 1 page | 0% | Save | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Buy eggs | Note saved. | A dozen. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Notes | Search | Milk | New note | Buy milk, Two bottles. | Buy milk | Two bottles. | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Tab Bar | Home | home | Notes | inbox | Settings | gearshape"
+          "status": "fail",
+          "expected": "the control to answer",
+          "got": "No Buy milk to tap on the native screen: Error: No accessibility element matched --label 'Buy milk'. Make sure the app is on the expected screen, then run `axe describe-ui --udid <SIMULATOR_UDID>` and prefer --id when available."
         },
         {
           "label": "Edit opens the native form",
           "status": "fail",
           "expected": "the control to answer",
-          "got": "No Edit to tap on the native screen: Error: Multiple (3) accessibility elements matched --label 'Edit', and none of the matches expose AXUniqueId on this screen. Use coordinates for this step (tap -x/-y) or target a more specific screen/state. Make sure the app is on the expected screen, then run `axe describe-ui --udid <SIMULATOR_UDID>` and prefer --id when available."
+          "got": "No Edit to tap on the native screen: Error: Multiple (2) accessibility elements matched --label 'Edit', and none of the matches expose AXUniqueId on this screen. Use coordinates for this step (tap -x/-y) or target a more specific screen/state. Make sure the app is on the expected screen, then run `axe describe-ui --udid <SIMULATOR_UDID>` and prefer --id when available."
         },
         {
           "label": "The native form changes a note",
@@ -983,7 +1242,7 @@
           "label": "Deleting a note asks first",
           "status": "fail",
           "expected": "the control to answer",
-          "got": "No Delete to tap on the native screen: Error: Multiple (3) accessibility elements matched --label 'Delete', and none of the matches expose AXUniqueId on this screen. Use coordinates for this step (tap -x/-y) or target a more specific screen/state. Make sure the app is on the expected screen, then run `axe describe-ui --udid <SIMULATOR_UDID>` and prefer --id when available."
+          "got": "No Delete to tap on the native screen: Error: Multiple (2) accessibility elements matched --label 'Delete', and none of the matches expose AXUniqueId on this screen. Use coordinates for this step (tap -x/-y) or target a more specific screen/state. Make sure the app is on the expected screen, then run `axe describe-ui --udid <SIMULATOR_UDID>` and prefer --id when available."
         },
         {
           "label": "Cancel closes the question",
@@ -1001,19 +1260,19 @@
           "label": "Use Delete on the native screen",
           "status": "fail",
           "expected": "the control to answer",
-          "got": "No Delete to tap on the native screen: Error: Multiple (3) accessibility elements matched --label 'Delete', and none of the matches expose AXUniqueId on this screen. Use coordinates for this step (tap -x/-y) or target a more specific screen/state. Make sure the app is on the expected screen, then run `axe describe-ui --udid <SIMULATOR_UDID>` and prefer --id when available."
+          "got": "No Delete to tap on the native screen: Error: Multiple (2) accessibility elements matched --label 'Delete', and none of the matches expose AXUniqueId on this screen. Use coordinates for this step (tap -x/-y) or target a more specific screen/state. Make sure the app is on the expected screen, then run `axe describe-ui --udid <SIMULATOR_UDID>` and prefer --id when available."
         },
         {
           "label": "The question deletes the note and opens the list",
           "status": "fail",
           "expected": "Note deleted. on the native screen",
-          "got": "App | Back | Buy milk | Buy bread | Note saved. | One loaf. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | New note | Title | Title | Buy eggs | Note | Note | A dozen. | Vertical scroll bar, 1 page | 0% | Save | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Buy eggs | Note saved. | A dozen. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Notes | Search | Milk | New note | Buy eggs, A dozen. | Buy eggs | A dozen. | Buy milk, Two bottles. | Buy milk | Two bottles. | Buy bread, One loaf. | Buy bread | One loaf. | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Buy milk | Two bottles. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Tab Bar | Home | home | Notes | inbox | Settings | gearshape"
+          "got": "App | Notes | Welcome back, Ada Lovelace. | Latest notes | You have no notes yet. | All notes | Settings | Log out | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Buy bread | Note saved. | One loaf. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | New note | Title | Title | Buy eggs | Note | Note | A dozen. | Vertical scroll bar, 1 page | 0% | Save | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Buy eggs | Note saved. | A dozen. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Notes | Search | Buy oat milk | New note | No notes match “Buy oat milk”., Try another word. | No notes match “Buy oat milk”. | Try another word. | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Tab Bar | Home | home | Notes | inbox | Settings | gearshape | Typing Predictions | “milk” | milkshake | milks | Padding-Left | Padding-Right | Padding-Left | Padding-Right | Padding-Left | Padding-Right | q | w | e | r | t | y | u | i | o | p | a | s | d | f | g | h | j | k | l | shift | z | x | c | v | b | n | m | delete | numbers |   | search"
         },
         {
           "label": "The question deletes the note and opens the list",
           "status": "fail",
           "expected": "/notes, drawn by the native screen",
-          "got": "/notes/1, drawn by the native screen"
+          "got": "/notes?search=Buy%20oat%20milk, drawn by the native screen"
         },
         {
           "label": "The note is gone from the server",
@@ -1025,31 +1284,31 @@
           "label": "Notes, a native list",
           "status": "pass",
           "expected": "Row 2 on the native screen",
-          "got": "App | Notes | New note | Title | Title | Buy eggs | Note | Note | A dozen. | Vertical scroll bar, 1 page | 0% | Save | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Buy eggs | Note saved. | A dozen. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Notes | Search | Milk | New note | Buy eggs, A dozen. | Buy eggs | A dozen. | Buy milk, Two bottles. | Buy milk | Two bottles. | Buy bread, One loaf. | Buy bread | One loaf. | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Buy milk | Two bottles. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Notes | Search | Search notes | New note | Row 1, The text of a note. | Row 1 | The text of a note. | Row 2, The text of a note. | Row 2 | The text of a note. | Row 3, The text of a note. | Row 3 | The text of a note. | Row 4, The text of a note. | Row 4 | The text of a note. | Row 5, The text of a note. | Row 5 | The text of a note. | Row 6, The text of a note. | Row 6 | The text of a note. | Row 7, The text of a note. | Row 7 | The text of a note. | Vertical scroll bar, 4 pages | 0% | Vertical scroll bar, 4 pages | 0% | Tab Bar | Home | home | Notes | inbox | Settings | gearshape"
+          "got": "App | Notes | Buy bread | Note saved. | One loaf. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | New note | Title | Title | Buy eggs | Note | Note | A dozen. | Vertical scroll bar, 1 page | 0% | Save | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Buy eggs | Note saved. | A dozen. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Notes | Search | Buy oat milk | New note | Buy eggs, A dozen. | Buy eggs | A dozen. | No notes match “Buy oat milk”., Try another word. | No notes match “Buy oat milk”. | Try another word. | Buy bread, One loaf. | Buy bread | One loaf. | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Notes | Search | Search notes | New note | Row 1, The text of a note. | Row 1 | The text of a note. | Row 2, The text of a note. | Row 2 | The text of a note. | Row 3, The text of a note. | Row 3 | The text of a note. | Row 4, The text of a note. | Row 4 | The text of a note. | Row 5, The text of a note. | Row 5 | The text of a note. | Row 6, The text of a note. | Row 6 | The text of a note. | Row 7, The text of a note. | Row 7 | The text of a note. | Vertical scroll bar, 4 pages | 0% | Vertical scroll bar, 4 pages | 0% | Tab Bar | Home | home | Notes | inbox | Settings | gearshape"
         },
         {
           "label": "Notes, a native list",
           "status": "pass",
           "expected": "no Row 15 on the native screen",
-          "got": "App | Notes | New note | Title | Title | Buy eggs | Note | Note | A dozen. | Vertical scroll bar, 1 page | 0% | Save | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Buy eggs | Note saved. | A dozen. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Notes | Search | Milk | New note | Buy eggs, A dozen. | Buy eggs | A dozen. | Buy milk, Two bottles. | Buy milk | Two bottles. | Buy bread, One loaf. | Buy bread | One loaf. | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Buy milk | Two bottles. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Notes | Search | Search notes | New note | Row 1, The text of a note. | Row 1 | The text of a note. | Row 2, The text of a note. | Row 2 | The text of a note. | Row 3, The text of a note. | Row 3 | The text of a note. | Row 4, The text of a note. | Row 4 | The text of a note. | Row 5, The text of a note. | Row 5 | The text of a note. | Row 6, The text of a note. | Row 6 | The text of a note. | Row 7, The text of a note. | Row 7 | The text of a note. | Vertical scroll bar, 4 pages | 0% | Vertical scroll bar, 4 pages | 0% | Tab Bar | Home | home | Notes | inbox | Settings | gearshape"
+          "got": "App | Notes | Buy bread | Note saved. | One loaf. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | New note | Title | Title | Buy eggs | Note | Note | A dozen. | Vertical scroll bar, 1 page | 0% | Save | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Buy eggs | Note saved. | A dozen. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Notes | Search | Buy oat milk | New note | Buy eggs, A dozen. | Buy eggs | A dozen. | No notes match “Buy oat milk”., Try another word. | No notes match “Buy oat milk”. | Try another word. | Buy bread, One loaf. | Buy bread | One loaf. | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Notes | Search | Search notes | New note | Row 1, The text of a note. | Row 1 | The text of a note. | Row 2, The text of a note. | Row 2 | The text of a note. | Row 3, The text of a note. | Row 3 | The text of a note. | Row 4, The text of a note. | Row 4 | The text of a note. | Row 5, The text of a note. | Row 5 | The text of a note. | Row 6, The text of a note. | Row 6 | The text of a note. | Row 7, The text of a note. | Row 7 | The text of a note. | Vertical scroll bar, 4 pages | 0% | Vertical scroll bar, 4 pages | 0% | Tab Bar | Home | home | Notes | inbox | Settings | gearshape"
         },
         {
           "label": "Scrolling loads the second page, with no step for Back",
           "status": "pass",
           "expected": "Row 30 on the native screen",
-          "got": "App | Notes | New note | Title | Title | Buy eggs | Note | Note | A dozen. | Vertical scroll bar, 1 page | 0% | Save | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Buy eggs | Note saved. | A dozen. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Notes | Search | Milk | New note | Buy eggs, A dozen. | Buy eggs | A dozen. | Buy milk, Two bottles. | Buy milk | Two bottles. | Buy bread, One loaf. | Buy bread | One loaf. | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Buy milk | Two bottles. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Row 23, The text of a note. | Row 23 | The text of a note. | Row 24, The text of a note. | Row 24 | The text of a note. | Row 25, The text of a note. | Row 25 | The text of a note. | Row 26, The text of a note. | Row 26 | The text of a note. | Row 27, The text of a note. | Row 27 | The text of a note. | Row 28, The text of a note. | Row 28 | The text of a note. | Row 29, The text of a note. | Row 29 | The text of a note. | Row 30, The text of a note. | Row 30 | The text of a note. | Row 31, The text of a note. | Row 31 | The text of a note. | Row 32, The text of a note. | Row 32 | The text of a note. | Vertical scroll bar, 5 pages | 73% | Vertical scroll bar, 5 pages | 73% | Tab Bar | Home | home | Notes | inbox | Settings | gearshape"
+          "got": "App | Notes | Buy bread | Note saved. | One loaf. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | New note | Title | Title | Buy eggs | Note | Note | A dozen. | Vertical scroll bar, 1 page | 0% | Save | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Buy eggs | Note saved. | A dozen. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Notes | Search | Buy oat milk | New note | Buy eggs, A dozen. | Buy eggs | A dozen. | No notes match “Buy oat milk”., Try another word. | No notes match “Buy oat milk”. | Try another word. | Buy bread, One loaf. | Buy bread | One loaf. | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Row 21, The text of a note. | Row 21 | The text of a note. | Row 22, The text of a note. | Row 22 | The text of a note. | Row 23, The text of a note. | Row 23 | The text of a note. | Row 24, The text of a note. | Row 24 | The text of a note. | Row 25, The text of a note. | Row 25 | The text of a note. | Row 26, The text of a note. | Row 26 | The text of a note. | Row 27, The text of a note. | Row 27 | The text of a note. | Row 28, The text of a note. | Row 28 | The text of a note. | Row 29, The text of a note. | Row 29 | The text of a note. | Row 30, The text of a note. | Row 30 | The text of a note. | Row 31, The text of a note. | Row 31 | The text of a note. | Vertical scroll bar, 5 pages | 70% | Vertical scroll bar, 5 pages | 70% | Tab Bar | Home | home | Notes | inbox | Settings | gearshape"
         },
         {
           "label": "Scrolling loads the second page, with no step for Back",
           "status": "pass",
-          "expected": "/notes, drawn by the native screen, a history of 19",
-          "got": "/notes, drawn by the native screen, a history of 19"
+          "expected": "/notes, drawn by the native screen, a history of 18",
+          "got": "/notes, drawn by the native screen, a history of 18"
         },
         {
           "label": "Row 30 opens its note",
           "status": "pass",
           "expected": "Delete on the native screen",
-          "got": "App | Back | Row 30 | Buy eggs | Note saved. | A dozen. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Notes | Search | Milk | New note | Buy eggs, A dozen. | Buy eggs | A dozen. | Buy milk, Two bottles. | Buy milk | Two bottles. | Buy bread, One loaf. | Buy bread | One loaf. | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Buy milk | Two bottles. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Notes | Search | Search notes | New note | Row 20, The text of a note. | Row 20 | The text of a note. | Row 21, The text of a note. | Row 21 | The text of a note. | Row 22, The text of a note. | Row 22 | The text of a note. | Row 23, The text of a note. | Row 23 | The text of a note. | Row 24, The text of a note. | Row 24 | The text of a note. | Row 25, The text of a note. | Row 25 | The text of a note. | Row 26, The text of a note. | Row 26 | The text of a note. | Row 27, The text of a note. | Row 27 | The text of a note. | Row 28, The text of a note. | Row 28 | The text of a note. | Row 29, The text of a note. | Row 29 | The text of a note. | Row 30, The text of a note. | Row 30 | The text of a note. | Row 31, The text of a note. | Row 31 | The text of a note. | Row 32, The text of a note. | Row 32 | The text of a note. | Vertical scroll bar, 5 pages | 74% | Vertical scroll bar, 5 pages | 74% | Row 30 | The text of a note. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Tab Bar | Home | home | Notes | inbox | Settings | gearshape"
+          "got": "App | Back | Row 30 | New note | Title | Title | Buy eggs | Note | Note | A dozen. | Vertical scroll bar, 1 page | 0% | Save | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Buy eggs | Note saved. | A dozen. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Notes | Search | Buy oat milk | New note | Buy eggs, A dozen. | Buy eggs | A dozen. | No notes match “Buy oat milk”., Try another word. | No notes match “Buy oat milk”. | Try another word. | Buy bread, One loaf. | Buy bread | One loaf. | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Notes | Search | Search notes | New note | Row 18, The text of a note. | Row 18 | The text of a note. | Row 19, The text of a note. | Row 19 | The text of a note. | Row 20, The text of a note. | Row 20 | The text of a note. | Row 21, The text of a note. | Row 21 | The text of a note. | Row 22, The text of a note. | Row 22 | The text of a note. | Row 23, The text of a note. | Row 23 | The text of a note. | Row 24, The text of a note. | Row 24 | The text of a note. | Row 25, The text of a note. | Row 25 | The text of a note. | Row 26, The text of a note. | Row 26 | The text of a note. | Row 27, The text of a note. | Row 27 | The text of a note. | Row 28, The text of a note. | Row 28 | The text of a note. | Row 29, The text of a note. | Row 29 | The text of a note. | Row 30, The text of a note. | Row 30 | The text of a note. | Row 31, The text of a note. | Row 31 | The text of a note. | Vertical scroll bar, 5 pages | 72% | Vertical scroll bar, 5 pages | 72% | Row 30 | The text of a note. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Tab Bar | Home | home | Notes | inbox | Settings | gearshape"
         },
         {
           "label": "Row 30 opens its note",
@@ -1061,7 +1320,7 @@
           "label": "Back returns to row 30",
           "status": "pass",
           "expected": "Row 30 on the native screen",
-          "got": "App | Notes | Buy eggs | Note saved. | A dozen. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Notes | Search | Milk | New note | Buy eggs, A dozen. | Buy eggs | A dozen. | Buy milk, Two bottles. | Buy milk | Two bottles. | Buy bread, One loaf. | Buy bread | One loaf. | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Buy milk | Two bottles. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Row 23, The text of a note. | Row 23 | The text of a note. | Row 24, The text of a note. | Row 24 | The text of a note. | Row 25, The text of a note. | Row 25 | The text of a note. | Row 26, The text of a note. | Row 26 | The text of a note. | Row 27, The text of a note. | Row 27 | The text of a note. | Row 28, The text of a note. | Row 28 | The text of a note. | Row 29, The text of a note. | Row 29 | The text of a note. | Row 30, The text of a note. | Row 30 | The text of a note. | Row 31, The text of a note. | Row 31 | The text of a note. | Row 32, The text of a note. | Row 32 | The text of a note. | Vertical scroll bar, 5 pages | 73% | Vertical scroll bar, 5 pages | 73% | Tab Bar | Home | home | Notes | inbox | Settings | gearshape"
+          "got": "App | Notes | New note | Title | Title | Buy eggs | Note | Note | A dozen. | Vertical scroll bar, 1 page | 0% | Save | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Buy eggs | Note saved. | A dozen. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Notes | Search | Buy oat milk | New note | Buy eggs, A dozen. | Buy eggs | A dozen. | No notes match “Buy oat milk”., Try another word. | No notes match “Buy oat milk”. | Try another word. | Buy bread, One loaf. | Buy bread | One loaf. | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Row 21, The text of a note. | Row 21 | The text of a note. | Row 22, The text of a note. | Row 22 | The text of a note. | Row 23, The text of a note. | Row 23 | The text of a note. | Row 24, The text of a note. | Row 24 | The text of a note. | Row 25, The text of a note. | Row 25 | The text of a note. | Row 26, The text of a note. | Row 26 | The text of a note. | Row 27, The text of a note. | Row 27 | The text of a note. | Row 28, The text of a note. | Row 28 | The text of a note. | Row 29, The text of a note. | Row 29 | The text of a note. | Row 30, The text of a note. | Row 30 | The text of a note. | Row 31, The text of a note. | Row 31 | The text of a note. | Vertical scroll bar, 5 pages | 70% | Vertical scroll bar, 5 pages | 70% | Tab Bar | Home | home | Notes | inbox | Settings | gearshape"
         },
         {
           "label": "Back returns to row 30",
@@ -1073,7 +1332,7 @@
           "label": "Row 30 opens its note for the swipe",
           "status": "pass",
           "expected": "Delete on the native screen",
-          "got": "App | Back | Row 30 | Buy eggs | Note saved. | A dozen. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Notes | Search | Milk | New note | Buy eggs, A dozen. | Buy eggs | A dozen. | Buy milk, Two bottles. | Buy milk | Two bottles. | Buy bread, One loaf. | Buy bread | One loaf. | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Buy milk | Two bottles. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Notes | Search | Search notes | New note | Row 20, The text of a note. | Row 20 | The text of a note. | Row 21, The text of a note. | Row 21 | The text of a note. | Row 22, The text of a note. | Row 22 | The text of a note. | Row 23, The text of a note. | Row 23 | The text of a note. | Row 24, The text of a note. | Row 24 | The text of a note. | Row 25, The text of a note. | Row 25 | The text of a note. | Row 26, The text of a note. | Row 26 | The text of a note. | Row 27, The text of a note. | Row 27 | The text of a note. | Row 28, The text of a note. | Row 28 | The text of a note. | Row 29, The text of a note. | Row 29 | The text of a note. | Row 30, The text of a note. | Row 30 | The text of a note. | Row 31, The text of a note. | Row 31 | The text of a note. | Row 32, The text of a note. | Row 32 | The text of a note. | Vertical scroll bar, 5 pages | 74% | Vertical scroll bar, 5 pages | 74% | Row 30 | The text of a note. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Tab Bar | Home | home | Notes | inbox | Settings | gearshape"
+          "got": "App | Back | Row 30 | New note | Title | Title | Buy eggs | Note | Note | A dozen. | Vertical scroll bar, 1 page | 0% | Save | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Buy eggs | Note saved. | A dozen. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Notes | Search | Buy oat milk | New note | Buy eggs, A dozen. | Buy eggs | A dozen. | No notes match “Buy oat milk”., Try another word. | No notes match “Buy oat milk”. | Try another word. | Buy bread, One loaf. | Buy bread | One loaf. | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Notes | Search | Search notes | New note | Row 18, The text of a note. | Row 18 | The text of a note. | Row 19, The text of a note. | Row 19 | The text of a note. | Row 20, The text of a note. | Row 20 | The text of a note. | Row 21, The text of a note. | Row 21 | The text of a note. | Row 22, The text of a note. | Row 22 | The text of a note. | Row 23, The text of a note. | Row 23 | The text of a note. | Row 24, The text of a note. | Row 24 | The text of a note. | Row 25, The text of a note. | Row 25 | The text of a note. | Row 26, The text of a note. | Row 26 | The text of a note. | Row 27, The text of a note. | Row 27 | The text of a note. | Row 28, The text of a note. | Row 28 | The text of a note. | Row 29, The text of a note. | Row 29 | The text of a note. | Row 30, The text of a note. | Row 30 | The text of a note. | Row 31, The text of a note. | Row 31 | The text of a note. | Vertical scroll bar, 5 pages | 72% | Vertical scroll bar, 5 pages | 72% | Row 30 | The text of a note. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Tab Bar | Home | home | Notes | inbox | Settings | gearshape"
         },
         {
           "label": "Row 30 opens its note for the swipe",
@@ -1085,7 +1344,7 @@
           "label": "A swipe back over a native screen returns to row 30",
           "status": "pass",
           "expected": "Row 30 on the native screen",
-          "got": "App | Notes | Buy eggs | Note saved. | A dozen. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Notes | Search | Milk | New note | Buy eggs, A dozen. | Buy eggs | A dozen. | Buy milk, Two bottles. | Buy milk | Two bottles. | Buy bread, One loaf. | Buy bread | One loaf. | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Buy milk | Two bottles. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Row 23, The text of a note. | Row 23 | The text of a note. | Row 24, The text of a note. | Row 24 | The text of a note. | Row 25, The text of a note. | Row 25 | The text of a note. | Row 26, The text of a note. | Row 26 | The text of a note. | Row 27, The text of a note. | Row 27 | The text of a note. | Row 28, The text of a note. | Row 28 | The text of a note. | Row 29, The text of a note. | Row 29 | The text of a note. | Row 30, The text of a note. | Row 30 | The text of a note. | Row 31, The text of a note. | Row 31 | The text of a note. | Row 32, The text of a note. | Row 32 | The text of a note. | Vertical scroll bar, 5 pages | 73% | Vertical scroll bar, 5 pages | 73% | Tab Bar | Home | home | Notes | inbox | Settings | gearshape"
+          "got": "App | Notes | New note | Title | Title | Buy eggs | Note | Note | A dozen. | Vertical scroll bar, 1 page | 0% | Save | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Buy eggs | Note saved. | A dozen. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Notes | Search | Buy oat milk | New note | Buy eggs, A dozen. | Buy eggs | A dozen. | No notes match “Buy oat milk”., Try another word. | No notes match “Buy oat milk”. | Try another word. | Buy bread, One loaf. | Buy bread | One loaf. | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Row 21, The text of a note. | Row 21 | The text of a note. | Row 22, The text of a note. | Row 22 | The text of a note. | Row 23, The text of a note. | Row 23 | The text of a note. | Row 24, The text of a note. | Row 24 | The text of a note. | Row 25, The text of a note. | Row 25 | The text of a note. | Row 26, The text of a note. | Row 26 | The text of a note. | Row 27, The text of a note. | Row 27 | The text of a note. | Row 28, The text of a note. | Row 28 | The text of a note. | Row 29, The text of a note. | Row 29 | The text of a note. | Row 30, The text of a note. | Row 30 | The text of a note. | Row 31, The text of a note. | Row 31 | The text of a note. | Vertical scroll bar, 5 pages | 70% | Vertical scroll bar, 5 pages | 70% | Tab Bar | Home | home | Notes | inbox | Settings | gearshape"
         },
         {
           "label": "A swipe back over a native screen returns to row 30",
@@ -1097,7 +1356,7 @@
           "label": "Row 15 opens its note",
           "status": "pass",
           "expected": "Delete on the native screen",
-          "got": "App | Back | Row 15 | Notes | Search | Milk | New note | Buy eggs, A dozen. | Buy eggs | A dozen. | Buy milk, Two bottles. | Buy milk | Two bottles. | Buy bread, One loaf. | Buy bread | One loaf. | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Buy milk | Two bottles. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 2 pages | 0% | Vertical scroll bar, 2 pages | 0% | Notes | Search | Search notes | New note | Row 6, The text of a note. | Row 6 | The text of a note. | Row 7, The text of a note. | Row 7 | The text of a note. | Row 8, The text of a note. | Row 8 | The text of a note. | Row 9, The text of a note. | Row 9 | The text of a note. | Row 10, The text of a note. | Row 10 | The text of a note. | Row 11, The text of a note. | Row 11 | The text of a note. | Row 12, The text of a note. | Row 12 | The text of a note. | Row 13, The text of a note. | Row 13 | The text of a note. | Row 14, The text of a note. | Row 14 | The text of a note. | Row 15, The text of a note. | Row 15 | The text of a note. | Row 16, The text of a note. | Row 16 | The text of a note. | Row 17, The text of a note. | Row 17 | The text of a note. | Row 18, The text of a note. | Row 18 | The text of a note. | Vertical scroll bar, 5 pages | 40% | Vertical scroll bar, 5 pages | 40% | Row 15 | The text of a note. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Tab Bar | Home | home | Notes | inbox | Settings | gearshape"
+          "got": "App | Back | Row 15 | Buy eggs | Note saved. | A dozen. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Notes | Search | Buy oat milk | New note | Buy eggs, A dozen. | Buy eggs | A dozen. | No notes match “Buy oat milk”., Try another word. | No notes match “Buy oat milk”. | Try another word. | Buy bread, One loaf. | Buy bread | One loaf. | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 2 pages | 0% | Vertical scroll bar, 2 pages | 0% | Notes | Search | Search notes | New note | Row 5, The text of a note. | Row 5 | The text of a note. | Row 6, The text of a note. | Row 6 | The text of a note. | Row 7, The text of a note. | Row 7 | The text of a note. | Row 8, The text of a note. | Row 8 | The text of a note. | Row 9, The text of a note. | Row 9 | The text of a note. | Row 10, The text of a note. | Row 10 | The text of a note. | Row 11, The text of a note. | Row 11 | The text of a note. | Row 12, The text of a note. | Row 12 | The text of a note. | Row 13, The text of a note. | Row 13 | The text of a note. | Row 14, The text of a note. | Row 14 | The text of a note. | Row 15, The text of a note. | Row 15 | The text of a note. | Row 16, The text of a note. | Row 16 | The text of a note. | Row 17, The text of a note. | Row 17 | The text of a note. | Vertical scroll bar, 5 pages | 34% | Vertical scroll bar, 5 pages | 34% | Row 15 | The text of a note. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Tab Bar | Home | home | Notes | inbox | Settings | gearshape"
         },
         {
           "label": "Row 15 opens its note",
@@ -1121,7 +1380,7 @@
           "label": "Back returns to row 15 after a visit to another tab",
           "status": "pass",
           "expected": "Row 15 on the native screen",
-          "got": "App | Notes | Notes | Search | Milk | New note | Buy eggs, A dozen. | Buy eggs | A dozen. | Buy milk, Two bottles. | Buy milk | Two bottles. | Buy bread, One loaf. | Buy bread | One loaf. | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Buy milk | Two bottles. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Row 9, The text of a note. | Row 9 | The text of a note. | Row 10, The text of a note. | Row 10 | The text of a note. | Row 11, The text of a note. | Row 11 | The text of a note. | Row 12, The text of a note. | Row 12 | The text of a note. | Row 13, The text of a note. | Row 13 | The text of a note. | Row 14, The text of a note. | Row 14 | The text of a note. | Row 15, The text of a note. | Row 15 | The text of a note. | Row 16, The text of a note. | Row 16 | The text of a note. | Row 17, The text of a note. | Row 17 | The text of a note. | Row 18, The text of a note. | Row 18 | The text of a note. | Vertical scroll bar, 5 pages | 41% | Vertical scroll bar, 5 pages | 41% | Tab Bar | Home | home | Notes | inbox | Settings | gearshape"
+          "got": "App | Notes | Buy eggs | Note saved. | A dozen. | Edit | Delete | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Notes | Search | Buy oat milk | New note | Buy eggs, A dozen. | Buy eggs | A dozen. | No notes match “Buy oat milk”., Try another word. | No notes match “Buy oat milk”. | Try another word. | Buy bread, One loaf. | Buy bread | One loaf. | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Row 8, The text of a note. | Row 8 | The text of a note. | Row 9, The text of a note. | Row 9 | The text of a note. | Row 10, The text of a note. | Row 10 | The text of a note. | Row 11, The text of a note. | Row 11 | The text of a note. | Row 12, The text of a note. | Row 12 | The text of a note. | Row 13, The text of a note. | Row 13 | The text of a note. | Row 14, The text of a note. | Row 14 | The text of a note. | Row 15, The text of a note. | Row 15 | The text of a note. | Row 16, The text of a note. | Row 16 | The text of a note. | Row 17, The text of a note. | Row 17 | The text of a note. | Vertical scroll bar, 5 pages | 34% | Vertical scroll bar, 5 pages | 34% | Tab Bar | Home | home | Notes | inbox | Settings | gearshape"
         },
         {
           "label": "Back returns to row 15 after a visit to another tab",
@@ -1205,7 +1464,7 @@
           "label": "Profile settings, a native screen with the user's email",
           "status": "pass",
           "expected": "ada@example.com on the native screen",
-          "got": "App | Profile settings | Vertical scroll bar, 2 pages | 0% | Vertical scroll bar, 2 pages | 0% | Send 2 MB | Send 11 MB | Profile | Name | Name | Ada Lovelace | Email address | Email address | ada@example.com | Save | Password | Appearance | Log out | Delete account | Delete your account and all of its data. | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Tab Bar | Home | home | Notes | inbox | Settings | gearshape"
+          "got": "App | Profile settings | Vertical scroll bar, 2 pages | 0% | Vertical scroll bar, 2 pages | 0% | Send 2 MB | Send 2 MB | Send 11 MB | Send 11 MB | Profile | Name | Name | Ada Lovelace | Email address | Email address | ada@example.com | Save | Password | Appearance | Log out | Delete account | Delete your account and all of its data. | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Tab Bar | Home | home | Notes | inbox | Settings | gearshape"
         },
         {
           "label": "The native profile screen saves",
@@ -1283,7 +1542,7 @@
           "label": "The native password screen changes the password",
           "status": "fail",
           "expected": "Password updated. on the native screen",
-          "got": "App | Back | Security settings | Send 2 MB | Send 2 MB | Send 11 MB | Send 11 MB | Welcome back, Ada King. | Latest notes | Row 1 | Row 2 | Row 3 | Row 4 | Row 5 | All notes | Settings | Log out | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Update password | Current password | Current password, The password is incorrect. | ••••••••••••••••••• | The password is incorrect. | New password | New password | ••••••••••••••••••• | Confirm password | Confirm password | ••••••••••••••••••• | Save password | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Padding-Left | Padding-Right | Padding-Left | Padding-Right | Padding-Left | Padding-Right | q | w | e | r | t | y | u | i | o | p | a | s | d | f | g | h | j | k | l | shift | z | x | c | v | b | n | m | delete | numbers |   | done"
+          "got": "App | Back | Security settings | Send 2 MB | Send 11 MB | Welcome back, Ada King. | Latest notes | Row 1 | Row 2 | Row 3 | Row 4 | Row 5 | All notes | Settings | Log out | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Update password | Current password | Current password, The password is incorrect. | ••••••••••••••••••• | The password is incorrect. | New password | New password | ••••••••••••••••••• | Confirm password | Confirm password | ••••••••••••••••••• | Save password | Vertical scroll bar, 1 page | 0% | Vertical scroll bar, 1 page | 0% | Padding-Left | Padding-Right | Padding-Left | Padding-Right | Padding-Left | Padding-Right | q | w | e | r | t | y | u | i | o | p | a | s | d | f | g | h | j | k | l | shift | z | x | c | v | b | n | m | delete | numbers |   | done"
         },
         {
           "label": "The app logs out to try the login form",
@@ -1384,7 +1643,7 @@
         {
           "label": "No session or CSRF cookie in the device log",
           "status": "pass",
-          "expected": "none of 428 cookie values in 9235398 bytes of log",
+          "expected": "none of 428 cookie values in 9608394 bytes of log",
           "got": "none found"
         }
       ]
